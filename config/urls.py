@@ -41,6 +41,7 @@ urlpatterns = [
     path("cutters/", include("apps.cutter.urls", namespace="cutter")),
     path("mailmerge/", include("apps.mailmerge.urls", namespace="mailmerge")),
     path("brand-assets/", include("apps.brand_assets.urls", namespace="brand_assets")),
+    path("estimates/", include("apps.estimates.urls", namespace="estimates")),
 ]
 
 if settings.DEBUG:

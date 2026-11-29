@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% block extra_head %}<title>{% if estimate %}{{ estimate.title }}{% else %}New estimate{% endif %} · Ember</title>{% endblock %}
+{% block content %}
+<div class="max-w-6xl mx-auto px-4 py-8" x-data="{ deleteModal: false }">
+
+  {% if estimate %}
+  <div class="modal" :class="deleteModal ? 'modal-open' : ''" role="dialog" aria-modal="true">
+    <div class="modal-box max-w-sm">
+      <h3 class="font-bold text-lg">Delete this estimate?</h3>
+      <p class="text-base-content/70 text-sm mt-2">“{{ estimate.title }}” will be removed from the saved list.</p>
+      <div class="modal-action">
+        <form method="post" action="{% url 'estimates:delete' estimate.pk %}">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-error">Delete</button>
+        </form>
+        <button type="button" class="btn btn-ghost" @click="deleteModal = false">Cancel</button>
+      </div>
+    </div>
+    <div class="modal-backdrop bg-black/40" @click="deleteModal = false"></div>
+  </div>
+  {% endif %}
+
+  <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
+    <div>
+      <a href="{% url 'estimates:list' %}" class="text-sm link link-primary">All estimates</a>
+      <h1 class="text-3xl font-extrabold tracking-tight mt-1">
+        {% if estimate %}{{ estimate.title }}{% else %}New estimate{% endif %}
+      </h1>
+    </div>
+    {% if estimate %}
+      <button type="button" class="btn btn-ghost btn-sm text-error" @click="deleteModal = true">Delete</button>
+    {% endif %}
+  </div>
+
+  <div class="mb-6">
+    {% include "estimates/_quote.html" %}
+  </div>
+
+  <form method="post" class="space-y-6" id="estimate-form"
+        action="{% if estimate %}{% url 'estimates:edit' estimate.pk %}{% else %}{% url 'estimates:new' %}{% endif %}"
+        hx-post="{% if estimate %}{% url 'estimates:edit' estimate.pk %}{% else %}{% url 'estimates:new' %}{% endif %}"
+        hx-trigger="input delay:300ms, change, recalc"
+        hx-target="#estimate-quote"
+        hx-swap="outerHTML"
+        hx-sync="this:abort"
+        hx-vals='{"action": "calculate"}'>
+    {% csrf_token %}
+    {{ formset.management_form }}
+
+    <div class="card bg-base-100 border border-base-300 shadow-sm">
+      <div class="card-body gap-4">
+        {% if header_form.non_field_errors %}
+          <div class="text-error text-sm">
+            {% for error in header_form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
+          </div>
+        {% endif %}
+        {% include "estimates/_field.html" with field=header_form.title %}
+        {% include "estimates/_field.html" with field=header_form.notes %}
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {% include "estimates/_field.html" with field=header_form.ministry %}
+          {% include "estimates/_field.html" with field=header_form.gl_number %}
+          <div class="sm:col-span-2">
+            {% include "estimates/_field.html" with field=header_form.account_name help="Optional. Leave blank unless this job is charged to a ministry. Nothing here is looked up." %}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="estimate-lines" class="space-y-4">
+      {% for form in formset %}
+        {% include "estimates/_line.html" with form=form %}
+      {% endfor %}
+    </div>
+
+    <template id="empty-estimate-line">
+      {% include "estimates/_line.html" with form=formset.empty_form %}
+    </template>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <button type="button" class="btn btn-ghost" onclick="addEstimateLine()">Add a part</button>
+      <div class="flex-1"></div>
+      <button type="submit" name="action" value="save" class="btn btn-primary">Save estimate</button>
+    </div>
+  </form>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  function estimateLine(dataset) {
+    return {
+      job: dataset.job || "sheet",
+      stock: dataset.stock || "",
+      cutStock: dataset.cutStock || "",
+      sides: String(dataset.sides || "1"),
+      insideStock: dataset.insideStock || "",
+      coverStock: dataset.coverStock || "",
+      coverPages: Number(dataset.coverPages || 0),
+      deleted: dataset.deleted === "true",
+      init() {
+        this.$nextTick(() => this.filterStocks());
+        this.$watch("job", (value, oldValue) => {
+          this.filterStocks();
+          if (value === "booklet" && oldValue !== "booklet") {
+            const input = this.$refs.staples;
+            if (input && (input.value === "" || input.value === "0")) {
+              input.value = "2";
+            }
+          }
+        });
+        this.$watch("deleted", () => {
+          this.$nextTick(() => refreshEstimate());
+        });
+      },
+      filterStocks() {
+        if (this.job !== "sheet" && this.job !== "envelope") return;
+        const sel = this.$refs.stock;
+        if (!sel) return;
+        const want = this.job === "envelope" ? "envelope" : "sheet";
+        for (const opt of sel.options) {
+          if (!opt.dataset.kind || opt.value === "custom") {
+            opt.hidden = false;
+            opt.disabled = false;
+            continue;
+          }
+          const hide = opt.dataset.kind !== want;
+          opt.hidden = hide;
+          opt.disabled = hide;
+        }
+        const current = sel.options[sel.selectedIndex];
+        if (!current || current.disabled) {
+          const next = [...sel.options].find((opt) => opt.value && !opt.disabled);
+          if (next) {
+            this.stock = next.value;
+            sel.value = next.value;
+          }
+        }
+      },
+    };
+  }
+
+  function refreshEstimate() {
+    const form = document.getElementById("estimate-form");
+    if (form && window.htmx) window.htmx.trigger(form, "recalc");
+  }
+
+  function addEstimateLine() {
+    const totalInput = document.getElementById("id_form-TOTAL_FORMS");
+    const maxInput = document.getElementById("id_form-MAX_NUM_FORMS");
+    if (!totalInput) return;
+    const index = Number(totalInput.value);
+    const max = Number(maxInput && maxInput.value ? maxInput.value : "30");
+    if (index >= max) return;
+    const tmpl = document.getElementById("empty-estimate-line");
+    const wrapper = document.createElement("div");
+    wrapper.innerHTML = tmpl.innerHTML.replaceAll("__prefix__", String(index)).trim();
+    const node = wrapper.firstElementChild;
+    document.getElementById("estimate-lines").appendChild(node);
+    totalInput.value = String(index + 1);
+    if (window.Alpine) window.Alpine.initTree(node);
+    refreshEstimate();
+  }
+</script>
+{% endblock %}

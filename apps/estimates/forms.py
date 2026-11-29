@@ -1,0 +1,391 @@
+from decimal import Decimal
+
+from django import forms
+from django.forms import formset_factory
+
+from .pricing import (
+    DEFAULT_13X19_STOCK,
+    DEFAULT_COVER_STOCK,
+    DEFAULT_SHEET_STOCK,
+    STOCKS_BY_KEY,
+    parent_13x19_stocks,
+    stock_choices,
+)
+
+MAX_LINES = 30
+
+SELECT = {"class": "select select-bordered w-full"}
+INPUT = {"class": "input input-bordered w-full"}
+
+SPEC_KEYS = (
+    "label",
+    "finished_size",
+    "job_type",
+    "quantity",
+    "stock_key",
+    "custom_stock_name",
+    "custom_price_per_m",
+    "sides",
+    "side1",
+    "side2",
+    "sheets_per_piece",
+    "pieces_per_sheet",
+    "spoilage_pct",
+    "staples_each",
+    "inside_pages",
+    "inside_stock_key",
+    "inside_side1",
+    "inside_side2",
+    "cover_pages",
+    "cover_stock_key",
+    "cover_side1",
+    "cover_side2",
+    "cover_custom_name",
+    "cover_custom_price_per_m",
+)
+
+INK_CHOICES = (("color", "Color"), ("bw", "Black & white"))
+
+
+class StockSelect(forms.Select):
+    def create_option(
+        self, name, value, label, selected, index, subindex=None, attrs=None
+    ):
+        option = super().create_option(
+            name, value, label, selected, index, subindex=subindex, attrs=attrs
+        )
+        stock = STOCKS_BY_KEY.get(str(option["value"]))
+        if stock is not None:
+            option["attrs"]["data-kind"] = stock.kind
+            option["attrs"]["data-size"] = stock.size
+        return option
+
+
+class EstimateHeaderForm(forms.Form):
+    title = forms.CharField(
+        max_length=200,
+        required=False,
+        label="Estimate name",
+        widget=forms.TextInput(attrs={**INPUT, "placeholder": "Easter letter, 200"}),
+    )
+    notes = forms.CharField(
+        required=False,
+        label="Notes",
+        widget=forms.Textarea(
+            attrs={
+                "class": "textarea textarea-bordered w-full",
+                "rows": 2,
+                "placeholder": "Who asked, due date, finishing",
+            }
+        ),
+    )
+    ministry = forms.CharField(
+        max_length=200,
+        required=False,
+        label="Ministry",
+        widget=forms.TextInput(attrs=INPUT),
+    )
+    gl_number = forms.CharField(
+        max_length=50,
+        required=False,
+        label="GL number",
+        widget=forms.TextInput(attrs=INPUT),
+    )
+    account_name = forms.CharField(
+        max_length=200,
+        required=False,
+        label="Account name",
+        widget=forms.TextInput(attrs={**INPUT, "placeholder": "Exact account name"}),
+    )
+
+    def clean(self):
+        cleaned = super().clean()
+        for key in ("title", "notes", "ministry", "gl_number", "account_name"):
+            if isinstance(cleaned.get(key), str):
+                cleaned[key] = cleaned[key].strip()
+        return cleaned
+
+
+class EstimateLineForm(forms.Form):
+    label = forms.CharField(
+        max_length=120,
+        required=False,
+        label="Part name",
+        widget=forms.TextInput(attrs={**INPUT, "placeholder": "Letter, card, cover"}),
+    )
+    finished_size = forms.CharField(
+        max_length=80,
+        required=False,
+        label="Finished size",
+        widget=forms.TextInput(attrs={**INPUT, "placeholder": "8.5×11, 4×6, 6×9"}),
+    )
+    job_type = forms.ChoiceField(
+        choices=(
+            ("sheet", "Sheet, flyer, or card"),
+            ("cut_9_5x13", "9.5×13 (2-up on 13×19)"),
+            ("booklet", "6×9 booklet"),
+            ("envelope", "Envelope"),
+        ),
+        initial="sheet",
+        label="Kind",
+        widget=forms.Select(attrs={**SELECT, "x-model": "job"}),
+    )
+    quantity = forms.IntegerField(
+        min_value=1,
+        max_value=1_000_000,
+        initial=1,
+        label="Quantity",
+        widget=forms.NumberInput(attrs={**INPUT, "min": 1}),
+    )
+    stock_key = forms.ChoiceField(
+        choices=(),
+        required=False,
+        initial=DEFAULT_SHEET_STOCK,
+        label="Stock",
+        widget=StockSelect(attrs={**SELECT, "x-model": "stock", "x-ref": "stock"}),
+    )
+    cut_stock_key = forms.ChoiceField(
+        choices=(),
+        required=False,
+        initial=DEFAULT_13X19_STOCK,
+        label="13×19 stock",
+        widget=StockSelect(
+            attrs={**SELECT, "x-model": "cutStock", "x-ref": "cutStock"}
+        ),
+    )
+    custom_stock_name = forms.CharField(
+        max_length=200,
+        required=False,
+        label="Unlisted stock name",
+        widget=forms.TextInput(attrs=INPUT),
+    )
+    custom_price_per_m = forms.DecimalField(
+        required=False,
+        min_value=0,
+        max_digits=8,
+        decimal_places=2,
+        label="Carton price per 1,000",
+        widget=forms.NumberInput(
+            attrs={**INPUT, "min": 0, "step": "0.01", "placeholder": "17.98"}
+        ),
+    )
+    sides = forms.TypedChoiceField(
+        choices=((1, "1 side"), (2, "2 sides")),
+        coerce=int,
+        initial=1,
+        label="Printed sides",
+        widget=forms.Select(attrs={**SELECT, "x-model": "sides"}),
+    )
+    side1 = forms.ChoiceField(
+        choices=INK_CHOICES,
+        initial="color",
+        label="Side 1",
+        widget=forms.Select(attrs=SELECT),
+    )
+    side2 = forms.ChoiceField(
+        choices=INK_CHOICES,
+        initial="color",
+        label="Side 2",
+        widget=forms.Select(attrs=SELECT),
+    )
+    sheets_per_piece = forms.IntegerField(
+        min_value=1,
+        max_value=100,
+        initial=1,
+        label="Sheets per piece",
+        widget=forms.NumberInput(attrs={**INPUT, "min": 1}),
+    )
+    pieces_per_sheet = forms.IntegerField(
+        min_value=1,
+        max_value=100,
+        initial=1,
+        label="Pieces per sheet",
+        widget=forms.NumberInput(attrs={**INPUT, "min": 1}),
+    )
+    spoilage_pct = forms.DecimalField(
+        required=False,
+        min_value=0,
+        max_value=50,
+        max_digits=4,
+        decimal_places=2,
+        initial=0,
+        label="Spoilage %",
+        widget=forms.NumberInput(
+            attrs={**INPUT, "min": 0, "max": 50, "step": "0.1", "placeholder": "0"}
+        ),
+    )
+    staples_each = forms.IntegerField(
+        min_value=0,
+        max_value=20,
+        initial=0,
+        label="Staples per piece",
+        widget=forms.NumberInput(
+            attrs={**INPUT, "min": 0, "max": 20, "x-ref": "staples"}
+        ),
+    )
+    inside_pages = forms.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=400,
+        initial=8,
+        label="Inside pages",
+        widget=forms.NumberInput(attrs={**INPUT, "min": 1}),
+    )
+    inside_stock_key = forms.ChoiceField(
+        choices=(),
+        required=False,
+        initial=DEFAULT_13X19_STOCK,
+        label="Inside stock",
+        widget=StockSelect(attrs={**SELECT, "x-model": "insideStock"}),
+    )
+    inside_side1 = forms.ChoiceField(
+        choices=INK_CHOICES,
+        initial="color",
+        label="Inside, one side",
+        widget=forms.Select(attrs=SELECT),
+    )
+    inside_side2 = forms.ChoiceField(
+        choices=INK_CHOICES,
+        initial="color",
+        label="Inside, other side",
+        widget=forms.Select(attrs=SELECT),
+    )
+    cover_pages = forms.IntegerField(
+        required=False,
+        min_value=0,
+        max_value=64,
+        initial=4,
+        label="Cover pages",
+        widget=forms.NumberInput(
+            attrs={**INPUT, "min": 0, "x-model.number": "coverPages"}
+        ),
+    )
+    cover_stock_key = forms.ChoiceField(
+        choices=(),
+        required=False,
+        initial=DEFAULT_COVER_STOCK,
+        label="Cover stock",
+        widget=StockSelect(attrs={**SELECT, "x-model": "coverStock"}),
+    )
+    cover_side1 = forms.ChoiceField(
+        choices=INK_CHOICES,
+        initial="color",
+        label="Cover, one side",
+        widget=forms.Select(attrs=SELECT),
+    )
+    cover_side2 = forms.ChoiceField(
+        choices=INK_CHOICES,
+        initial="color",
+        label="Cover, other side",
+        widget=forms.Select(attrs=SELECT),
+    )
+    cover_custom_name = forms.CharField(
+        max_length=200,
+        required=False,
+        label="Unlisted cover name",
+        widget=forms.TextInput(attrs=INPUT),
+    )
+    cover_custom_price_per_m = forms.DecimalField(
+        required=False,
+        min_value=0,
+        max_digits=8,
+        decimal_places=2,
+        label="Cover carton price per 1,000",
+        widget=forms.NumberInput(
+            attrs={**INPUT, "min": 0, "step": "0.01", "placeholder": "169.12"}
+        ),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["stock_key"].choices = stock_choices()
+        parents = stock_choices(parent_13x19_stocks())
+        self.fields["cut_stock_key"].choices = parents
+        self.fields["inside_stock_key"].choices = parents
+        self.fields["cover_stock_key"].choices = parents
+
+    def clean_spoilage_pct(self):
+        value = self.cleaned_data.get("spoilage_pct")
+        return Decimal("0") if value is None else value
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get("DELETE"):
+            return cleaned
+        job = cleaned.get("job_type")
+        if job == "cut_9_5x13":
+            cleaned["stock_key"] = cleaned.get("cut_stock_key") or ""
+            cleaned["pieces_per_sheet"] = 2
+            self._require_parent(cleaned.get("stock_key"), "cut_stock_key")
+        elif job == "envelope":
+            cleaned["pieces_per_sheet"] = 1
+            cleaned["sheets_per_piece"] = 1
+            self._require_kind(
+                cleaned.get("stock_key"),
+                "envelope",
+                "stock_key",
+                "Pick an envelope. Sheet stocks are for the sheet kind.",
+            )
+        elif job == "sheet":
+            self._require_kind(
+                cleaned.get("stock_key"),
+                "sheet",
+                "stock_key",
+                "Pick a sheet stock. Envelopes have their own kind.",
+            )
+        elif job == "booklet":
+            if not cleaned.get("inside_pages"):
+                self.add_error("inside_pages", "Enter the inside page count.")
+            self._require_parent(cleaned.get("inside_stock_key"), "inside_stock_key")
+            cover_pages = cleaned.get("cover_pages") or 0
+            if cover_pages:
+                self._require_parent(cleaned.get("cover_stock_key"), "cover_stock_key")
+        return cleaned
+
+    def _require_kind(self, key: str, kind: str, field: str, message: str) -> None:
+        if not key or key == "custom":
+            return
+        stock = STOCKS_BY_KEY.get(key)
+        if stock is not None and stock.kind != kind:
+            self.add_error(field, message)
+
+    def _require_parent(self, key: str, field: str) -> None:
+        if not key:
+            self.add_error(field, "Pick a 13×19 stock.")
+            return
+        if key == "custom":
+            return
+        stock = STOCKS_BY_KEY.get(key)
+        if stock is None or stock.size != "13x19":
+            self.add_error(field, "Pick a 13×19 stock. 9.5×13 is cut from that sheet.")
+
+
+def spec_from_cleaned(cleaned: dict) -> dict:
+    spec = {}
+    for key in SPEC_KEYS:
+        value = cleaned.get(key)
+        if isinstance(value, Decimal):
+            spec[key] = format(value, "f")
+        elif value is None:
+            spec[key] = ""
+        else:
+            spec[key] = value
+    return spec
+
+
+def initial_from_spec(spec: dict) -> dict:
+    data = dict(spec)
+    if data.get("job_type") == "cut_9_5x13":
+        data["cut_stock_key"] = data.get("stock_key") or DEFAULT_13X19_STOCK
+    return data
+
+
+LineFormSet = formset_factory(
+    EstimateLineForm,
+    extra=0,
+    min_num=1,
+    validate_min=False,
+    max_num=MAX_LINES,
+    validate_max=True,
+    can_delete=True,
+)
