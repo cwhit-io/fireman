@@ -136,71 +136,19 @@
   <div class="shrink-0 border-t border-base-300/60 p-2">
     <div class="flex items-center justify-between gap-2">
 
-      {# Theme picker — Alpine popup with click-outside auto-close #}
-      <div class="relative" x-data="{ open: false }">
-        <button @click="open = !open"
-                @keydown.escape.window="open = false"
-                class="btn btn-ghost btn-square btn-xs"
-                title="Theme"
-                :aria-expanded="open">
-          <span class="sr-only">Theme</span>
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M7 21a4 4 0 01-4-4V5a2 2 0 012-2h4a2 2 0 012 2v12a4 4 0 01-4 4zm0 0h12a2 2 0 002-2v-4a2 2 0 00-2-2h-2.343M11 7.343l1.657-1.657a2 2 0 012.828 0l2.829 2.829a2 2 0 010 2.828l-8.486 8.485M7 17h.01"/>
-          </svg>
-        </button>
-        <div x-show="open"
-             x-cloak
-             x-transition:enter="transition ease-out duration-100"
-             x-transition:enter-start="opacity-0 scale-95"
-             x-transition:enter-end="opacity-100 scale-100"
-             x-transition:leave="transition ease-in duration-75"
-             x-transition:leave-start="opacity-100 scale-100"
-             x-transition:leave-end="opacity-0 scale-95"
-             @click.outside="open = false"
-             class="absolute bottom-full left-0 mb-2 w-40 flex flex-col gap-0 p-1.5 bg-base-100 border border-base-300 rounded-lg shadow-lg z-50 overflow-y-auto max-h-72">
-
-          <p class="px-2 pt-1 pb-0.5 text-xs font-semibold uppercase tracking-wider text-base-content/40 select-none">Custom</p>
-          <button @click="open = false" data-set-theme="ember"      class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Ember</button>
-
-          <p class="px-2 pt-2 pb-0.5 text-xs font-semibold uppercase tracking-wider text-base-content/40 select-none">Light</p>
-          <button @click="open = false" data-set-theme="bumblebee"    class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Bumblebee</button>
-          <button @click="open = false" data-set-theme="cupcake"      class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Cupcake</button>
-          <button @click="open = false" data-set-theme="emerald"      class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Emerald</button>
-          <button @click="open = false" data-set-theme="corporate"    class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Corporate</button>
-          <button @click="open = false" data-set-theme="garden"       class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Garden</button>
-          <button @click="open = false" data-set-theme="lofi"         class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Lo-Fi</button>
-          <button @click="open = false" data-set-theme="pastel"       class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Pastel</button>
-          <button @click="open = false" data-set-theme="fantasy"      class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Fantasy</button>
-          <button @click="open = false" data-set-theme="wireframe"    class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Wireframe</button>
-          <button @click="open = false" data-set-theme="winter"       class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Winter</button>
-          <button @click="open = false" data-set-theme="nord"         class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Nord</button>
-          <button @click="open = false" data-set-theme="lemonade"     class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Lemonade</button>
-          <button @click="open = false" data-set-theme="silk"         class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Silk</button>
-          <button @click="open = false" data-set-theme="caramellatte" class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Caramel Latte</button>
-          <button @click="open = false" data-set-theme="autumn"       class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Autumn</button>
-          <button @click="open = false" data-set-theme="business"     class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Business</button>
-          <button @click="open = false" data-set-theme="valentine"    class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Valentine</button>
-          <button @click="open = false" data-set-theme="cmyk"         class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">CMYK</button>
-          <button @click="open = false" data-set-theme="aqua"         class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Aqua</button>
-          <button @click="open = false" data-set-theme="acid"         class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Acid</button>
-          <button @click="open = false" data-set-theme="cyberpunk"    class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Cyberpunk</button>
-          <button @click="open = false" data-set-theme="sunset"       class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Sunset</button>
-          <button @click="open = false" data-set-theme="retro"        class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Retro</button>
-
-          <p class="px-2 pt-2 pb-0.5 text-xs font-semibold uppercase tracking-wider text-base-content/40 select-none">Dark</p>
-          <button @click="open = false" data-set-theme="dark"         class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Dark</button>
-          <button @click="open = false" data-set-theme="synthwave"    class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Synthwave</button>
-          <button @click="open = false" data-set-theme="halloween"    class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Halloween</button>
-          <button @click="open = false" data-set-theme="forest"       class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Forest</button>
-          <button @click="open = false" data-set-theme="luxury"       class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Luxury</button>
-          <button @click="open = false" data-set-theme="dracula"      class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Dracula</button>
-          <button @click="open = false" data-set-theme="night"        class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Night</button>
-          <button @click="open = false" data-set-theme="dim"          class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Dim</button>
-          <button @click="open = false" data-set-theme="coffee"       class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Coffee</button>
-          <button @click="open = false" data-set-theme="abyss"        class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Abyss</button>
-          <button @click="open = false" data-set-theme="black"        class="text-left text-sm py-1.5 px-2 rounded-md hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors">Black</button>
-        </div>
-      </div>
+      <button type="button"
+              data-theme-toggle
+              class="btn btn-ghost btn-square btn-xs"
+              title="Switch to dark theme"
+              aria-pressed="false"
+              aria-label="Switch to dark theme">
+        <svg class="theme-toggle-moon h-4 w-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"/>
+        </svg>
+        <svg class="theme-toggle-sun h-4 w-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/>
+        </svg>
+      </button>
 
       {# Help / Resources page icon button #}
       <a href="{% url 'core:links' %}"
