@@ -1,0 +1,8 @@
+<div>
+  <label for="{{ field.id_for_label }}" class="block text-sm font-medium mb-1">{{ field.label }}</label>
+  {{ field }}
+  {% if help %}<p class="text-xs text-base-content/50 mt-1">{{ help }}</p>{% endif %}
+  {% for error in field.errors %}
+    <p class="text-error text-xs mt-1">{{ error }}</p>
+  {% endfor %}
+</div>

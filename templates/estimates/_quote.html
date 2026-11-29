@@ -1,0 +1,109 @@
+<div id="estimate-quote" class="card bg-base-200 border border-base-300 shadow-sm">
+  <div class="card-body gap-3">
+    {% if banner_error %}
+      <div class="alert alert-warning"><span>{{ banner_error }}</span></div>
+    {% endif %}
+    {% if quote %}
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p class="text-xs font-semibold uppercase tracking-wide text-base-content/50">Estimate</p>
+          <p class="text-4xl font-extrabold tracking-tight">{{ quote.total_display }}</p>
+          {% if quote.per_piece_display %}
+            <p class="text-base-content/70">{{ quote.per_piece_display }} each</p>
+          {% endif %}
+        </div>
+        {% if quote.paper_unknown %}
+          <span class="badge badge-warning">Paper price unknown</span>
+        {% endif %}
+      </div>
+
+      {% if not estimate %}
+        <p class="text-sm text-base-content/70">Not saved yet. Save keeps this estimate so you can open it again.</p>
+      {% elif rate_changed %}
+        <p class="text-sm text-base-content/70">This price uses the current rates. Save to update the stored total.</p>
+      {% endif %}
+
+      {% if charge_line %}
+        <p class="text-sm">
+          {% if charge_line.ministry %}Charge to {{ charge_line.ministry }}{% else %}Ministry charge{% endif %}{% if charge_line.gl_number %} · GL {{ charge_line.gl_number }}{% endif %}{% if charge_line.account_name %} · {{ charge_line.account_name }}{% endif %}
+        </p>
+      {% endif %}
+
+      <div class="space-y-4">
+        {% for part in quote.parts %}
+          <div class="bg-base-100 border border-base-300 rounded-lg p-3">
+            <p class="font-semibold">{{ part.heading }}</p>
+            <p class="mt-1">{{ part.one_line }}</p>
+            <div class="overflow-x-auto mt-3">
+              <table class="table table-sm">
+                <thead>
+                  <tr>
+                    <th>Item</th>
+                    <th class="text-right">Count</th>
+                    <th class="text-right">Rate</th>
+                    <th class="text-right">Cost</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for section in part.sections %}
+                    {% if part.sections|length > 1 %}
+                      <tr><th colspan="4" class="text-xs uppercase tracking-wide">{{ section.name }}</th></tr>
+                    {% endif %}
+                    {% if section.color_clicks %}
+                      <tr>
+                        <td>Color clicks{% if section.name and part.sections|length > 1 %} · {{ section.name }}{% endif %}</td>
+                        <td class="text-right">{{ section.color_clicks }}</td>
+                        <td class="text-right">{{ rates.color }}</td>
+                        <td class="text-right">{{ section.color_cost_display }}</td>
+                      </tr>
+                    {% endif %}
+                    {% if section.bw_clicks %}
+                      <tr>
+                        <td>Black &amp; white clicks{% if section.name and part.sections|length > 1 %} · {{ section.name }}{% endif %}</td>
+                        <td class="text-right">{{ section.bw_clicks }}</td>
+                        <td class="text-right">{{ rates.bw }}</td>
+                        <td class="text-right">{{ section.bw_cost_display }}</td>
+                      </tr>
+                    {% endif %}
+                    <tr>
+                      <td>Paper · {{ section.stock_label }}</td>
+                      <td class="text-right">{{ section.sheets }}</td>
+                      <td class="text-right">{{ section.paper_rate_display }}</td>
+                      <td class="text-right">{{ section.paper_cost_display }}</td>
+                    </tr>
+                  {% endfor %}
+                  {% if part.staple_count %}
+                    <tr>
+                      <td>Staples</td>
+                      <td class="text-right">{{ part.staple_count }}</td>
+                      <td class="text-right">{{ rates.staple }}</td>
+                      <td class="text-right">{{ part.staple_cost_display }}</td>
+                    </tr>
+                  {% endif %}
+                </tbody>
+              </table>
+            </div>
+            {% if part.notes %}
+              <ul class="mt-2 space-y-1 text-sm text-base-content/70">
+                {% for note in part.notes %}
+                  <li class="flex gap-2"><span aria-hidden="true">·</span><span>{{ note }}</span></li>
+                {% endfor %}
+              </ul>
+            {% endif %}
+          </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="font-semibold">Price updates here</p>
+      <p class="text-sm text-base-content/70">
+        The total follows the job as you change it. Save keeps the specs so you do not have to enter them again.
+      </p>
+    {% endif %}
+    <p class="text-xs text-base-content/50">
+      Rates as of {{ rates.as_of }}. Color {{ rates.color }} per click, black &amp; white {{ rates.bw }} per click.
+      One click is one side of one sheet, including 11×17, 12×18, and 13×19.
+      Staples are {{ rates.staple_sku }}, {{ rates.staple }} each.
+      Paper is the CMP carton price.
+    </p>
+  </div>
+</div>

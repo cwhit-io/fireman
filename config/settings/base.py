@@ -70,6 +70,7 @@ INSTALLED_APPS = [
     "apps.mailmerge",
     "apps.brand_assets",
     "apps.tracking",
+    "apps.estimates",
 ]
 
 AUTH_USER_MODEL = "core.User"

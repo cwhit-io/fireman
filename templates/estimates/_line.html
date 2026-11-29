@@ -1,0 +1,110 @@
+<div
+  class="card bg-base-100 border border-base-300 shadow-sm"
+  x-data="estimateLine($el.dataset)"
+  data-job="{{ form.job_type.value|default:'sheet' }}"
+  data-stock="{{ form.stock_key.value|default:'' }}"
+  data-cut-stock="{{ form.cut_stock_key.value|default:'' }}"
+  data-sides="{{ form.sides.value|default:'1' }}"
+  data-inside-stock="{{ form.inside_stock_key.value|default:'' }}"
+  data-cover-stock="{{ form.cover_stock_key.value|default:'' }}"
+  data-cover-pages="{{ form.cover_pages.value|default:'4' }}"
+  data-deleted="{% if form.DELETE.value %}true{% else %}false{% endif %}"
+>
+  <div class="card-body gap-4">
+    <input type="checkbox" name="{{ form.DELETE.html_name }}" x-model="deleted" class="hidden">
+
+    <div x-show="deleted" x-cloak class="flex flex-wrap items-center justify-between gap-2">
+      <p class="text-sm text-base-content/70">This part is left out of the price. Save drops it.</p>
+      <button type="button" class="btn btn-ghost btn-sm" @click="deleted = false">Undo</button>
+    </div>
+
+    <div x-show="!deleted" class="space-y-4">
+      {% if form.non_field_errors %}
+        <div class="text-error text-sm">
+          {% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
+        </div>
+      {% endif %}
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {% include "estimates/_field.html" with field=form.label %}
+        {% include "estimates/_field.html" with field=form.finished_size %}
+        {% include "estimates/_field.html" with field=form.job_type %}
+        {% include "estimates/_field.html" with field=form.quantity %}
+      </div>
+
+      <div x-show="job === 'sheet' || job === 'envelope'" x-cloak class="space-y-3">
+        {% include "estimates/_field.html" with field=form.stock_key %}
+        <p x-show="job === 'envelope'" class="text-xs text-base-content/50">
+          Pre-printed logo envelopes are priced as this blank stock plus the clicks to print them.
+        </p>
+      </div>
+
+      <div x-show="job === 'cut_9_5x13'" x-cloak class="space-y-3">
+        {% include "estimates/_field.html" with field=form.cut_stock_key %}
+        <p class="text-xs text-base-content/50">
+          Two 9.5×13 pieces print on one 13×19 sheet. Each side of that sheet is one click.
+          Paper is half the 13×19 carton price. An odd count rounds up to a whole sheet.
+        </p>
+      </div>
+
+      <div x-show="(job === 'sheet' || job === 'envelope') && stock === 'custom' || job === 'cut_9_5x13' && cutStock === 'custom' || job === 'booklet' && insideStock === 'custom'" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {% include "estimates/_field.html" with field=form.custom_stock_name %}
+        {% include "estimates/_field.html" with field=form.custom_price_per_m help="CMP carton price per 1,000. Leave this blank if you do not have it and the quote will show the click cost only." %}
+      </div>
+
+      <div x-show="job !== 'booklet'" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {% include "estimates/_field.html" with field=form.sides %}
+        {% include "estimates/_field.html" with field=form.side1 %}
+        <div x-show="sides === '2'" x-cloak>
+          {% include "estimates/_field.html" with field=form.side2 %}
+        </div>
+      </div>
+
+      <div x-show="job === 'sheet'" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {% include "estimates/_field.html" with field=form.pieces_per_sheet help="How many finished pieces fit on one sheet. A flyer is 1. Four postcards on a 13×19 is 4." %}
+        {% include "estimates/_field.html" with field=form.sheets_per_piece help="A single flyer is 1. A 3-sheet handout is 3. Every sheet uses the sides chosen above." %}
+      </div>
+
+      <div x-show="job === 'cut_9_5x13'" x-cloak>
+        {% include "estimates/_field.html" with field=form.sheets_per_piece help="How many 9.5×13 sheets are in one piece. Most jobs are 1." %}
+      </div>
+
+      <div x-show="job === 'booklet'" x-cloak class="space-y-4">
+        <p class="text-xs text-base-content/50">
+          A 6×9 booklet is imposed on 9.5×13, two of those on each 13×19 sheet.
+          Page counts have to be a multiple of 4; anything else rounds up.
+          Use 0 cover pages for a self-cover. A saddle stitch usually takes 2 staples.
+        </p>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {% include "estimates/_field.html" with field=form.inside_pages %}
+          {% include "estimates/_field.html" with field=form.inside_stock_key %}
+          {% include "estimates/_field.html" with field=form.inside_side1 %}
+          {% include "estimates/_field.html" with field=form.inside_side2 %}
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {% include "estimates/_field.html" with field=form.cover_pages help="0 for a self-cover. 4 is a wrap cover." %}
+          <div x-show="Number(coverPages) > 0" x-cloak class="space-y-4">
+            {% include "estimates/_field.html" with field=form.cover_stock_key %}
+          </div>
+        </div>
+        <div x-show="Number(coverPages) > 0" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {% include "estimates/_field.html" with field=form.cover_side1 %}
+          {% include "estimates/_field.html" with field=form.cover_side2 %}
+        </div>
+        <div x-show="coverStock === 'custom' && Number(coverPages) > 0" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {% include "estimates/_field.html" with field=form.cover_custom_name %}
+          {% include "estimates/_field.html" with field=form.cover_custom_price_per_m help="13×19 carton price per 1,000. Leave blank if you do not have it." %}
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {% include "estimates/_field.html" with field=form.spoilage_pct help="Leave at 0 unless this is a large run or a cover stock. Those usually add 2–3%." %}
+        {% include "estimates/_field.html" with field=form.staples_each help="Konica Minolta SK-601H, $0.00833 each. A saddle-stitched booklet usually takes 2." %}
+      </div>
+
+      <div class="flex justify-end">
+        <button type="button" class="btn btn-ghost btn-sm text-error" @click="deleted = true">Remove part</button>
+      </div>
+    </div>
+  </div>
+</div>

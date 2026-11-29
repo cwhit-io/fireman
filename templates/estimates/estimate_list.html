@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block extra_head %}<title>Estimates · Ember</title>{% endblock %}
+{% block content %}
+<div class="max-w-6xl mx-auto px-4 py-8" x-data="{ deleteModal: false, deleteUrl: '' }">
+
+  <div class="modal" :class="deleteModal ? 'modal-open' : ''" role="dialog" aria-modal="true">
+    <div class="modal-box max-w-sm">
+      <h3 class="font-bold text-lg">Delete this estimate?</h3>
+      <p class="text-base-content/70 text-sm mt-2">It will be removed from the saved list.</p>
+      <div class="modal-action">
+        <form method="post" :action="deleteUrl">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-error">Delete</button>
+        </form>
+        <button type="button" class="btn btn-ghost" @click="deleteModal = false">Cancel</button>
+      </div>
+    </div>
+    <div class="modal-backdrop bg-black/40" @click="deleteModal = false"></div>
+  </div>
+
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+    <div>
+      <h1 class="text-3xl font-extrabold tracking-tight">Estimates</h1>
+      <p class="text-base-content/60 mt-1 text-sm">
+        In-house Konica Minolta prices. Rates as of {{ rates.as_of }}.
+      </p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <form method="get" action="{% url 'estimates:list' %}" class="join" role="search">
+        <input type="search" name="q" value="{{ query }}" placeholder="Search estimates"
+               class="input input-bordered input-sm join-item w-44 sm:w-64" aria-label="Search estimates">
+        <button type="submit" class="btn btn-sm btn-neutral join-item">Search</button>
+        {% if query %}
+          <a href="{% url 'estimates:list' %}" class="btn btn-sm btn-ghost join-item">Clear</a>
+        {% endif %}
+      </form>
+      <a href="{% url 'estimates:new' %}" class="btn btn-primary btn-sm sm:btn-md">New estimate</a>
+    </div>
+  </div>
+
+  {% if not rows %}
+    <div class="card bg-base-100 border border-base-300 shadow-sm">
+      <div class="card-body">
+        <p class="font-semibold">{% if query %}No estimates match that search.{% else %}No saved estimates yet.{% endif %}</p>
+        <p class="text-sm text-base-content/70">A saved estimate keeps the quantity, stock, and sides so the price can be opened again.</p>
+        <div>
+          <a href="{% url 'estimates:new' %}" class="btn btn-primary btn-sm">New estimate</a>
+        </div>
+      </div>
+    </div>
+  {% else %}
+    <div class="space-y-3">
+      {% for row in rows %}
+        <div class="card bg-base-100 border border-base-300 shadow-sm">
+          <div class="card-body p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+            <a href="{% url 'estimates:edit' row.estimate.pk %}" class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 class="font-semibold truncate">{{ row.estimate.title }}</h2>
+                <p class="font-bold">
+                  {% if row.quote %}{{ row.quote.total_display }}{% elif row.estimate.total %}${{ row.estimate.total }}{% else %}—{% endif %}
+                </p>
+              </div>
+              <p class="text-sm text-base-content/70 mt-1">
+                {% if row.quote %}{{ row.quote.one_line }}{% elif row.error %}{{ row.error }}{% endif %}
+              </p>
+              <p class="text-xs text-base-content/50 mt-1">
+                {{ row.estimate.updated_at|date:"M j, Y H:i" }}
+                {% if row.estimate.created_by %} · {{ row.estimate.created_by }}{% endif %}
+                {% if row.estimate.ministry %} · {{ row.estimate.ministry }}{% endif %}
+                {% if row.estimate.gl_number %} · GL {{ row.estimate.gl_number }}{% endif %}
+                {% if row.quote.paper_unknown or row.estimate.paper_unknown %} · paper price unknown{% endif %}
+              </p>
+            </a>
+            <button type="button" class="btn btn-ghost btn-sm text-error shrink-0"
+                    @click="deleteUrl = '{% url 'estimates:delete' row.estimate.pk %}'; deleteModal = true">
+              Delete
+            </button>
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+</div>
+{% endblock %}
