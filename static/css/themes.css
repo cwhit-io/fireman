@@ -1,0 +1,83 @@
+/* Ember light and Ember dark. Shape tokens match the previous DaisyUI default
+   (bumblebee) so buttons and fields keep their current radius and depth. */
+
+[data-theme="ember"],
+[data-theme="ember-dark"] {
+  --radius-selector: 1rem;
+  --radius-field: 0.5rem;
+  --radius-box: 1rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 1;
+  --noise: 0;
+}
+
+[data-theme="ember"] {
+  color-scheme: light;
+
+  --color-primary: #4d8ccd;
+  --color-primary-content: #ffffff;
+
+  --color-secondary: #ff6b6b;
+  --color-secondary-content: #ffffff;
+
+  --color-accent: #1db973;
+  --color-accent-content: #ffffff;
+
+  --color-neutral: #3c3c3c;
+  --color-neutral-content: #f7f5f2;
+
+  --color-base-100: #fafaf9;
+  --color-base-200: #f0efed;
+  --color-base-300: #dddbd8;
+  --color-base-content: #020202;
+
+  --color-info: #4d8ccd;
+  --color-success: #3ecf8e;
+  --color-warning: #eaa63b;
+  --color-error: #af2b1d;
+
+  --color-info-content: #ffffff;
+  --color-success-content: #ffffff;
+  --color-warning-content: #ffffff;
+  --color-error-content: #ffffff;
+}
+
+[data-theme="ember-dark"] {
+  color-scheme: dark;
+
+  /* Same brand hues on warm charcoal surfaces. Error is lifted so
+     text-error stays readable on the dark page. */
+  --color-primary: #4d8ccd;
+  --color-primary-content: #ffffff;
+
+  --color-secondary: #ff6b6b;
+  --color-secondary-content: #ffffff;
+
+  --color-accent: #1db973;
+  --color-accent-content: #ffffff;
+
+  --color-neutral: #4a4743;
+  --color-neutral-content: #f4f1ec;
+
+  --color-base-100: #1c1b19;
+  --color-base-200: #262421;
+  --color-base-300: #3d3a36;
+  --color-base-content: #f4f1ec;
+
+  --color-info: #4d8ccd;
+  --color-success: #3ecf8e;
+  --color-warning: #eaa63b;
+  --color-error: #e07064;
+
+  --color-info-content: #ffffff;
+  --color-success-content: #ffffff;
+  --color-warning-content: #1c1b19;
+  --color-error-content: #1c1b19;
+}
+
+[data-theme="ember"] .theme-toggle-sun,
+[data-theme="ember-dark"] .theme-toggle-moon {
+  display: none;
+}

@@ -279,11 +279,9 @@ DAISY_SETTINGS = {
     "DEFAULT_THEME": "ember",
     "DONT_SUPPORT_ME": True,
     "SHOW_THEME_SELECTOR": True,
+    "EXTRA_STYLES": ["/static/css/themes.css"],
     "THEME_LIST": [
         {"name": "Ember", "value": "ember"},
-        {"name": "Light", "value": "light"},
-        {"name": "Dark", "value": "dark"},
-        {"name": "Dracula", "value": "dracula"},
-        {"name": "CMYK", "value": "cmyk"},
+        {"name": "Ember Dark", "value": "ember-dark"},
     ],
 }
