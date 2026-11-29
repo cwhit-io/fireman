@@ -7,6 +7,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="description" content="{% block meta_description %}Ember — your friendly print helper. Prep PDFs and send jobs with confidence.{% endblock %}" />
   <link rel="icon" type="image/png" href="{% static 'logo.png' %}">
+  {# Apply the saved theme before CSS paints #}
+  <script src="{% static 'js/theme.js' %}"></script>
   <link rel="stylesheet" href="{% static 'css/output.css' %}">
   <link rel="stylesheet" href="{% static 'css/fonts.css' %}">
   <!-- Google Fonts: Figtree (body) + Barlow Semi Condensed (headings / CTAs) -->
@@ -82,8 +84,6 @@
   </script>
   {# Alpine.js — lightweight reactivity for dropdowns, toggles, calculator, etc. #}
   <script defer src="{% static 'js/alpine.min.js' %}"></script>
-  {# DaisyUI theme controller — enables theme switching #}
-  <script src="{% static 'js/theme.js' %}"></script>
   {% block extra_js %}{% endblock %}
   {% if debug %}{% django_browser_reload_script %}{% endif %}
 </body>
