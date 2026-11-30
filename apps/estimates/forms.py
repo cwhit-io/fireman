@@ -45,6 +45,7 @@ SPEC_KEYS = (
     "cover_stock_key",
     "cover_side1",
     "cover_side2",
+    "cover_sides",
     "cover_custom_name",
     "cover_custom_price_per_m",
 )
@@ -240,6 +241,14 @@ class EstimateLineForm(forms.Form):
         choices=INK_CHOICES,
         initial="color",
         label="Cover, other side",
+        widget=forms.Select(attrs=SELECT),
+    )
+    cover_sides = forms.TypedChoiceField(
+        choices=((1, "1 side"), (2, "2 sides")),
+        coerce=int,
+        initial=2,
+        required=False,
+        label="Cover printed sides",
         widget=forms.Select(attrs=SELECT),
     )
     cover_custom_name = forms.CharField(

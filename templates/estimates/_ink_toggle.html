@@ -1,6 +1,7 @@
 {% comment %}
   Color / black & white as a switch. The posted value is "color" or "bw".
   Expects: field (a bound form field), label (text shown on the left).
+  Optional: mirror (a second field name that gets the same value).
 {% endcomment %}
 <div class="flex items-center justify-between gap-3 rounded-box border border-base-300 px-3 py-2"
      x-data="{ on: {% if field.value == 'bw' %}false{% else %}true{% endif %} }">
@@ -10,5 +11,6 @@
     <input type="checkbox" class="toggle toggle-primary toggle-sm" x-model="on" aria-label="{{ label }}">
     <span :class="on ? 'font-bold' : 'text-base-content/50'">Color</span>
     <input type="hidden" name="{{ field.html_name }}" :value="on ? 'color' : 'bw'">
+    {% if mirror %}<input type="hidden" name="{{ mirror }}" :value="on ? 'color' : 'bw'">{% endif %}
   </label>
 </div>
