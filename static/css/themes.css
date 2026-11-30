@@ -47,12 +47,12 @@
 [data-theme="ember-dark"] {
   color-scheme: dark;
 
-  /* Midnight ink surfaces with a faint cool tint, brand hues lifted so they
-     hold up on dark. Filled controls use dark text (~7:1 or better); text on
-     the page is ~15:1. Borders are kept just visible without shouting.     */
+  /* Slate-navy surfaces with a cool tint, a vivid blue for actions, and
+     status colors that stay readable on the dark page. Filled buttons use
+     white or dark text at 4.5:1 or better.                               */
 
-  --color-primary: #6ea8fe;
-  --color-primary-content: #0b1220;
+  --color-primary: #2c6fe6;
+  --color-primary-content: #ffffff;
 
   --color-secondary: #ff8a80;
   --color-secondary-content: #1a0907;
@@ -60,13 +60,13 @@
   --color-accent: #34d399;
   --color-accent-content: #04140d;
 
-  --color-neutral: #252b36;
-  --color-neutral-content: #e6e9ef;
+  --color-neutral: #232c39;
+  --color-neutral-content: #e4e9f1;
 
-  --color-base-100: #0e1117;
-  --color-base-200: #161a22;
-  --color-base-300: #353d4d;
-  --color-base-content: #e6e9ef;
+  --color-base-100: #111822;
+  --color-base-200: #17212e;
+  --color-base-300: #2a3442;
+  --color-base-content: #e4e9f1;
 
   --color-info: #60a5fa;
   --color-success: #34d399;
