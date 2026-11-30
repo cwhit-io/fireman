@@ -60,7 +60,7 @@
   </div>
   {% with ps=job.printer_status %}
   {% if ps.0 %}
-  <div class="alert {% if ps.0 == 'success' %}alert-success{% elif ps.0 == 'error' %}alert-error{% elif ps.0 == 'warning' %}alert-warning{% else %}alert-info{% endif %} shadow-sm mb-6">
+  <div class="alert alert-soft {% if ps.0 == 'success' %}alert-success{% elif ps.0 == 'error' %}alert-error{% elif ps.0 == 'warning' %}alert-warning{% else %}alert-info{% endif %} shadow-sm mb-6">
     <span>{{ ps.1 }}</span>
   </div>
   {% endif %}
@@ -68,7 +68,7 @@
   {% if messages %}
   <div class="space-y-2 mb-6">
     {% for message in messages %}
-      <div class="alert {% if message.tags == 'error' %}alert-error{% elif message.tags == 'warning' %}alert-warning{% else %}alert-success{% endif %} shadow-sm">
+      <div class="alert alert-soft {% if message.tags == 'error' %}alert-error{% elif message.tags == 'warning' %}alert-warning{% else %}alert-success{% endif %} shadow-sm">
         <span>{{ message }}</span>
       </div>
     {% endfor %}
@@ -79,7 +79,7 @@
   <div class="card card-bordered shadow mb-6 overflow-hidden">
 
     {# Card header #}
-    <div class="bg-primary text-primary-content px-5 py-3 flex items-center gap-2">
+    <div class="bg-base-300 text-base-content px-5 py-3 flex items-center gap-2">
       <span class="text-xl">🐾</span>
       <h2 class="font-bold text-base">Operator Checklist</h2>
       <span class="ml-auto text-xs opacity-70">Inspector says: double-check everything!</span>
@@ -108,7 +108,7 @@
                   </div>
                 </form>
                 {% if sheets_needed %}
-                <div class="alert alert-success mt-3 py-2">
+                <div class="alert alert-soft alert-success mt-3 py-2">
                   <span>For <strong>{{ finished_qty }}</strong> pieces at <strong>{{ per_sheet }}</strong> up
                   — you need <strong>{{ sheets_needed }}</strong> sheet{{ sheets_needed|pluralize }} total.</span>
                 </div>
@@ -127,7 +127,7 @@
                     <p class="text-xs font-medium text-base-content/60 mt-1">sheets to load in Fiery</p>
                   </div>
                   <div class="flex items-center">
-                    <div class="alert alert-info py-3 px-4 w-full">
+                    <div class="alert alert-soft alert-info py-3 px-4 w-full">
                       <svg class="w-5 h-5 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
                         <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"></path>
                       </svg>
@@ -596,7 +596,7 @@
       </table>
 
       {% if job.error_message %}
-      <div class="alert alert-error mt-4">
+      <div class="alert alert-soft alert-error mt-4">
         <div>
           <p class="font-medium">Error:</p>
           <pre class="text-xs mt-1 whitespace-pre-wrap">{{ job.error_message }}</pre>
@@ -757,7 +757,7 @@
           </ol>
         </div>
         <div class="divider"></div>
-        <div class="alert alert-info">
+        <div class="alert alert-soft alert-info">
           <div class="flex items-start gap-2">
             <svg class="w-5 h-5 mt-0.5 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
               <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"></path>
