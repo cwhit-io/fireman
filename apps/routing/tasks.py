@@ -1,8 +1,17 @@
 import logging
 
 from celery import shared_task
+from django.utils import timezone
 
 logger = logging.getLogger(__name__)
+
+
+@shared_task
+def reconcile_printer_status_task() -> dict:
+    """Ask the printer which sent jobs it has finished, aborted, or canceled."""
+    from apps.routing.reconcile import reconcile_sent_jobs
+
+    return reconcile_sent_jobs()
 
 
 @shared_task
@@ -50,7 +59,9 @@ def send_job_task(job_id: str, duplex_override: str | None = None) -> None:
             duplex_override=duplex_override,
         )
         job.status = PrintJob.Status.SENT
-        job.save(update_fields=["status"])
+        job.sent_at = timezone.now()
+        job.printer_job_name = title
+        job.save(update_fields=["status", "sent_at", "printer_job_name"])
     except Exception as exc:
         logger.exception("Failed to send job %s: %s", job_id, exc)
         job.status = PrintJob.Status.ERROR

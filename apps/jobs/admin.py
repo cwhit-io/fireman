@@ -7,6 +7,7 @@ from .models import PrintJob
 _STATUS_COLORS = {
     PrintJob.Status.ERROR: "#dc2626",
     PrintJob.Status.SENT: "#16a34a",
+    PrintJob.Status.PRINTED: "#15803d",
     PrintJob.Status.IMPOSED: "#2563eb",
     PrintJob.Status.PROCESSING: "#ea580c",
 }
