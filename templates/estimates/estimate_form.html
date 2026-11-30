@@ -32,7 +32,8 @@
     {% endif %}
   </div>
 
-  <form method="post" class="space-y-6" id="estimate-form"
+  <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_24rem] gap-8 items-start">
+  <form method="post" class="space-y-6 min-w-0" id="estimate-form"
         action="{% if estimate %}{% url 'estimates:edit' estimate.pk %}{% else %}{% url 'estimates:new' %}{% endif %}"
         hx-post="{% if estimate %}{% url 'estimates:edit' estimate.pk %}{% else %}{% url 'estimates:new' %}{% endif %}"
         hx-trigger="input delay:300ms, change delay:120ms, recalc"
@@ -65,8 +66,9 @@
     </div>
   </form>
 
-  <div class="mt-8">
+  <aside class="lg:sticky lg:top-6 min-w-0">
     {% include "estimates/_quote.html" %}
+  </aside>
   </div>
 </div>
 {% endblock %}
