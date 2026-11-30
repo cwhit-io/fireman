@@ -55,15 +55,6 @@
           </div>
         {% endif %}
         {% include "estimates/_field.html" with field=header_form.title %}
-        {% include "estimates/_field.html" with field=header_form.notes %}
-
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {% include "estimates/_field.html" with field=header_form.ministry %}
-          {% include "estimates/_field.html" with field=header_form.gl_number %}
-          <div class="sm:col-span-2">
-            {% include "estimates/_field.html" with field=header_form.account_name help="Optional. Leave blank unless this job is charged to a ministry. Nothing here is looked up." %}
-          </div>
-        </div>
       </div>
     </div>
 
