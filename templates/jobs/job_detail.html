@@ -58,6 +58,13 @@
       Review page count, media, and finishing before sending to print.
     </p>
   </div>
+  {% with ps=job.printer_status %}
+  {% if ps.0 %}
+  <div class="alert {% if ps.0 == 'success' %}alert-success{% elif ps.0 == 'error' %}alert-error{% elif ps.0 == 'warning' %}alert-warning{% else %}alert-info{% endif %} shadow-sm mb-6">
+    <span>{{ ps.1 }}</span>
+  </div>
+  {% endif %}
+  {% endwith %}
   {% if messages %}
   <div class="space-y-2 mb-6">
     {% for message in messages %}
@@ -203,7 +210,9 @@
       <div class="bg-base-200 flex flex-col items-center justify-center gap-3 px-4 py-4">
         <img src="{% static 'inspector.png' %}" alt="Ember Inspector" class="w-40 h-40 object-contain" />
         <p class="text-sm text-center text-base-content/70">
-          {% if job.status == 'sent' %}
+          {% if job.status == 'printed' %}
+            Delivered! Nothing left for me to chase.
+          {% elif job.status == 'sent' %}
             Looks good to me — let's get this one out the door!
           {% elif job.status == 'error' %}
             Something needs fixing before I sign off.

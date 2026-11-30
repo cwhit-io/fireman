@@ -169,6 +169,8 @@ FIERY_API_PASS = env("FIERY_API_PASS", default="")
 # Access key registered in Fiery Configure → Security → API Access Rights
 FIERY_API_KEY = env("FIERY_API_KEY", default="")
 FIERY_VERIFY_SSL = env.bool("FIERY_VERIFY_SSL", default=False)
+# IPP endpoint used to ask the Fiery which jobs it has printed (Get-Jobs)
+FIERY_IPP_URI = env("FIERY_IPP_URI", default="ipp://10.10.96.103/ipp/print")
 
 # ── Preflight constants ──────────────────────────────────────────────────────
 # Required bleed (0.125" = 9pt)
@@ -268,6 +270,11 @@ CELERY_BEAT_SCHEDULE = {
     "purge-old-print-jobs": {
         "task": "apps.jobs.tasks.purge_old_jobs_task",
         "schedule": crontab(hour=3, minute=15),
+    },
+    # Ask the printer whether recently sent jobs have actually printed.
+    "reconcile-printer-status": {
+        "task": "apps.routing.tasks.reconcile_printer_status_task",
+        "schedule": 120.0,
     },
 }
 
