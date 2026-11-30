@@ -68,7 +68,7 @@
             <div class="flex items-start justify-between gap-3">
               {% include "jobs/_job_thumb.html" with job=job %}
               <div class="min-w-0 flex-1">
-                <a href="{% url 'jobs:detail' job.pk %}" class="link link-primary text-base font-semibold block truncate">{{ job.name|default:job.pk }}</a>
+                <a href="{% url 'jobs:detail' job.pk %}" class="link link-hover text-base font-semibold block truncate">{{ job.name|default:job.pk }}</a>
                 <p class="text-xs text-base-content/60 mt-0.5 whitespace-nowrap">{{ job.page_count|default:"—" }} pgs · {{ job.page_size_label }}</p>
                 {% if job.imposition_template or job.cutter_program and job.cutter_program.duplo_code %}
                 <p class="text-xs text-base-content/70 mt-1 whitespace-nowrap">
@@ -131,7 +131,7 @@
                 {% include "jobs/_job_thumb.html" with job=job %}
               </td>
               <td class="px-3 py-4 max-w-xs">
-                <a href="{% url 'jobs:detail' job.pk %}" class="link link-primary text-base font-semibold block truncate" title="{{ job.name|default:job.pk }}">{{ job.name|default:job.pk }}</a>
+                <a href="{% url 'jobs:detail' job.pk %}" class="link link-hover text-base font-semibold block truncate" title="{{ job.name|default:job.pk }}">{{ job.name|default:job.pk }}</a>
                 <div class="text-xs text-base-content/60 mt-0.5 whitespace-nowrap">{{ job.page_count|default:"—" }} pgs · {{ job.page_size_label }}</div>
               </td>
               <td class="px-3 py-4 text-sm whitespace-nowrap">
@@ -193,7 +193,7 @@
         <div class="flex items-start justify-between gap-3">
           {% include "jobs/_job_thumb.html" with job=job %}
           <div class="min-w-0 flex-1">
-            <a href="{% url 'jobs:detail' job.pk %}" class="link link-primary text-base font-semibold block truncate">{{ job.name|default:job.pk }}</a>
+            <a href="{% url 'jobs:detail' job.pk %}" class="link link-hover text-base font-semibold block truncate">{{ job.name|default:job.pk }}</a>
             <p class="text-xs text-base-content/60 mt-0.5 whitespace-nowrap">{{ job.page_count|default:"—" }} pgs · {{ job.page_size_label }}</p>
             {% if job.imposition_template or job.cutter_program and job.cutter_program.duplo_code %}
             <p class="text-xs text-base-content/70 mt-1 whitespace-nowrap">
@@ -228,7 +228,7 @@
               type="button"
               @click="deleteModal = true; deleteUrl = $el.dataset.deleteUrl"
               data-delete-url="{% url 'jobs:delete' job.pk %}"
-              class="btn btn-ghost btn-square btn-xs text-error" title="Delete job" aria-label="Delete job">
+              class="btn btn-ghost btn-square btn-xs text-base-content/50 hover:text-error" title="Delete job" aria-label="Delete job">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0"/>
                 </svg>
@@ -260,7 +260,7 @@
             {% include "jobs/_job_thumb.html" with job=job %}
           </td>
           <td class="px-3 py-4 max-w-xs">
-            <a href="{% url 'jobs:detail' job.pk %}" class="link link-primary text-base font-semibold block truncate" title="{{ job.name|default:job.pk }}">{{ job.name|default:job.pk }}</a>
+            <a href="{% url 'jobs:detail' job.pk %}" class="link link-hover text-base font-semibold block truncate" title="{{ job.name|default:job.pk }}">{{ job.name|default:job.pk }}</a>
             <div class="text-xs text-base-content/60 mt-0.5 whitespace-nowrap">{{ job.page_count|default:"—" }} pgs · {{ job.page_size_label }}</div>
           </td>
           <td class="px-3 py-4 text-sm whitespace-nowrap">
@@ -296,7 +296,7 @@
                 type="button"
                 @click="deleteModal = true; deleteUrl = $el.dataset.deleteUrl"
                 data-delete-url="{% url 'jobs:delete' job.pk %}"
-                class="btn btn-ghost btn-square btn-xs text-error" title="Delete job" aria-label="Delete job">
+                class="btn btn-ghost btn-square btn-xs text-base-content/50 hover:text-error" title="Delete job" aria-label="Delete job">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0"/>
                 </svg>
