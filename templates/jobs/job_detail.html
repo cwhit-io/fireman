@@ -207,21 +207,32 @@
         </div>
       </div>
 
-      <div class="bg-base-200 flex flex-col items-center justify-center gap-3 px-4 py-4">
-        <img src="{% static 'inspector.png' %}" alt="Ember Inspector" class="w-40 h-40 object-contain" />
-        <p class="text-sm text-center text-base-content/70">
-          {% if job.status == 'printed' %}
-            Delivered! Nothing left for me to chase.
-          {% elif job.status == 'sent' %}
-            Looks good to me — let's get this one out the door!
-          {% elif job.status == 'error' %}
-            Something needs fixing before I sign off.
-          {% elif job.status == 'pending' %}
-            Still warming up — hang tight while I check the details.
-          {% else %}
-            Running through the checklist now.
+      {# Compact preflight summary (replaces the inspector mascot) #}
+      <div class="bg-base-200 flex flex-col gap-2 px-4 py-4 min-w-0">
+        {% if job.preflight_status %}
+          {% with n=job.preflight_messages|length %}
+          <div class="flex items-center gap-2">
+            {% if job.preflight_status == 'ok' %}
+              <span class="text-success">✅</span>
+              <span class="font-semibold text-sm text-success">Preflight passed</span>
+            {% elif job.preflight_status == 'error' %}
+              <span class="text-error">🚨</span>
+              <span class="font-semibold text-sm text-error">{{ n }} {{ n|pluralize:"issue,issues" }} found</span>
+            {% else %}
+              <span class="text-warning">⚠️</span>
+              <span class="font-semibold text-sm text-warning">{{ n }} {{ n|pluralize:"note,notes" }} to review</span>
+            {% endif %}
+          </div>
+          {% with first=job.preflight_message_pairs.0 %}
+          {% if first and job.preflight_status != 'ok' %}
+            <p class="text-sm text-base-content/80 line-clamp-3">{{ first.0 }}</p>
           {% endif %}
-        </p>
+          {% endwith %}
+          <a href="#preflight-report" class="link link-hover text-xs text-base-content/60 self-start">See full report ↓</a>
+          {% endwith %}
+        {% else %}
+          <p class="text-sm text-base-content/50">Preflight hasn't run for this file yet.</p>
+        {% endif %}
       </div>
 
     </div>
@@ -230,7 +241,7 @@
 
   {# ── Preflight Report (inline, collapsed by default, auto-expands if unacknowledged) ── #}
   {% if job.preflight_status %}
-  <div class="collapse collapse-arrow border shadow mb-6
+  <div id="preflight-report" class="collapse collapse-arrow border shadow mb-6
     {% if job.preflight_status == 'ok' %}bg-success/5 border-success/30{% elif job.preflight_status == 'error' %}bg-error/5 border-error/30{% else %}bg-warning/5 border-warning/30{% endif %}"
     x-data="{ open: showPreflightReport }" :class="open ? 'collapse-open' : ''">
     <input type="checkbox" x-model="open">
