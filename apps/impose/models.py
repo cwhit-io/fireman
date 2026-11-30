@@ -235,6 +235,17 @@ class ImpositionTemplate(models.Model):
         return self._to_in(self.cut_height)
 
     @property
+    def picker_label(self):
+        """The Size name shown once a category is picked: the cut size, plus notes."""
+        if self.cut_size:
+            label = self.cut_size.label
+        elif self.cut_width and self.cut_height:
+            label = self.cut_size_label
+        else:
+            label = self.name
+        return f"{label} - {self.notes}" if self.notes else label
+
+    @property
     def cut_size_label(self):
         """Human-readable cut size, e.g. '3.5 × 2 in'."""
         w = self._to_in(self.cut_width)

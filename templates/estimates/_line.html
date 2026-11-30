@@ -9,118 +9,116 @@
   data-inside-stock="{{ form.inside_stock_key.value|default:'' }}"
   data-cover-stock="{{ form.cover_stock_key.value|default:'' }}"
   data-cover-pages="{{ form.cover_pages.value|default:'4' }}"
-  data-deleted="{% if form.DELETE.value %}true{% else %}false{% endif %}"
+  data-qty="{{ form.quantity.value|default:'100' }}"
 >
   <div class="card-body gap-4">
-    <input type="checkbox" name="{{ form.DELETE.html_name }}" x-model="deleted" class="hidden">
+    {% if form.non_field_errors %}
+      <div class="text-error text-sm">
+        {% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
+      </div>
+    {% endif %}
 
-    <div x-show="deleted" x-cloak class="flex flex-wrap items-center justify-between gap-2">
-      <p class="text-sm text-base-content/70">This part is left out of the price. Save drops it.</p>
-      <button type="button" class="btn btn-ghost btn-sm" @click="deleted = false">Undo</button>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      {% include "estimates/_field.html" with field=form.category %}
+      <div x-show="job === 'sheet'" x-cloak>
+        <label for="{{ form.template.auto_id }}" class="font-bold mb-2 text-sm block">{{ form.template.label }}</label>
+        <select name="{{ form.template.html_name }}" id="{{ form.template.auto_id }}" x-ref="size" x-model="size"
+                class="select select-bordered w-full">
+          <option value="">Choose a size…</option>
+          {% for t in size_templates %}
+          <option value="{{ t.id }}" data-category="{{ t.category_id }}" data-up="{{ t.up }}" data-stock-size="{{ t.stock_size }}"
+                  {% if form.template.value|stringformat:"s" == t.id|stringformat:"s" %}selected{% endif %}>{{ t.name }}</option>
+          {% endfor %}
+        </select>
+        <p x-show="size" x-cloak class="text-xs text-base-content/60 mt-1">
+          <span x-text="upFor()"></span> per sheet, from this size.
+        </p>
+      </div>
+      <div>
+        <label for="{{ form.quantity.auto_id }}" class="font-bold mb-2 text-sm block">{{ form.quantity.label }}</label>
+        <div class="flex flex-wrap gap-2 mb-2" role="group" aria-label="Quantity presets">
+          {% for n in quantity_chips %}
+          <button type="button" class="btn btn-sm" :class="qty === {{ n }} ? 'btn-primary' : 'btn-ghost border border-base-300'"
+                  @click="setQty({{ n }})" :aria-pressed="qty === {{ n }}">{{ n|stringformat:"d" }}</button>
+          {% endfor %}
+          <button type="button" class="btn btn-sm" :class="isCustomQty() ? 'btn-primary' : 'btn-ghost border border-base-300'"
+                  @click="$refs.qty.focus(); $refs.qty.select()" :aria-pressed="isCustomQty()">Custom</button>
+        </div>
+        <input type="number" name="{{ form.quantity.html_name }}" id="{{ form.quantity.auto_id }}" x-ref="qty" x-model.number="qty"
+               min="1" max="1000000" class="input input-bordered w-full">
+      </div>
     </div>
 
-    <div x-show="!deleted" class="space-y-4">
-      {% if form.non_field_errors %}
-        <div class="text-error text-sm">
-          {% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
-        </div>
-      {% endif %}
+    <div x-show="job === 'sheet' || job === 'envelope'" x-cloak class="space-y-3">
+      {% include "estimates/_field.html" with field=form.stock_key %}
+      <p x-show="job === 'envelope'" class="text-xs text-base-content/50">
+        Pre-printed logo envelopes are priced as this blank stock plus the clicks to print them.
+      </p>
+    </div>
 
+    <div x-show="job === 'cut_9_5x13'" x-cloak class="space-y-3">
+      {% include "estimates/_field.html" with field=form.cut_stock_key %}
+      <p class="text-xs text-base-content/50">
+        Two 9.5×13 pieces print on one 13×19 sheet. Each side of that sheet is one click.
+        Paper is half the 13×19 carton price. An odd count rounds up to a whole sheet.
+      </p>
+    </div>
+
+    <div x-show="(job === 'sheet' || job === 'envelope') && stock === 'custom' || job === 'cut_9_5x13' && cutStock === 'custom' || job === 'booklet' && insideStock === 'custom'" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      {% include "estimates/_field.html" with field=form.custom_stock_name %}
+      {% include "estimates/_field.html" with field=form.custom_price_per_m help="CMP carton price per 1,000. Leave this blank if you do not have it and the quote will show the click cost only." %}
+    </div>
+
+    <div x-show="job !== 'booklet'" x-cloak class="flex flex-wrap items-stretch gap-3">
+      <label class="flex flex-1 min-w-[12rem] items-center justify-between gap-3 rounded-box border border-base-300 px-3 py-2 cursor-pointer">
+        <span class="text-sm font-bold">2-sided print</span>
+        <input type="checkbox" class="toggle toggle-primary toggle-sm" :checked="sides === '2'"
+               @change="sides = $event.target.checked ? '2' : '1'" aria-label="2-sided print">
+        <input type="hidden" name="{{ form.sides.html_name }}" :value="sides">
+      </label>
+      <div class="flex-1 min-w-[12rem]">
+        {% include "estimates/_ink_toggle.html" with field=form.side1 label="Color, side 1" %}
+      </div>
+      <div x-show="sides === '2'" x-cloak class="flex-1 min-w-[12rem]">
+        {% include "estimates/_ink_toggle.html" with field=form.side2 label="Color, side 2" %}
+      </div>
+    </div>
+
+    <div x-show="job === 'booklet'" x-cloak class="space-y-4">
+      <p class="text-xs text-base-content/50">
+        A 6×9 booklet is imposed on 9.5×13, two of those on each 13×19 sheet.
+        Page counts have to be a multiple of 4; anything else rounds up.
+        Use 0 cover pages for a self-cover. Booklets are saddle-stitched with 2 staples.
+      </p>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {% include "estimates/_field.html" with field=form.label %}
-        {% include "estimates/_field.html" with field=form.finished_size %}
-        {% include "estimates/_field.html" with field=form.category %}
-        <div x-show="job === 'sheet'" x-cloak>
-          <label for="{{ form.template.auto_id }}" class="font-bold mb-2 text-sm block">{{ form.template.label }}</label>
-          <select name="{{ form.template.html_name }}" id="{{ form.template.auto_id }}" x-ref="size" x-model="size"
-                  class="select select-bordered w-full">
-            <option value="">Choose a size…</option>
-            {% for t in size_templates %}
-            <option value="{{ t.id }}" data-category="{{ t.category_id }}" data-up="{{ t.up }}" data-stock-size="{{ t.stock_size }}"
-                    {% if form.template.value|stringformat:"s" == t.id|stringformat:"s" %}selected{% endif %}>{{ t.name }}</option>
-            {% endfor %}
-          </select>
-          <p x-show="size" x-cloak class="text-xs text-base-content/60 mt-1">
-            <span x-text="upFor()"></span> per sheet, from this size.
-          </p>
-        </div>
-        {% include "estimates/_field.html" with field=form.quantity %}
+        {% include "estimates/_field.html" with field=form.inside_pages %}
+        {% include "estimates/_field.html" with field=form.inside_stock_key %}
       </div>
-
-      <div x-show="job === 'sheet' || job === 'envelope'" x-cloak class="space-y-3">
-        {% include "estimates/_field.html" with field=form.stock_key %}
-        <p x-show="job === 'envelope'" class="text-xs text-base-content/50">
-          Pre-printed logo envelopes are priced as this blank stock plus the clicks to print them.
-        </p>
-      </div>
-
-      <div x-show="job === 'cut_9_5x13'" x-cloak class="space-y-3">
-        {% include "estimates/_field.html" with field=form.cut_stock_key %}
-        <p class="text-xs text-base-content/50">
-          Two 9.5×13 pieces print on one 13×19 sheet. Each side of that sheet is one click.
-          Paper is half the 13×19 carton price. An odd count rounds up to a whole sheet.
-        </p>
-      </div>
-
-      <div x-show="(job === 'sheet' || job === 'envelope') && stock === 'custom' || job === 'cut_9_5x13' && cutStock === 'custom' || job === 'booklet' && insideStock === 'custom'" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {% include "estimates/_field.html" with field=form.custom_stock_name %}
-        {% include "estimates/_field.html" with field=form.custom_price_per_m help="CMP carton price per 1,000. Leave this blank if you do not have it and the quote will show the click cost only." %}
-      </div>
-
-      <div x-show="job !== 'booklet'" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <label class="flex items-center justify-between gap-3 rounded-box border border-base-300 px-3 py-2 cursor-pointer">
-          <span class="text-sm font-bold">Printed on both sides</span>
-          <input type="checkbox" class="toggle toggle-primary toggle-sm" :checked="sides === '2'"
-                 @change="sides = $event.target.checked ? '2' : '1'" aria-label="Printed on both sides">
-          <input type="hidden" name="{{ form.sides.html_name }}" :value="sides">
-        </label>
-        {% include "estimates/_ink_toggle.html" with field=form.side1 label="Side 1" %}
-        <div x-show="sides === '2'" x-cloak>
-          {% include "estimates/_ink_toggle.html" with field=form.side2 label="Side 2" %}
-        </div>
-      </div>
-
-      <div x-show="job === 'sheet'" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div x-show="!size">
-          {% include "estimates/_field.html" with field=form.pieces_per_sheet help="How many finished pieces fit on one sheet. A flyer is 1. Four postcards on a 13×19 is 4." %}
-        </div>
-        {% include "estimates/_field.html" with field=form.sheets_per_piece help="A single flyer is 1. A 3-sheet handout is 3. Every sheet uses the sides chosen above." %}
-      </div>
-
-      <div x-show="job === 'cut_9_5x13'" x-cloak>
-        {% include "estimates/_field.html" with field=form.sheets_per_piece help="How many 9.5×13 sheets are in one piece. Most jobs are 1." %}
-      </div>
-
-      <div x-show="job === 'booklet'" x-cloak class="space-y-4">
-        <p class="text-xs text-base-content/50">
-          A 6×9 booklet is imposed on 9.5×13, two of those on each 13×19 sheet.
-          Page counts have to be a multiple of 4; anything else rounds up.
-          Use 0 cover pages for a self-cover. Booklets are saddle-stitched with 2 staples.
-        </p>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {% include "estimates/_field.html" with field=form.inside_pages %}
-          {% include "estimates/_field.html" with field=form.inside_stock_key %}
+      <div class="flex flex-wrap gap-3">
+        <div class="flex-1 min-w-[12rem]">
           {% include "estimates/_ink_toggle.html" with field=form.inside_side1 label="Inside, one side" %}
+        </div>
+        <div class="flex-1 min-w-[12rem]">
           {% include "estimates/_ink_toggle.html" with field=form.inside_side2 label="Inside, other side" %}
         </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {% include "estimates/_field.html" with field=form.cover_pages help="0 for a self-cover. 4 is a wrap cover." %}
-          <div x-show="Number(coverPages) > 0" x-cloak class="space-y-4">
-            {% include "estimates/_field.html" with field=form.cover_stock_key %}
-          </div>
-        </div>
-        <div x-show="Number(coverPages) > 0" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {% include "estimates/_ink_toggle.html" with field=form.cover_side1 label="Cover, one side" %}
-          {% include "estimates/_ink_toggle.html" with field=form.cover_side2 label="Cover, other side" %}
-        </div>
-        <div x-show="coverStock === 'custom' && Number(coverPages) > 0" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {% include "estimates/_field.html" with field=form.cover_custom_name %}
-          {% include "estimates/_field.html" with field=form.cover_custom_price_per_m help="13×19 carton price per 1,000. Leave blank if you do not have it." %}
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {% include "estimates/_field.html" with field=form.cover_pages help="0 for a self-cover. 4 is a wrap cover." %}
+        <div x-show="Number(coverPages) > 0" x-cloak class="space-y-4">
+          {% include "estimates/_field.html" with field=form.cover_stock_key %}
         </div>
       </div>
-
-      <div class="flex justify-end">
-        <button type="button" class="btn btn-ghost btn-sm text-error" @click="deleted = true">Remove part</button>
+      <div x-show="Number(coverPages) > 0" x-cloak class="flex flex-wrap gap-3">
+        <div class="flex-1 min-w-[12rem]">
+          {% include "estimates/_ink_toggle.html" with field=form.cover_side1 label="Cover, one side" %}
+        </div>
+        <div class="flex-1 min-w-[12rem]">
+          {% include "estimates/_ink_toggle.html" with field=form.cover_side2 label="Cover, other side" %}
+        </div>
+      </div>
+      <div x-show="coverStock === 'custom' && Number(coverPages) > 0" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {% include "estimates/_field.html" with field=form.cover_custom_name %}
+        {% include "estimates/_field.html" with field=form.cover_custom_price_per_m help="13×19 carton price per 1,000. Leave blank if you do not have it." %}
       </div>
     </div>
   </div>

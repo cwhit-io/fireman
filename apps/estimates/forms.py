@@ -15,7 +15,7 @@ from .pricing import (
     stock_size_for_sheet,
 )
 
-MAX_LINES = 30
+MAX_LINES = 1  # one part per estimate
 
 SELECT = {"class": "select select-bordered w-full"}
 INPUT = {"class": "input input-bordered w-full"}
@@ -83,18 +83,6 @@ class EstimateHeaderForm(forms.Form):
 
 
 class EstimateLineForm(forms.Form):
-    label = forms.CharField(
-        max_length=120,
-        required=False,
-        label="Part name",
-        widget=forms.TextInput(attrs={**INPUT, "placeholder": "Letter, card, cover"}),
-    )
-    finished_size = forms.CharField(
-        max_length=80,
-        required=False,
-        label="Finished size",
-        widget=forms.TextInput(attrs={**INPUT, "placeholder": "8.5×11, 4×6, 6×9"}),
-    )
     job_type = forms.ChoiceField(
         required=False,
         choices=(
@@ -175,20 +163,6 @@ class EstimateLineForm(forms.Form):
         initial="color",
         label="Side 2",
         widget=forms.Select(attrs=SELECT),
-    )
-    sheets_per_piece = forms.IntegerField(
-        min_value=1,
-        max_value=100,
-        initial=1,
-        label="Sheets per piece",
-        widget=forms.NumberInput(attrs={**INPUT, "min": 1}),
-    )
-    pieces_per_sheet = forms.IntegerField(
-        min_value=1,
-        max_value=100,
-        initial=1,
-        label="Pieces per sheet",
-        widget=forms.NumberInput(attrs={**INPUT, "min": 1}),
     )
     spoilage_pct = forms.DecimalField(
         required=False,
@@ -322,6 +296,11 @@ class EstimateLineForm(forms.Form):
         elif not cleaned.get("job_type"):
             cleaned["job_type"] = "sheet"
         job = cleaned.get("job_type")
+        # Copies per sheet and sheets per piece come from the type and size.
+        cleaned["sheets_per_piece"] = 1
+        cleaned["pieces_per_sheet"] = 1
+        if job == "sheet" and not cleaned.get("template"):
+            self.add_error("template", "Pick a size. Copies per sheet come from it.")
         if job == "sheet" and cleaned.get("template"):
             template = ImpositionTemplate.objects.filter(pk=cleaned["template"]).first()
             if template:
@@ -424,5 +403,5 @@ LineFormSet = formset_factory(
     validate_min=False,
     max_num=MAX_LINES,
     validate_max=True,
-    can_delete=True,
+    can_delete=False,
 )

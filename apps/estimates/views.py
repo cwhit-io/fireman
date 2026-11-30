@@ -8,6 +8,9 @@ from .forms import EstimateHeaderForm, LineFormSet, initial_from_spec, spec_from
 from .models import Estimate
 from .pricing import RATE_INFO, PricingError, price_estimate, stock_size_for_sheet
 
+# Quantity presets shown as chips above the Quantity box.
+QUANTITY_CHIPS = (100, 500, 1000, 2500, 5000)
+
 
 def _header_initial(estimate: Estimate) -> dict:
     return {
@@ -92,6 +95,7 @@ def _page_context(estimate, header, formset, quote, banner_error):
         "banner_error": banner_error,
         "rate_changed": rate_changed,
         "size_templates": _size_templates(),
+        "quantity_chips": QUANTITY_CHIPS,
     }
 
 
@@ -100,12 +104,12 @@ def _size_templates():
     from apps.impose.models import ImpositionTemplate
 
     rows = ImpositionTemplate.objects.select_related(
-        "product_category", "sheet_size"
+        "product_category", "sheet_size", "cut_size"
     ).order_by("product_category__name", "name")
     return [
         {
             "id": t.pk,
-            "name": t.name,
+            "name": t.picker_label,
             "category_id": t.product_category_id or "",
             "up": (t.columns or 1) * (t.rows or 1),
             "stock_size": (
