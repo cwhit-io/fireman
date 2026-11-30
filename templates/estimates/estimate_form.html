@@ -54,19 +54,13 @@
       </div>
     </div>
 
-    <div id="estimate-lines" class="space-y-4">
+    <div id="estimate-lines">
       {% for form in formset %}
         {% include "estimates/_line.html" with form=form %}
       {% endfor %}
     </div>
 
-    <template id="empty-estimate-line">
-      {% include "estimates/_line.html" with form=formset.empty_form %}
-    </template>
-
-    <div class="flex flex-wrap items-center gap-2">
-      <button type="button" class="btn btn-ghost" onclick="addEstimateLine()">Add a part</button>
-      <div class="flex-1"></div>
+    <div class="flex justify-end">
       <button type="submit" name="action" value="save" class="btn btn-primary">Save estimate</button>
     </div>
   </form>
@@ -112,13 +106,22 @@
           sel.value = "";
         }
       },
+      qty: Number(dataset.qty || 100),
+      quantityChips: [100, 500, 1000, 2500, 5000],
+      setQty(n) {
+        this.qty = n;
+        // Tell the form the quantity changed so the live total recalculates.
+        this.$nextTick(() => this.$refs.qty.dispatchEvent(new Event("input", { bubbles: true })));
+      },
+      isCustomQty() {
+        return !this.quantityChips.includes(Number(this.qty));
+      },
       stock: dataset.stock || "",
       cutStock: dataset.cutStock || "",
       sides: String(dataset.sides || "1"),
       insideStock: dataset.insideStock || "",
       coverStock: dataset.coverStock || "",
       coverPages: Number(dataset.coverPages || 0),
-      deleted: dataset.deleted === "true",
       init() {
         this.$nextTick(() => {
           this.filterSizes();
@@ -127,9 +130,6 @@
         this.$watch("category", () => this.filterSizes());
         this.$watch("job", () => this.filterStocks());
         this.$watch("size", () => this.filterStocks());
-        this.$watch("deleted", () => {
-          this.$nextTick(() => refreshEstimate());
-        });
       },
       // The stock size the chosen Size prints on ("8.5x11", "13x19"...), or "".
       stockSize() {
@@ -172,21 +172,5 @@
     if (form && window.htmx) window.htmx.trigger(form, "recalc");
   }
 
-  function addEstimateLine() {
-    const totalInput = document.getElementById("id_form-TOTAL_FORMS");
-    const maxInput = document.getElementById("id_form-MAX_NUM_FORMS");
-    if (!totalInput) return;
-    const index = Number(totalInput.value);
-    const max = Number(maxInput && maxInput.value ? maxInput.value : "30");
-    if (index >= max) return;
-    const tmpl = document.getElementById("empty-estimate-line");
-    const wrapper = document.createElement("div");
-    wrapper.innerHTML = tmpl.innerHTML.replaceAll("__prefix__", String(index)).trim();
-    const node = wrapper.firstElementChild;
-    document.getElementById("estimate-lines").appendChild(node);
-    totalInput.value = String(index + 1);
-    if (window.Alpine) window.Alpine.initTree(node);
-    refreshEstimate();
-  }
 </script>
 {% endblock %}

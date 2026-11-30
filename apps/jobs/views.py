@@ -251,16 +251,11 @@ class JobUploadTemplatesView(LoginRequiredMixin, View):
         html = '<option value="" disabled selected>— Select template —</option>'
         for tmpl in qs:
             if category_id:
-                if tmpl.cut_size:
-                    label = escape(tmpl.cut_size.label)
-                elif tmpl.cut_width and tmpl.cut_height:
-                    label = escape(tmpl.cut_size_label)
-                else:
-                    label = escape(tmpl.name)
+                label = escape(tmpl.picker_label)
             else:
                 label = escape(tmpl.name)
-            if tmpl.notes:
-                label += " - " + escape(tmpl.notes)
+                if tmpl.notes:
+                    label += " - " + escape(tmpl.notes)
             html += f'<option value="{tmpl.pk}">{label}</option>'
         return HttpResponse(html)
 

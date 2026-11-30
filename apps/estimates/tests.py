@@ -32,6 +32,10 @@ LETTER = {
 }
 
 
+# Size used by default for sheet parts: a Letter template, so the 8.5×11 stock fits.
+_DEFAULT_SIZE = {"pk": ""}
+
+
 def _post(**overrides):
     data = {
         "title": "Letter flyers",
@@ -55,7 +59,7 @@ def _post(**overrides):
         "form-0-side1": "color",
         "form-0-side2": "color",
         "form-0-sheets_per_piece": "1",
-        "form-0-pieces_per_sheet": "1",
+        "form-0-template": str(_DEFAULT_SIZE["pk"]),
         "form-0-spoilage_pct": "0",
         "form-0-staples_each": "0",
         "form-0-inside_pages": "8",
@@ -303,6 +307,27 @@ class TestCutAndBooklet:
 
 
 class TestEstimatePages:
+    @pytest.fixture(autouse=True)
+    def _letter_size(self):
+        from apps.impose.models import ImpositionTemplate, PrintSize, ProductCategory
+
+        category, _ = ProductCategory.objects.get_or_create(name="Letter")
+        sheet = PrintSize.objects.create(
+            name="Letter", width=612, height=792, size_type="sheet"
+        )
+        template = ImpositionTemplate.objects.create(
+            name="Letter 1-up",
+            product_category=category,
+            columns=1,
+            rows=1,
+            sheet_width=612,
+            sheet_height=792,
+            sheet_size=sheet,
+        )
+        _DEFAULT_SIZE["pk"] = template.pk
+        yield
+        _DEFAULT_SIZE["pk"] = ""
+
     def test_login_required(self, client):
         response = client.get(reverse("estimates:list"))
         assert response.status_code == 302
@@ -422,6 +447,34 @@ class TestEstimatePages:
         assert line["spoilage_pct"] == "2"
         assert line["staples_each"] == 0
 
+    def test_sheet_part_needs_a_size(self, client, user):
+        client.force_login(user)
+        response = client.post(
+            reverse("estimates:new"),
+            _post(action="save", title="No size", **{"form-0-template": ""}),
+        )
+        assert response.status_code == 200
+        assert Estimate.objects.count() == 0
+
+    def test_one_part_per_estimate(self, client, user):
+        client.force_login(user)
+        response = client.post(
+            reverse("estimates:new"),
+            _post(action="save", title="Two", **{"form-TOTAL_FORMS": "2"}),
+        )
+        assert response.status_code == 200
+        assert Estimate.objects.count() == 0
+
+    def test_page_has_no_part_name_size_or_add_part(self, client, user):
+        client.force_login(user)
+        body = client.get(reverse("estimates:new")).content.decode()
+        assert "Part name" not in body
+        assert "Finished size" not in body
+        assert "Add a part" not in body
+        assert "Remove part" not in body
+        assert "Sheets per piece" not in body
+        assert "Pieces per sheet" not in body
+
     def test_form_has_only_the_estimate_name_and_lines(self, client, user):
         client.force_login(user)
         response = client.get(reverse("estimates:new"))
@@ -532,6 +585,29 @@ class TestTypeAndSize:
             sheet_size=sheet,
         )
         return category, template
+
+    def test_size_name_matches_the_upload_form(self, client, user):
+        from apps.impose.models import PrintSize
+
+        category, template = self._sheet_template(936, 1368)
+        cut, _ = PrintSize.objects.get_or_create(
+            name="4x6 cut",
+            defaults={"width": 288, "height": 432, "size_type": "cut"},
+        )
+        template.cut_size = cut
+        template.notes = "Bleed"
+        template.save()
+        assert template.picker_label == "4 × 6 in - Bleed"
+        client.force_login(user)
+        body = client.get(reverse("estimates:new")).content.decode()
+        assert "4 × 6 in - Bleed" in body
+
+    def test_quantity_has_preset_chips(self, client, user):
+        client.force_login(user)
+        body = client.get(reverse("estimates:new")).content.decode()
+        for n in ("100", "500", "1000", "2500", "5000"):
+            assert f"setQty({n})" in body
+        assert "Custom" in body
 
     def test_stock_size_comes_from_the_sheet_size(self):
         from apps.estimates.pricing import stock_size_for_sheet
