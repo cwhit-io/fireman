@@ -3,6 +3,8 @@ from decimal import Decimal
 from django import forms
 from django.forms import formset_factory
 
+from apps.impose.models import ImpositionTemplate, ProductCategory
+
 from .pricing import (
     DEFAULT_13X19_STOCK,
     DEFAULT_COVER_STOCK,
@@ -22,6 +24,8 @@ SPEC_KEYS = (
     "finished_size",
     "job_type",
     "quantity",
+    "category",
+    "template",
     "stock_key",
     "custom_stock_name",
     "custom_price_per_m",
@@ -91,6 +95,7 @@ class EstimateLineForm(forms.Form):
         widget=forms.TextInput(attrs={**INPUT, "placeholder": "8.5×11, 4×6, 6×9"}),
     )
     job_type = forms.ChoiceField(
+        required=False,
         choices=(
             ("sheet", "Sheet, flyer, or card"),
             ("cut_9_5x13", "9.5×13 (2-up on 13×19)"),
@@ -99,7 +104,18 @@ class EstimateLineForm(forms.Form):
         ),
         initial="sheet",
         label="Kind",
-        widget=forms.Select(attrs={**SELECT, "x-model": "job"}),
+    )
+    # Type is a product category (like the upload form), or booklet/envelope.
+    category = forms.ChoiceField(
+        required=False,
+        label="Type",
+        widget=forms.Select(attrs={**SELECT, "x-model": "category"}),
+    )
+    # Size is an imposition template; it sets the copies per sheet.
+    template = forms.ChoiceField(
+        required=False,
+        label="Size",
+        widget=forms.Select(attrs={**SELECT, "x-model": "size", "x-ref": "size"}),
     )
     quantity = forms.IntegerField(
         min_value=1,
@@ -186,6 +202,7 @@ class EstimateLineForm(forms.Form):
         ),
     )
     staples_each = forms.IntegerField(
+        required=False,
         min_value=0,
         max_value=20,
         initial=0,
@@ -269,6 +286,19 @@ class EstimateLineForm(forms.Form):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        categories = ProductCategory.objects.order_by("name")
+        self.fields["category"].choices = (
+            [("", "Choose a type…")]
+            + [(str(c.pk), c.name) for c in categories]
+            + [
+                ("booklet", "Booklet"),
+                ("envelope", "Envelope"),
+                ("cut_9_5x13", "9.5×13 cut (2-up on 13×19)"),
+            ]
+        )
+        self.fields["template"].choices = [("", "Choose a size…")] + [
+            (str(t.pk), t.name) for t in ImpositionTemplate.objects.order_by("name")
+        ]
         self.fields["stock_key"].choices = stock_choices()
         parents = stock_choices(parent_13x19_stocks())
         self.fields["cut_stock_key"].choices = parents
@@ -283,7 +313,22 @@ class EstimateLineForm(forms.Form):
         cleaned = super().clean()
         if cleaned.get("DELETE"):
             return cleaned
+        category = cleaned.get("category") or ""
+        if category in ("booklet", "envelope", "cut_9_5x13"):
+            cleaned["job_type"] = category
+        elif category:
+            cleaned["job_type"] = "sheet"
+        elif not cleaned.get("job_type"):
+            cleaned["job_type"] = "sheet"
         job = cleaned.get("job_type")
+        if job == "sheet" and cleaned.get("template"):
+            template = ImpositionTemplate.objects.filter(pk=cleaned["template"]).first()
+            if template:
+                cleaned["pieces_per_sheet"] = max(
+                    1, (template.columns or 1) * (template.rows or 1)
+                )
+        if cleaned.get("staples_each") is None:
+            cleaned["staples_each"] = 2 if job == "booklet" else 0
         if job == "cut_9_5x13":
             cleaned["stock_key"] = cleaned.get("cut_stock_key") or ""
             cleaned["pieces_per_sheet"] = 2
@@ -346,6 +391,12 @@ def spec_from_cleaned(cleaned: dict) -> dict:
 
 def initial_from_spec(spec: dict) -> dict:
     data = dict(spec)
+    if not data.get("category") and data.get("job_type") in (
+        "booklet",
+        "envelope",
+        "cut_9_5x13",
+    ):
+        data["category"] = data["job_type"]
     if data.get("job_type") == "cut_9_5x13":
         data["cut_stock_key"] = data.get("stock_key") or DEFAULT_13X19_STOCK
     return data

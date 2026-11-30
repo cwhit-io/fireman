@@ -446,3 +446,85 @@ class TestEstimatePages:
         assert b"Choir folders" in found.content
         missed = client.get(reverse("estimates:list"), {"q": "nope"})
         assert b"Choir folders" not in missed.content
+
+
+ENVELOPE_KEY = next(st.key for st in __import__("apps.estimates.pricing", fromlist=["STOCKS"]).STOCKS if st.kind == "envelope")
+
+
+@pytest.mark.django_db
+class TestTypeAndSize:
+    def _template(self, columns=2, rows=4):
+        from apps.impose.models import ImpositionTemplate, ProductCategory
+
+        category, _ = ProductCategory.objects.get_or_create(name="Postcard")
+        template = ImpositionTemplate.objects.create(
+            name="S13_4x6_8up_Bleed",
+            product_category=category,
+            columns=columns,
+            rows=rows,
+            cut_width=Decimal("288"),
+            cut_height=Decimal("432"),
+            sheet_width=Decimal("936"),
+            sheet_height=Decimal("1368"),
+        )
+        return category, template
+
+    def test_size_sets_copies_per_sheet_from_the_template(self, client, user):
+        category, template = self._template()
+        client.force_login(user)
+        response = client.post(
+            reverse("estimates:new"),
+            _post(
+                action="save",
+                title="Postcards",
+                **{
+                    "form-0-category": str(category.pk),
+                    "form-0-template": str(template.pk),
+                    "form-0-pieces_per_sheet": "1",
+                },
+            ),
+        )
+        assert response.status_code == 302
+        line = Estimate.objects.get().lines[0]
+        assert line["job_type"] == "sheet"
+        assert line["pieces_per_sheet"] == 8
+        assert line["category"] == str(category.pk)
+
+    def test_booklet_type_defaults_to_two_staples(self, client, user):
+        client.force_login(user)
+        response = client.post(
+            reverse("estimates:new"),
+            _post(
+                action="save",
+                title="Booklet",
+                **{"form-0-category": "booklet", "form-0-staples_each": ""},
+            ),
+        )
+        assert response.status_code == 302
+        line = Estimate.objects.get().lines[0]
+        assert line["job_type"] == "booklet"
+        assert line["staples_each"] == 2
+
+    def test_envelope_type_maps_to_envelope_kind(self, client, user):
+        client.force_login(user)
+        response = client.post(
+            reverse("estimates:new"),
+            _post(
+                action="save",
+                title="Envelopes",
+                **{
+                    "form-0-category": "envelope",
+                    "form-0-stock_key": ENVELOPE_KEY,
+                },
+            ),
+        )
+        assert response.status_code == 302
+        assert Estimate.objects.get().lines[0]["job_type"] == "envelope"
+
+    def test_form_offers_type_and_size_choices(self, client, user):
+        self._template()
+        client.force_login(user)
+        body = client.get(reverse("estimates:new")).content.decode()
+        assert 'name="form-0-category"' in body
+        assert 'data-category=' in body
+        assert "Envelope" in body and "Booklet" in body
