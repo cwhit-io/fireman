@@ -218,6 +218,8 @@
     <div class="px-4 py-4 min-w-0 {% if job.preflight_status == 'error' %}bg-error/5 border-t border-error/30{% elif job.preflight_status == 'ok' %}bg-success/5 border-t border-success/30{% else %}bg-warning/5 border-t border-warning/30{% endif %}">
       {% if job.preflight_status %}
         {% with n=job.preflight_messages|length %}
+        <div class="flex gap-6 items-start">
+        <div class="flex-1 min-w-0">
         <div class="flex items-center gap-3 mb-3">
           <h3 class="font-bold text-base text-base-content whitespace-nowrap">Preflight Report</h3>
           {% if job.preflight_status == 'ok' %}
@@ -238,6 +240,11 @@
           {% endfor %}
         </ol>
         {% endif %}
+        </div>
+        {# A random fix image from this job's notes; hidden on phones #}
+        <img src="{% static 'preflight/'|add:job.preflight_header_image %}" alt=""
+             class="hidden md:block w-40 h-40 object-contain drop-shadow-lg shrink-0 rounded-2xl">
+        </div>
         {% endwith %}
       {% else %}
         <p class="text-sm text-base-content/50">Preflight hasn't run for this file yet.</p>
