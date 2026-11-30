@@ -85,8 +85,8 @@
       <span class="ml-auto text-xs opacity-70">Inspector says: double-check everything!</span>
     </div>
 
-    {# Print quantity | title, paper, cutter | inspector #}
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-1 bg-base-300">
+    {# Print quantity | title, paper, cutter ; preflight notes span the full width below #}
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-1 bg-base-300">
 
       <div class="bg-base-200 px-4 py-4 min-w-0">
           <div class="flex items-start gap-3">
@@ -96,27 +96,29 @@
 
               {% if not job.pages_are_unique and per_sheet %}
               {# Stacked (step-and-repeat) jobs: sheets update live as the quantity changes #}
-              <div x-data="{ qty: {{ finished_qty|default:0 }}, perSheet: {{ per_sheet }} }" class="grid grid-cols-1 gap-3">
-                <div>
-                  <label for="finished_qty" class="font-bold mb-2 text-sm block">Finished pieces needed</label>
-                  <input type="number" min="1" step="1" id="finished_qty" x-model.number="qty"
-                         placeholder="e.g. 250" class="input input-bordered w-36">
-                </div>
-                <template x-if="qty > 0">
-                  <div class="text-center">
-                    <div class="text-4xl leading-none font-bold text-primary" x-text="Math.ceil(qty / perSheet)"></div>
-                    <p class="text-xs font-medium text-base-content/60 mt-1">sheets to load in Fiery</p>
+              <div x-data="{ qty: {% if finished_qty %}{{ finished_qty }}{% else %}null{% endif %}, perSheet: {{ per_sheet }} }" class="space-y-3">
+                <div class="flex items-end gap-4">
+                  <div class="min-w-0">
+                    <label for="finished_qty" class="font-bold mb-2 text-sm block">Finished pieces needed</label>
+                    <input type="number" min="1" step="1" id="finished_qty" x-model.number="qty"
+                           placeholder="e.g. 250" class="input input-bordered w-36">
                   </div>
-                </template>
+                  <template x-if="qty > 0">
+                    <div class="flex items-center gap-4 border-l border-base-300 pl-4">
+                      <div class="text-4xl leading-none font-bold text-primary" x-text="Math.ceil(qty / perSheet)"></div>
+                      <p class="text-xs font-medium text-base-content/60 max-w-[8rem]">sheets to load in Fiery</p>
+                    </div>
+                  </template>
+                  <template x-if="!(qty > 0)">
+                    <span class="badge badge-warning mb-2">Enter finished pieces above to calculate</span>
+                  </template>
+                </div>
                 <template x-if="qty > 0">
                   <div class="alert alert-soft alert-info py-2 px-4">
                     <span>For <strong x-text="qty"></strong> pieces at <strong x-text="perSheet"></strong> up
                     — you need <strong x-text="Math.ceil(qty / perSheet)"></strong>
                     <span x-text="Math.ceil(qty / perSheet) === 1 ? 'sheet' : 'sheets'"></span> total.</span>
                   </div>
-                </template>
-                <template x-if="!(qty > 0)">
-                  <span class="badge badge-warning justify-self-start">Enter finished pieces above to calculate</span>
                 </template>
               </div>
               {% elif not job.pages_are_unique %}
@@ -210,38 +212,36 @@
         </div>
       </div>
 
-      {# Preflight notes: every message, same first-sentence emphasis as before #}
-      <div class="bg-base-200 flex flex-col gap-3 px-4 py-4 min-w-0">
-        {% if job.preflight_status %}
-          {% with n=job.preflight_messages|length %}
-          <h3 class="font-bold text-base text-base-content">Preflight Report</h3>
-          <div class="flex items-center gap-2">
-            {% if job.preflight_status == 'ok' %}
-              <span class="text-success">✅</span>
-              <span class="font-semibold text-sm text-success">Preflight passed</span>
-            {% elif job.preflight_status == 'error' %}
-              <span class="text-error">🚨</span>
-              <span class="font-semibold text-sm text-error">{{ n }} {{ n|pluralize:"issue,issues" }} found</span>
-            {% else %}
-              <span class="text-warning">⚠️</span>
-              <span class="font-semibold text-sm text-warning">{{ n }} {{ n|pluralize:"note,notes" }} to review</span>
-            {% endif %}
-          </div>
-          {% if job.preflight_message_pairs %}
-          <ol class="list-decimal pl-5 space-y-2">
-            {% for msg,img in job.preflight_message_pairs %}
-            <li class="text-sm pl-1">
-              <p class="preflight-msg leading-relaxed">{{ msg }}</p>
-            </li>
-            {% endfor %}
-          </ol>
-          {% endif %}
-          {% endwith %}
-        {% else %}
-          <p class="text-sm text-base-content/50">Preflight hasn't run for this file yet.</p>
-        {% endif %}
-      </div>
 
+    </div>
+    {# Preflight notes: full width, numbered, first sentence emphasized #}
+    <div class="px-4 py-4 min-w-0 {% if job.preflight_status == 'error' %}bg-error/5 border-t border-error/30{% elif job.preflight_status == 'ok' %}bg-success/5 border-t border-success/30{% else %}bg-warning/5 border-t border-warning/30{% endif %}">
+      {% if job.preflight_status %}
+        {% with n=job.preflight_messages|length %}
+        <div class="flex items-center gap-3 mb-3">
+          <h3 class="font-bold text-base text-base-content whitespace-nowrap">Preflight Report</h3>
+          {% if job.preflight_status == 'ok' %}
+            <span class="font-semibold text-sm text-success whitespace-nowrap">✅ Preflight passed</span>
+          {% elif job.preflight_status == 'error' %}
+            <span class="font-semibold text-sm text-error whitespace-nowrap">🚨 {{ n }} {{ n|pluralize:"issue,issues" }} found</span>
+          {% else %}
+            <span class="font-semibold text-sm text-warning whitespace-nowrap">⚠️ {{ n }} {{ n|pluralize:"note,notes" }} to review</span>
+          {% endif %}
+          <span class="flex-1 h-px bg-base-300"></span>
+        </div>
+        {% if job.preflight_message_pairs %}
+        <ol class="list-decimal pl-6 space-y-3">
+          {% for msg,img in job.preflight_message_pairs %}
+          <li class="pl-1">
+            <p class="preflight-msg text-sm leading-relaxed">{{ msg }}</p>
+          </li>
+          {% endfor %}
+        </ol>
+        {% endif %}
+        {% endwith %}
+      {% else %}
+        <p class="text-sm text-base-content/50">Preflight hasn't run for this file yet.</p>
+      {% endif %}
     </div>
   </div>
   {% endif %}
