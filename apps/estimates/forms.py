@@ -68,39 +68,10 @@ class EstimateHeaderForm(forms.Form):
         label="Estimate name",
         widget=forms.TextInput(attrs={**INPUT, "placeholder": "Easter letter, 200"}),
     )
-    notes = forms.CharField(
-        required=False,
-        label="Notes",
-        widget=forms.Textarea(
-            attrs={
-                "class": "textarea textarea-bordered w-full",
-                "rows": 2,
-                "placeholder": "Who asked, due date, finishing",
-            }
-        ),
-    )
-    ministry = forms.CharField(
-        max_length=200,
-        required=False,
-        label="Ministry",
-        widget=forms.TextInput(attrs=INPUT),
-    )
-    gl_number = forms.CharField(
-        max_length=50,
-        required=False,
-        label="GL number",
-        widget=forms.TextInput(attrs=INPUT),
-    )
-    account_name = forms.CharField(
-        max_length=200,
-        required=False,
-        label="Account name",
-        widget=forms.TextInput(attrs={**INPUT, "placeholder": "Exact account name"}),
-    )
 
     def clean(self):
         cleaned = super().clean()
-        for key in ("title", "notes", "ministry", "gl_number", "account_name"):
+        for key in ("title",):
             if isinstance(cleaned.get(key), str):
                 cleaned[key] = cleaned[key].strip()
         return cleaned
