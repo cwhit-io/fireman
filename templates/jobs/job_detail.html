@@ -40,7 +40,7 @@
 </style>
 
 <div class="max-w-6xl mx-auto px-4 py-8 pb-36"
-     x-data="{ showChange: false, showDeleteModal: false, showHowModal: false, showRenameModal: false, showPreflightReport: {% if job.preflight_status and not job.preflight_acknowledged %}true{% else %}false{% endif %} }"
+     x-data="{ showChange: false, showDeleteModal: false, showHowModal: false, showRenameModal: false }"
      @keydown.arrow-right.window="$dispatch('preview-next')"
      @keydown.arrow-left.window="$dispatch('preview-prev')">
 
@@ -207,8 +207,8 @@
         </div>
       </div>
 
-      {# Compact preflight summary (replaces the inspector mascot) #}
-      <div class="bg-base-200 flex flex-col gap-2 px-4 py-4 min-w-0">
+      {# Preflight notes: every message, same first-sentence emphasis as before #}
+      <div class="bg-base-200 flex flex-col gap-3 px-4 py-4 min-w-0">
         {% if job.preflight_status %}
           {% with n=job.preflight_messages|length %}
           <div class="flex items-center gap-2">
@@ -223,95 +223,21 @@
               <span class="font-semibold text-sm text-warning">{{ n }} {{ n|pluralize:"note,notes" }} to review</span>
             {% endif %}
           </div>
-          {% with first=job.preflight_message_pairs.0 %}
-          {% if first and job.preflight_status != 'ok' %}
-            <p class="text-sm text-base-content/80 line-clamp-3">{{ first.0 }}</p>
+          {% if job.preflight_message_pairs %}
+          <ul class="space-y-2">
+            {% for msg,img in job.preflight_message_pairs %}
+            <li class="text-sm">
+              <p class="preflight-msg leading-relaxed">{{ msg }}</p>
+            </li>
+            {% endfor %}
+          </ul>
           {% endif %}
-          {% endwith %}
-          <a href="#preflight-report" class="link link-hover text-xs text-base-content/60 self-start">See full report ↓</a>
           {% endwith %}
         {% else %}
           <p class="text-sm text-base-content/50">Preflight hasn't run for this file yet.</p>
         {% endif %}
       </div>
 
-    </div>
-  </div>
-  {% endif %}
-
-  {# ── Preflight Report (inline, collapsed by default, auto-expands if unacknowledged) ── #}
-  {% if job.preflight_status %}
-  <div id="preflight-report" class="collapse collapse-arrow border shadow mb-6
-    {% if job.preflight_status == 'ok' %}bg-success/5 border-success/30{% elif job.preflight_status == 'error' %}bg-error/5 border-error/30{% else %}bg-warning/5 border-warning/30{% endif %}"
-    x-data="{ open: showPreflightReport }" :class="open ? 'collapse-open' : ''">
-    <input type="checkbox" x-model="open">
-    <div class="collapse-title font-semibold flex items-center gap-2">
-      {% if job.preflight_status == 'ok' %}
-        <span class="text-success">✅</span>
-        <span class="text-success">Preflight Report — All Clear</span>
-      {% elif job.preflight_status == 'error' %}
-        <span class="text-error">🚨</span>
-        <span class="text-error">Preflight Report — Issues Found</span>
-      {% else %}
-        <span class="text-warning">⚠️</span>
-        <span class="text-warning">Preflight Report — Review Needed</span>
-      {% endif %}
-      {% if not job.preflight_acknowledged %}
-        <span class="badge badge-sm {% if job.preflight_status == 'ok' %}badge-success{% elif job.preflight_status == 'error' %}badge-error{% else %}badge-warning{% endif %} ml-auto">New</span>
-      {% endif %}
-    </div>
-    <div class="collapse-content">
-      {% if job.preflight_status == 'ok' %}
-      <div class="flex flex-col sm:flex-row items-center gap-6 py-4">
-        <img src="{% static 'preflight/medal.png' %}" alt="Preflight passed" class="w-40 h-40 object-contain drop-shadow-lg shrink-0 rounded-2xl">
-        <div class="flex-1">
-          <h3 class="font-bold text-xl text-success mb-2">Everything looks Pawwwfect! 🐾</h3>
-          <p class="text-base-content/70 text-sm mb-4">Ember ran a full preflight check and didn't find any issues. This file looks great — you're good to go!</p>
-          {% if job.preflight_message_pairs %}
-          <ul class="space-y-3">
-            {% for msg,img in job.preflight_message_pairs %}
-            <li class="flex gap-4 bg-success/10 rounded-xl px-4 py-3 items-start">
-              {% if img %}
-              <img src="{% static 'preflight/'|add:img %}" alt="" class="w-14 h-14 object-contain shrink-0 rounded-xl">
-              {% endif %}
-              <p class="text-sm preflight-msg leading-relaxed">{{ msg }}</p>
-            </li>
-            {% endfor %}
-          </ul>
-          {% endif %}
-        </div>
-      </div>
-      {% else %}
-      <div class="flex flex-col sm:flex-row items-center gap-6 py-4 mb-4">
-        <img src="{% static 'preflight/'|add:job.preflight_header_image %}" alt="Preflight issues" class="w-40 h-40 object-contain drop-shadow-lg shrink-0 rounded-2xl">
-        <div class="flex-1">
-          <h3 class="font-bold text-xl {% if job.preflight_status == 'error' %}text-error{% else %}text-warning{% endif %} mb-1">Preflight Report</h3>
-          <p class="text-base-content/60 text-sm">Ember checked your file and found a few things to review before printing.</p>
-        </div>
-      </div>
-      {% if job.preflight_message_pairs %}
-      <ul class="space-y-4 mb-4">
-        {% for msg,img in job.preflight_message_pairs %}
-        <li class="flex gap-4 bg-base-200 rounded-xl px-4 py-4 items-start">
-          {% if img %}
-          <img src="{% static 'preflight/'|add:img %}" alt="" class="w-16 h-16 object-contain shrink-0 rounded-xl">
-          {% else %}
-          <span class="text-2xl shrink-0">⚠️</span>
-          {% endif %}
-          <p class="text-sm preflight-msg leading-relaxed">{{ msg }}</p>
-        </li>
-        {% endfor %}
-      </ul>
-      {% endif %}
-      {% endif %}
-      {% if not job.preflight_acknowledged %}
-      <div class="flex justify-end pt-2 border-t border-base-300">
-        <form method="post" action="{% url 'jobs:preflight_acknowledge' job.pk %}">
-          {% csrf_token %}
-          <button type="submit" class="btn btn-sm btn-primary">Got it — mark as reviewed</button>
-        </form>
-      </div>
-      {% endif %}
     </div>
   </div>
   {% endif %}
