@@ -295,6 +295,64 @@ class TestMailMergeListView:
         response = client.get(reverse("mailmerge:list"))
         assert b"Test Run" in response.content
 
+    def test_list_includes_thumbnail(self, client, user):
+        client.force_login(user)
+        job = MailMergeJob.objects.create(name="Thumb Run", owner=user)
+        response = client.get(reverse("mailmerge:list"))
+        thumb = reverse("mailmerge:thumbnail", kwargs={"pk": job.pk})
+        assert thumb.encode() in response.content
+        assert b"w-14 h-14" in response.content
+
+
+class TestMailMergeThumbnail:
+    def _pdf_bytes(self) -> bytes:
+        from pypdf import PageObject, PdfWriter
+
+        buf = io.BytesIO()
+        writer = PdfWriter()
+        writer.add_page(PageObject.create_blank_page(width=432, height=288))
+        writer.write(buf)
+        return buf.getvalue()
+
+    def test_generate_thumbnail_from_artwork(self, user):
+        from django.core.files.base import ContentFile
+
+        from apps.mailmerge.services import generate_mailmerge_thumbnail
+
+        job = MailMergeJob.objects.create(name="Art", owner=user)
+        job.artwork_file.save("card.pdf", ContentFile(self._pdf_bytes()), save=True)
+        assert generate_mailmerge_thumbnail(job) is True
+        job.refresh_from_db()
+        assert job.thumbnail
+        assert job.thumbnail.size > 0
+
+    def test_thumbnail_view_serves_jpeg(self, client, user):
+        from django.core.files.base import ContentFile
+
+        client.force_login(user)
+        job = MailMergeJob.objects.create(name="View", owner=user)
+        job.artwork_file.save("card.pdf", ContentFile(self._pdf_bytes()), save=True)
+        response = client.get(reverse("mailmerge:thumbnail", kwargs={"pk": job.pk}))
+        assert response.status_code == 200
+        assert response["Content-Type"] == "image/jpeg"
+        body = b"".join(response.streaming_content)
+        assert body[:2] == b"\xff\xd8"
+
+    def test_thumbnail_hidden_from_other_users(self, client, user, django_user_model):
+        from django.core.files.base import ContentFile
+
+        job = MailMergeJob.objects.create(name="Private", owner=user)
+        job.artwork_file.save("card.pdf", ContentFile(self._pdf_bytes()), save=True)
+        other = django_user_model.objects.create_user(
+            username="othermail",
+            email="other@example.com",
+            password="testpass123",
+            can_use_mail_merge=True,
+        )
+        client.force_login(other)
+        response = client.get(reverse("mailmerge:thumbnail", kwargs={"pk": job.pk}))
+        assert response.status_code == 404
+
 
 class TestMailMergeUploadView:
     def test_get_returns_200(self, client, user):

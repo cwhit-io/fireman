@@ -17,7 +17,7 @@ from django.views.generic import DeleteView, DetailView, ListView
 from apps.impose.image_utils import image_to_contentfile
 
 from .models import MailMergeJob
-from .services import inspect_artwork_pdf
+from .services import generate_mailmerge_thumbnail, inspect_artwork_pdf
 from .tasks import process_mail_merge_task
 
 
@@ -52,6 +52,31 @@ class MailMergeJobListView(MailMergeAccessMixin, ListView):
         if not self.request.user.is_staff:
             qs = qs.filter(owner=self.request.user)
         return qs
+
+
+class MailMergeThumbnailView(MailMergeAccessMixin, View):
+    """Serve (and lazily generate) a small first-page JPEG for the job list."""
+
+    def get(self, request, pk):
+        qs = MailMergeJob.objects.all()
+        if not request.user.is_staff:
+            qs = qs.filter(owner=request.user)
+        job = get_object_or_404(qs, pk=pk)
+        missing = not job.thumbnail or not job.thumbnail.storage.exists(
+            job.thumbnail.name
+        )
+        if missing:
+            generate_mailmerge_thumbnail(job)
+            job.refresh_from_db()
+        if not job.thumbnail:
+            raise Http404("No thumbnail available for this job.")
+        try:
+            fh = job.thumbnail.open("rb")
+        except FileNotFoundError as exc:
+            raise Http404("Thumbnail file not found on disk.") from exc
+        response = FileResponse(fh, content_type="image/jpeg")
+        response["Cache-Control"] = "private, max-age=86400"
+        return response
 
 
 class MailMergeJobDetailView(MailMergeAccessMixin, DetailView):
@@ -209,6 +234,7 @@ class MailMergeJobUploadView(MailMergeAccessMixin, View):
             impose_template=impose_template,
             owner=request.user if request.user.is_authenticated else None,
         )
+        generate_mailmerge_thumbnail(job)
         process_mail_merge_task.delay(str(job.pk))
         messages.success(request, "Mail-merge job submitted.")
         return redirect("mailmerge:detail", pk=job.pk)
@@ -318,6 +344,7 @@ class MailMergeJobDeleteView(MailMergeAccessMixin, DeleteView):
             "output_file",
             "gangup_file",
             "address_pdf_file",
+            "thumbnail",
         ):
             try:
                 f = getattr(job, field_name, None)

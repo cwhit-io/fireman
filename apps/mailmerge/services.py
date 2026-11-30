@@ -47,6 +47,40 @@ from .models import DEFAULT_CSV_FIELDS as _DEFAULT_FIELDS
 
 logger = logging.getLogger(__name__)
 
+
+def generate_mailmerge_thumbnail(job) -> bool:
+    """Create or replace ``job.thumbnail`` from the artwork PDF. Returns True on success."""
+    from django.core.files.base import ContentFile
+
+    from apps.jobs.services import render_pdf_first_page_jpeg
+
+    source = job.artwork_file
+    if not source or not getattr(source, "name", None):
+        return False
+    try:
+        if not source.storage.exists(source.name):
+            return False
+        with source.open("rb") as fh:
+            pdf_bytes = fh.read()
+    except Exception as exc:
+        logger.warning(
+            "Could not read artwork for thumbnail (job %s): %s", job.pk, exc
+        )
+        return False
+
+    jpeg = render_pdf_first_page_jpeg(pdf_bytes)
+    if not jpeg:
+        return False
+
+    if job.thumbnail:
+        try:
+            job.thumbnail.delete(save=False)
+        except Exception:
+            pass
+    job.thumbnail.save(f"{job.pk}.jpg", ContentFile(jpeg), save=True)
+    return True
+
+
 # PDF geometry constants
 _PT_PER_IN: float = 72.0
 
