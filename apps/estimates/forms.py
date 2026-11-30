@@ -12,6 +12,7 @@ from .pricing import (
     STOCKS_BY_KEY,
     parent_13x19_stocks,
     stock_choices,
+    stock_size_for_sheet,
 )
 
 MAX_LINES = 30
@@ -195,7 +196,7 @@ class EstimateLineForm(forms.Form):
         max_value=50,
         max_digits=4,
         decimal_places=2,
-        initial=0,
+        initial=2,
         label="Spoilage %",
         widget=forms.NumberInput(
             attrs={**INPUT, "min": 0, "max": 50, "step": "0.1", "placeholder": "0"}
@@ -306,8 +307,8 @@ class EstimateLineForm(forms.Form):
         self.fields["cover_stock_key"].choices = parents
 
     def clean_spoilage_pct(self):
-        value = self.cleaned_data.get("spoilage_pct")
-        return Decimal("0") if value is None else value
+        # Every part gets the standard 2% spoilage; the field is not shown.
+        return Decimal("2")
 
     def clean(self):
         cleaned = super().clean()
@@ -327,8 +328,22 @@ class EstimateLineForm(forms.Form):
                 cleaned["pieces_per_sheet"] = max(
                     1, (template.columns or 1) * (template.rows or 1)
                 )
-        if cleaned.get("staples_each") is None:
-            cleaned["staples_each"] = 2 if job == "booklet" else 0
+                fit = (
+                    stock_size_for_sheet(
+                        template.sheet_size.width, template.sheet_size.height
+                    )
+                    if template.sheet_size
+                    else ""
+                )
+                stock = STOCKS_BY_KEY.get(cleaned.get("stock_key") or "")
+                if fit and stock is not None and stock.size != fit:
+                    self.add_error(
+                        "stock_key",
+                        f"This size prints on {fit.replace('x', '×')} stock. "
+                        "Pick a stock in that size.",
+                    )
+        # Staples are set by the kind: a booklet is saddle-stitched with two.
+        cleaned["staples_each"] = 2 if job == "booklet" else 0
         if job == "cut_9_5x13":
             cleaned["stock_key"] = cleaned.get("cut_stock_key") or ""
             cleaned["pieces_per_sheet"] = 2

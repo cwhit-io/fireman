@@ -1090,3 +1090,20 @@ def price_estimate(specs: list[dict]) -> EstimateQuote:
         paper_unknown=paper_unknown,
         one_line=one_line,
     )
+
+
+# Press sheet sizes in points (1 in = 72 pt) and the stock size each one uses.
+_STOCK_SIZE_BY_POINTS = {
+    (612, 792): "8.5x11",
+    (792, 1224): "11x17",
+    (864, 1296): "12x18",
+    (936, 1368): "13x19",
+}
+
+
+def stock_size_for_sheet(width, height) -> str:
+    """The stock size ("8.5x11", "13x19"...) for a template's sheet, or "" if unknown."""
+    if width is None or height is None:
+        return ""
+    w, h = round(float(width)), round(float(height))
+    return _STOCK_SIZE_BY_POINTS.get((w, h)) or _STOCK_SIZE_BY_POINTS.get((h, w), "")

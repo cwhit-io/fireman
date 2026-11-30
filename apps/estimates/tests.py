@@ -345,11 +345,12 @@ class TestEstimatePages:
         response = client.post(reverse("estimates:new"), _post())
         assert response.status_code == 200
         body = response.content.decode()
-        assert "400 color clicks" in body
-        assert "$17.37" in body
-        assert "$3.60" in body
-        assert "$20.97" in body
-        assert "$0.105" in body
+        assert "408 color clicks" in body
+        assert "$17.72" in body
+        assert "$3.67" in body
+        assert "Added 2% spoilage" in body
+        assert "$21.39" in body
+        assert "$0.107" in body
         assert Estimate.objects.count() == 0
 
     def test_htmx_recalculates_on_the_same_screen(self, client, user):
@@ -362,8 +363,8 @@ class TestEstimatePages:
         assert response.status_code == 200
         body = response.content.decode()
         assert body.strip().startswith('<div id="estimate-quote"')
-        assert "$10.48" in body
-        assert "id=\"estimate-form\"" not in body
+        assert "$10.69" in body
+        assert 'id="estimate-form"' not in body
         assert "Save estimate" not in body
         assert Estimate.objects.count() == 0
 
@@ -375,8 +376,8 @@ class TestEstimatePages:
         estimate = Estimate.objects.get()
         assert response.status_code == 302
         assert response.url == estimate.get_absolute_url()
-        assert estimate.total == Decimal("20.97")
-        assert estimate.per_piece == Decimal("0.105")
+        assert estimate.total == Decimal("21.39")
+        assert estimate.per_piece == Decimal("0.107")
         assert estimate.ministry == ""
         assert estimate.gl_number == ""
         assert estimate.account_name == ""
@@ -384,12 +385,12 @@ class TestEstimatePages:
 
         reopened = client.get(estimate.get_absolute_url())
         assert reopened.status_code == 200
-        assert b"$20.97" in reopened.content
+        assert b"$21.39" in reopened.content
         assert b"Easter letter" in reopened.content
 
         listed = client.get(reverse("estimates:list"))
         assert b"Easter letter" in listed.content
-        assert b"$20.97" in listed.content
+        assert b"$21.39" in listed.content
 
     def test_update_changes_the_stored_price(self, client, user):
         client.force_login(user)
@@ -406,14 +407,33 @@ class TestEstimatePages:
         assert response.status_code == 302
         estimate.refresh_from_db()
         assert estimate.lines[0]["quantity"] == 100
-        assert estimate.total == Decimal("10.48")
+        assert estimate.total == Decimal("10.69")
+
+    def test_spoilage_is_always_two_percent_and_staples_follow_the_kind(
+        self, client, user
+    ):
+        client.force_login(user)
+        client.post(
+            reverse("estimates:new"),
+            _post(action="save", title="Spoil", **{"form-0-spoilage_pct": "9"}),
+        )
+        estimate = Estimate.objects.get()
+        line = estimate.lines[0]
+        assert line["spoilage_pct"] == "2"
+        assert line["staples_each"] == 0
 
     def test_form_has_only_the_estimate_name_and_lines(self, client, user):
         client.force_login(user)
         response = client.get(reverse("estimates:new"))
         body = response.content.decode()
         assert response.status_code == 200
-        for gone in ('name="ministry"', 'name="gl_number"', 'name="account_name"', 'name="notes"', "Who asked"):
+        for gone in (
+            'name="ministry"',
+            'name="gl_number"',
+            'name="account_name"',
+            'name="notes"',
+            "Who asked",
+        ):
             assert gone not in body
         assert 'name="title"' in body
 
@@ -448,7 +468,11 @@ class TestEstimatePages:
         assert b"Choir folders" not in missed.content
 
 
-ENVELOPE_KEY = next(st.key for st in __import__("apps.estimates.pricing", fromlist=["STOCKS"]).STOCKS if st.kind == "envelope")
+ENVELOPE_KEY = next(
+    st.key
+    for st in __import__("apps.estimates.pricing", fromlist=["STOCKS"]).STOCKS
+    if st.kind == "envelope"
+)
 
 
 @pytest.mark.django_db
@@ -490,6 +514,78 @@ class TestTypeAndSize:
         assert line["pieces_per_sheet"] == 8
         assert line["category"] == str(category.pk)
 
+    def _sheet_template(self, width, height, name="Sheet 13x19"):
+        from apps.impose.models import ImpositionTemplate, PrintSize, ProductCategory
+
+        category, _ = ProductCategory.objects.get_or_create(name="Postcard")
+        sheet, _ = PrintSize.objects.get_or_create(
+            name=name,
+            defaults={"width": width, "height": height, "size_type": "sheet"},
+        )
+        template = ImpositionTemplate.objects.create(
+            name=f"T {name}",
+            product_category=category,
+            columns=2,
+            rows=4,
+            sheet_width=Decimal(str(width)),
+            sheet_height=Decimal(str(height)),
+            sheet_size=sheet,
+        )
+        return category, template
+
+    def test_stock_size_comes_from_the_sheet_size(self):
+        from apps.estimates.pricing import stock_size_for_sheet
+
+        assert stock_size_for_sheet(612, 792) == "8.5x11"
+        assert stock_size_for_sheet(792, 612) == "8.5x11"
+        assert stock_size_for_sheet(936, 1368) == "13x19"
+        assert stock_size_for_sheet(864, 1296) == "12x18"
+        assert stock_size_for_sheet(1, 2) == ""
+        assert stock_size_for_sheet(None, None) == ""
+
+    def test_size_list_carries_the_stock_size(self, client, user):
+        category, template = self._sheet_template(936, 1368)
+        client.force_login(user)
+        body = client.get(reverse("estimates:new")).content.decode()
+        assert f'value="{template.pk}"' in body
+        assert 'data-stock-size="13x19"' in body
+
+    def test_stock_must_fit_the_chosen_size(self, client, user):
+        category, template = self._sheet_template(936, 1368)
+        client.force_login(user)
+        response = client.post(
+            reverse("estimates:new"),
+            _post(
+                action="save",
+                title="Wrong stock",
+                **{
+                    "form-0-category": str(category.pk),
+                    "form-0-template": str(template.pk),
+                    "form-0-stock_key": "8.5x11-60-omnilux",
+                },
+            ),
+        )
+        assert response.status_code == 200
+        assert "prints on 13×19 stock" in response.content.decode()
+        assert Estimate.objects.count() == 0
+
+    def test_matching_stock_saves(self, client, user):
+        category, template = self._sheet_template(936, 1368)
+        client.force_login(user)
+        response = client.post(
+            reverse("estimates:new"),
+            _post(
+                action="save",
+                title="Right stock",
+                **{
+                    "form-0-category": str(category.pk),
+                    "form-0-template": str(template.pk),
+                    "form-0-stock_key": "13x19-60-omnilux",
+                },
+            ),
+        )
+        assert response.status_code == 302
+
     def test_booklet_type_defaults_to_two_staples(self, client, user):
         client.force_login(user)
         response = client.post(
@@ -526,5 +622,5 @@ class TestTypeAndSize:
         client.force_login(user)
         body = client.get(reverse("estimates:new")).content.decode()
         assert 'name="form-0-category"' in body
-        assert 'data-category=' in body
+        assert "data-category=" in body
         assert "Envelope" in body and "Booklet" in body
