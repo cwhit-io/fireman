@@ -66,8 +66,6 @@
               <p class="text-xs text-base-content/50 mt-1">
                 {{ row.estimate.updated_at|date:"M j, Y H:i" }}
                 {% if row.estimate.created_by %} · {{ row.estimate.created_by }}{% endif %}
-                {% if row.estimate.ministry %} · {{ row.estimate.ministry }}{% endif %}
-                {% if row.estimate.gl_number %} · GL {{ row.estimate.gl_number }}{% endif %}
                 {% if row.quote.paper_unknown or row.estimate.paper_unknown %} · paper price unknown{% endif %}
               </p>
             </a>
