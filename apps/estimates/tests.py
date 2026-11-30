@@ -491,7 +491,6 @@ class TestEstimatePages:
         assert "Add a part" not in body
         assert "Remove part" not in body
         assert "Sheets per piece" not in body
-        assert "Pieces per sheet" not in body
 
     def test_form_has_only_the_estimate_name_and_lines(self, client, user):
         client.force_login(user)
@@ -603,6 +602,29 @@ class TestTypeAndSize:
             sheet_size=sheet,
         )
         return category, template
+
+    def test_custom_type_takes_any_stock_and_typed_pieces(self, client, user):
+        client.force_login(user)
+        response = client.post(
+            reverse("estimates:new"),
+            _post(
+                action="save",
+                title="Custom",
+                **{
+                    "form-0-category": "custom",
+                    "form-0-template": "",
+                    "form-0-pieces_per_sheet": "3",
+                    "form-0-stock_key": "13x19-80-blazer-text",
+                    "form-0-sides": "2",
+                },
+            ),
+        )
+        assert response.status_code == 302
+        line = Estimate.objects.get().lines[0]
+        assert line["job_type"] == "sheet"
+        assert line["category"] == "custom"
+        assert line["pieces_per_sheet"] == 3
+        assert line["sheets_per_piece"] == 1
 
     def test_size_name_matches_the_upload_form(self, client, user):
         from apps.impose.models import PrintSize

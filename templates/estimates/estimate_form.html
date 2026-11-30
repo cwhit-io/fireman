@@ -79,6 +79,9 @@
     return {
       category: dataset.category || "",
       size: dataset.size || "",
+      get custom() {
+        return this.category === "custom";
+      },
       get job() {
         return ["booklet", "envelope", "cut_9_5x13"].includes(this.category) ? this.category : "sheet";
       },
@@ -148,7 +151,7 @@
         const sel = this.$refs.stock;
         if (!sel) return;
         const want = this.job === "envelope" ? "envelope" : "sheet";
-        const fit = this.job === "sheet" ? this.stockSize() : "";
+        const fit = this.job === "sheet" && !this.custom ? this.stockSize() : "";
         for (const opt of sel.options) {
           if (!opt.dataset.kind || opt.value === "custom") {
             opt.hidden = false;

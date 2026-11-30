@@ -102,6 +102,15 @@ class EstimateLineForm(forms.Form):
         widget=forms.Select(attrs={**SELECT, "x-model": "category"}),
     )
     # Size is an imposition template; it sets the copies per sheet.
+    # Custom type only: how many finished pieces fit on one sheet, typed by hand.
+    pieces_per_sheet = forms.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=100,
+        initial=1,
+        label="Pieces per sheet",
+        widget=forms.NumberInput(attrs={**INPUT, "min": 1, "max": 100}),
+    )
     template = forms.ChoiceField(
         required=False,
         label="Size",
@@ -278,6 +287,7 @@ class EstimateLineForm(forms.Form):
                 ("booklet", "Booklet"),
                 ("envelope", "Envelope"),
                 ("cut_9_5x13", "9.5×13 cut (2-up on 13×19)"),
+                ("custom", "Custom"),
             ]
         )
         self.fields["template"].choices = [("", "Choose a size…")] + [
@@ -305,10 +315,15 @@ class EstimateLineForm(forms.Form):
         elif not cleaned.get("job_type"):
             cleaned["job_type"] = "sheet"
         job = cleaned.get("job_type")
-        # Copies per sheet and sheets per piece come from the type and size.
+        # Copies per sheet come from the size, or from the typed count for Custom.
+        is_custom = category == "custom"
+        typed_pieces = cleaned.get("pieces_per_sheet") or 1
         cleaned["sheets_per_piece"] = 1
         cleaned["pieces_per_sheet"] = 1
-        if job == "sheet" and not cleaned.get("template"):
+        if is_custom:
+            cleaned["template"] = ""
+            cleaned["pieces_per_sheet"] = typed_pieces
+        elif job == "sheet" and not cleaned.get("template"):
             self.add_error("template", "Pick a size. Copies per sheet come from it.")
         if job == "sheet" and cleaned.get("template"):
             template = ImpositionTemplate.objects.filter(pk=cleaned["template"]).first()
