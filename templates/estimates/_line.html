@@ -20,7 +20,7 @@
 
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
       {% include "estimates/_field.html" with field=form.category %}
-      <div x-show="job === 'sheet'" x-cloak>
+      <div x-show="job === 'sheet' && !custom" x-cloak>
         <label for="{{ form.template.auto_id }}" class="font-bold mb-2 text-sm block">{{ form.template.label }}</label>
         <select name="{{ form.template.html_name }}" id="{{ form.template.auto_id }}" x-ref="size" x-model="size"
                 class="select select-bordered w-full">
@@ -33,6 +33,9 @@
         <p x-show="size" x-cloak class="text-xs text-base-content/60 mt-1">
           <span x-text="upFor()"></span> per sheet, from this size.
         </p>
+      </div>
+      <div x-show="custom" x-cloak>
+        {% include "estimates/_field.html" with field=form.pieces_per_sheet help="How many finished pieces fit on one sheet. Set this to match your layout." %}
       </div>
       <div>
         <label for="{{ form.quantity.auto_id }}" class="font-bold mb-2 text-sm block">{{ form.quantity.label }}</label>
