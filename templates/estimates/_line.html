@@ -10,6 +10,7 @@
   data-cover-stock="{{ form.cover_stock_key.value|default:'' }}"
   data-cover-pages="{{ form.cover_pages.value|default:'4' }}"
   data-qty="{{ form.quantity.value|default:'100' }}"
+  data-booklet-size="{{ form.booklet_size.value|default:'6x9' }}"
 >
   <div class="card-body gap-4">
     {% if form.non_field_errors %}
@@ -95,6 +96,7 @@
       </p>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {% include "estimates/_field.html" with field=form.booklet_size %}
         {% include "estimates/_field.html" with field=form.inside_pages %}
         {% include "estimates/_field.html" with field=form.inside_stock_key %}
       </div>

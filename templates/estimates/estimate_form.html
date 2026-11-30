@@ -79,6 +79,37 @@
     return {
       category: dataset.category || "",
       size: dataset.size || "",
+      // Booklet sizes print on this press sheet; the stock lists follow it.
+      bookletStockSize() {
+        return { "6x9": "13x19", "8x10": "11x17", "8.5x11": "12x18", "5x8": "8.5x11" }[this.bookletSize] || "13x19";
+      },
+      filterBookletStocks() {
+        const want = this.bookletStockSize();
+        for (const ref of ["insideStock", "coverStock"]) {
+          const sel = this.$refs[ref];
+          if (!sel) continue;
+          for (const opt of sel.options) {
+            if (!opt.dataset.kind || opt.value === "custom") {
+              opt.hidden = false;
+              opt.disabled = false;
+              continue;
+            }
+            const hide = opt.dataset.kind !== "sheet" || opt.dataset.size !== want;
+            opt.hidden = hide;
+            opt.disabled = hide;
+          }
+          const current = sel.options[sel.selectedIndex];
+          if (!current || current.disabled) {
+            const next = [...sel.options].find((opt) => opt.value && !opt.disabled);
+            if (next) {
+              if (ref === "insideStock") this.insideStock = next.value;
+              else this.coverStock = next.value;
+              sel.value = next.value;
+              this.$nextTick(() => refreshEstimate());
+            }
+          }
+        }
+      },
       get custom() {
         return this.category === "custom";
       },
@@ -112,6 +143,7 @@
         }
       },
       qty: Number(dataset.qty || 100),
+      bookletSize: dataset.bookletSize || "6x9",
       quantityChips: [100, 500, 1000, 2500, 5000],
       setQty(n) {
         this.qty = n;
@@ -137,8 +169,13 @@
           this.filterStocks();
         });
         this.$watch("category", () => this.filterSizes());
-        this.$watch("job", () => this.filterStocks());
+        this.$watch("job", () => {
+          this.filterStocks();
+          if (this.job === "booklet") this.filterBookletStocks();
+        });
         this.$watch("size", () => this.filterStocks());
+        this.$watch("bookletSize", () => this.filterBookletStocks());
+        this.$nextTick(() => this.filterBookletStocks());
       },
       // The stock size the chosen Size prints on ("8.5x11", "13x19"...), or "".
       stockSize() {
