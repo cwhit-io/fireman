@@ -1,7 +1,8 @@
 <div
   class="card bg-base-100 border border-base-300 shadow-sm"
   x-data="estimateLine($el.dataset)"
-  data-job="{{ form.job_type.value|default:'sheet' }}"
+  data-category="{{ form.category.value|default:'' }}"
+  data-size="{{ form.template.value|default:'' }}"
   data-stock="{{ form.stock_key.value|default:'' }}"
   data-cut-stock="{{ form.cut_stock_key.value|default:'' }}"
   data-sides="{{ form.sides.value|default:'1' }}"
@@ -28,7 +29,21 @@
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {% include "estimates/_field.html" with field=form.label %}
         {% include "estimates/_field.html" with field=form.finished_size %}
-        {% include "estimates/_field.html" with field=form.job_type %}
+        {% include "estimates/_field.html" with field=form.category %}
+        <div x-show="job === 'sheet'" x-cloak>
+          <label for="{{ form.template.auto_id }}" class="font-bold mb-2 text-sm block">{{ form.template.label }}</label>
+          <select name="{{ form.template.html_name }}" id="{{ form.template.auto_id }}" x-ref="size" x-model="size"
+                  class="select select-bordered w-full">
+            <option value="">Choose a size…</option>
+            {% for t in size_templates %}
+            <option value="{{ t.id }}" data-category="{{ t.category_id }}" data-up="{{ t.up }}"
+                    {% if form.template.value|stringformat:"s" == t.id|stringformat:"s" %}selected{% endif %}>{{ t.name }}</option>
+            {% endfor %}
+          </select>
+          <p x-show="size" x-cloak class="text-xs text-base-content/60 mt-1">
+            <span x-text="upFor()"></span> per sheet, from this size.
+          </p>
+        </div>
         {% include "estimates/_field.html" with field=form.quantity %}
       </div>
 
@@ -61,7 +76,9 @@
       </div>
 
       <div x-show="job === 'sheet'" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {% include "estimates/_field.html" with field=form.pieces_per_sheet help="How many finished pieces fit on one sheet. A flyer is 1. Four postcards on a 13×19 is 4." %}
+        <div x-show="!size">
+          {% include "estimates/_field.html" with field=form.pieces_per_sheet help="How many finished pieces fit on one sheet. A flyer is 1. Four postcards on a 13×19 is 4." %}
+        </div>
         {% include "estimates/_field.html" with field=form.sheets_per_piece help="A single flyer is 1. A 3-sheet handout is 3. Every sheet uses the sides chosen above." %}
       </div>
 

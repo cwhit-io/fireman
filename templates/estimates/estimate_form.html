@@ -39,7 +39,7 @@
   <form method="post" class="space-y-6" id="estimate-form"
         action="{% if estimate %}{% url 'estimates:edit' estimate.pk %}{% else %}{% url 'estimates:new' %}{% endif %}"
         hx-post="{% if estimate %}{% url 'estimates:edit' estimate.pk %}{% else %}{% url 'estimates:new' %}{% endif %}"
-        hx-trigger="input delay:300ms, change, recalc"
+        hx-trigger="input delay:300ms, change delay:120ms, recalc"
         hx-target="#estimate-quote"
         hx-swap="outerHTML"
         hx-sync="this:abort"
@@ -81,7 +81,37 @@
 <script>
   function estimateLine(dataset) {
     return {
-      job: dataset.job || "sheet",
+      category: dataset.category || "",
+      size: dataset.size || "",
+      get job() {
+        return ["booklet", "envelope", "cut_9_5x13"].includes(this.category) ? this.category : "sheet";
+      },
+      upFor() {
+        const sel = this.$refs.size;
+        const opt = sel && [...sel.options].find((o) => o.value === this.size);
+        return opt ? opt.dataset.up : "";
+      },
+      filterSizes() {
+        const sel = this.$refs.size;
+        if (!sel) return;
+        const cat = this.category;
+        const isSheet = cat !== "" && this.job === "sheet";
+        for (const opt of sel.options) {
+          if (!opt.value) {
+            opt.hidden = false;
+            opt.disabled = false;
+            continue;
+          }
+          const hide = !isSheet || opt.dataset.category !== cat;
+          opt.hidden = hide;
+          opt.disabled = hide;
+        }
+        const current = sel.options[sel.selectedIndex];
+        if (!current || current.disabled) {
+          this.size = "";
+          sel.value = "";
+        }
+      },
       stock: dataset.stock || "",
       cutStock: dataset.cutStock || "",
       sides: String(dataset.sides || "1"),
@@ -90,13 +120,22 @@
       coverPages: Number(dataset.coverPages || 0),
       deleted: dataset.deleted === "true",
       init() {
-        this.$nextTick(() => this.filterStocks());
+        this.$nextTick(() => {
+          this.filterSizes();
+          this.filterStocks();
+        });
+        this.$watch("category", () => this.filterSizes());
         this.$watch("job", (value, oldValue) => {
           this.filterStocks();
+          const input = this.$refs.staples;
           if (value === "booklet" && oldValue !== "booklet") {
-            const input = this.$refs.staples;
             if (input && (input.value === "" || input.value === "0")) {
               input.value = "2";
+            }
+          } else if (oldValue === "booklet" && value !== "booklet") {
+            // Undo the automatic booklet staples, but keep any count typed in
+            if (input && input.value === "2") {
+              input.value = "0";
             }
           }
         });
@@ -125,6 +164,8 @@
           if (next) {
             this.stock = next.value;
             sel.value = next.value;
+            // Recalculate the live total with the stock we just picked
+            this.$nextTick(() => refreshEstimate());
           }
         }
       },

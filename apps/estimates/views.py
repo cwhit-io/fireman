@@ -91,7 +91,26 @@ def _page_context(estimate, header, formset, quote, banner_error):
         "rates": RATE_INFO,
         "banner_error": banner_error,
         "rate_changed": rate_changed,
+        "size_templates": _size_templates(),
     }
+
+
+def _size_templates():
+    """Imposition templates for the Size list, with the copies per sheet."""
+    from apps.impose.models import ImpositionTemplate
+
+    rows = ImpositionTemplate.objects.select_related("product_category").order_by(
+        "product_category__name", "name"
+    )
+    return [
+        {
+            "id": t.pk,
+            "name": t.name,
+            "category_id": t.product_category_id or "",
+            "up": (t.columns or 1) * (t.rows or 1),
+        }
+        for t in rows
+    ]
 
 
 def _edit(request, estimate: Estimate | None):
