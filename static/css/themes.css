@@ -54,10 +54,10 @@
   --color-primary: #2c6fe6;
   --color-primary-content: #ffffff;
 
-  --color-secondary: #ff8a80;
+  --color-secondary: #e07a72;
   --color-secondary-content: #1a0907;
 
-  --color-accent: #34d399;
+  --color-accent: #2fb386;
   --color-accent-content: #04140d;
 
   --color-neutral: #232c39;
@@ -68,10 +68,10 @@
   --color-base-300: #2a3442;
   --color-base-content: #e4e9f1;
 
-  --color-info: #60a5fa;
-  --color-success: #34d399;
-  --color-warning: #fbbf24;
-  --color-error: #f87171;
+  --color-info: #5591d6;
+  --color-success: #2fb386;
+  --color-warning: #e0a53a;
+  --color-error: #e0625a;
 
   --color-info-content: #071426;
   --color-success-content: #04140d;
