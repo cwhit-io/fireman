@@ -10,6 +10,7 @@ from django.db import models
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse_lazy
+from django.utils import timezone
 from django.views import View
 from django.views.generic import DeleteView, DetailView, ListView
 
@@ -515,7 +516,17 @@ class JobResendView(LoginRequiredMixin, View):
                 print_user=f"Ember - {request.user.username}",
             )
             job.status = PrintJob.Status.SENT
-            job.save(update_fields=["status"])
+            job.sent_at = timezone.now()
+            job.printer_job_name = job_title
+            job.printer_job_id = None
+            job.save(
+                update_fields=[
+                    "status",
+                    "sent_at",
+                    "printer_job_name",
+                    "printer_job_id",
+                ]
+            )
             messages.success(request, f"Job '{job.name}' sent to printer.")
         except Exception as exc:
             messages.error(request, f"Failed to send job: {exc}")

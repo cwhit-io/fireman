@@ -12,7 +12,8 @@ class PrintJob(models.Model):
         PROCESSING = "processing", "Processing"
         IMPOSED = "imposed", "Imposed"
         ROUTING = "routing", "Routing"
-        SENT = "sent", "Sent"
+        SENT = "sent", "Sent to printer"
+        PRINTED = "printed", "Printed"
         ERROR = "error", "Error"
 
     class JobType(models.TextChoices):
@@ -84,6 +85,34 @@ class PrintJob(models.Model):
         related_name="print_jobs",
         help_text="User who uploaded this job.",
     )
+    # --- Printer confirmation (filled in by apps.routing.reconcile) -------
+    sent_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When fireman handed the job to CUPS/the printer.",
+    )
+    printer_job_name = models.CharField(
+        max_length=500,
+        blank=True,
+        help_text="Job title sent to the printer; used to match the printer's job list.",
+    )
+    printer_job_id = models.IntegerField(
+        null=True,
+        blank=True,
+        help_text="IPP job-id reported by the printer once matched.",
+    )
+    printer_state = models.CharField(
+        max_length=20,
+        blank=True,
+        help_text="Last IPP job-state seen for this job (e.g. processing, completed, aborted).",
+    )
+    printer_reasons = models.CharField(max_length=500, blank=True)
+    printed_at = models.DateTimeField(null=True, blank=True)
+    impressions = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Sides printed, as counted by the printer.",
+    )
     notes = models.TextField(blank=True)
     error_message = models.TextField(blank=True)
     imposition_template = models.ForeignKey(
@@ -147,6 +176,43 @@ class PrintJob(models.Model):
 
     def __str__(self):
         return self.name or str(self.id)
+
+    @property
+    def printer_status(self) -> tuple[str, str]:
+        """
+        What the printer has told us about this job, as ``(level, message)``.
+
+        ``level`` is one of ``success``, ``error``, ``info``, ``warning``, or
+        ``""`` when there is nothing to say.
+        """
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        if self.status == self.Status.PRINTED:
+            when = self.printed_at or self.sent_at
+            text = "Printed on the Fiery"
+            if when:
+                text += f" at {timezone.localtime(when):%b %d, %I:%M %p}"
+            if self.impressions is not None:
+                text += f" — {self.impressions} impression{'s' if self.impressions != 1 else ''}"
+            return ("success", text + ".")
+        if self.status == self.Status.ERROR and self.printer_job_id:
+            return (
+                "error",
+                self.error_message or "The printer did not print this job.",
+            )
+        if self.status == self.Status.SENT and self.sent_at:
+            if self.printer_job_id:
+                return ("info", "Sent to the printer. Printing in progress.")
+            if timezone.now() - self.sent_at > timedelta(minutes=30):
+                return (
+                    "warning",
+                    "Sent to the printer, but the printer has not confirmed it printed. "
+                    "Check the printer before resending.",
+                )
+            return ("info", "Sent to the printer. Waiting for the printer to confirm.")
+        return ("", "")
 
     @property
     def page_size_label(self):

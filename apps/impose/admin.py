@@ -69,6 +69,7 @@ class RecentPrintJobInline(admin.TabularInline):
         color_map = {
             "error": "#dc2626",
             "sent": "#16a34a",
+            "printed": "#15803d",
             "imposed": "#2563eb",
             "processing": "#ea580c",
         }
