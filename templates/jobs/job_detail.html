@@ -94,30 +94,33 @@
             <div class="flex-1">
               <p class="font-semibold text-sm mb-3">Print Quantity</p>
 
-              {% if per_sheet and not job.pages_are_unique %}
-              <div class="mb-4">
-                <p class="font-bold mb-2 text-sm">Finished pieces needed</p>
-                <form method="post" action="{% url 'jobs:calc_sheets' job.pk %}"
-                      class="flex flex-wrap items-end gap-2">
-                  {% csrf_token %}
-                  <div class="join">
-                    <input type="number" min="1" name="finished_qty" id="finished_qty"
-                           value="{{ finished_qty|default:'' }}" placeholder="e.g. 250"
-                           class="input input-bordered join-item w-36" required>
-                    <button type="submit" class="btn btn-primary join-item">Calculate</button>
-                  </div>
-                </form>
-                {% if sheets_needed %}
-                <div class="alert alert-soft alert-success mt-3 py-2">
-                  <span>For <strong>{{ finished_qty }}</strong> pieces at <strong>{{ per_sheet }}</strong> up
-                  — you need <strong>{{ sheets_needed }}</strong> sheet{{ sheets_needed|pluralize }} total.</span>
+              {% if not job.pages_are_unique and per_sheet %}
+              {# Stacked (step-and-repeat) jobs: sheets update live as the quantity changes #}
+              <div x-data="{ qty: {{ finished_qty|default:0 }}, perSheet: {{ per_sheet }} }" class="grid grid-cols-1 gap-3">
+                <div>
+                  <label for="finished_qty" class="font-bold mb-2 text-sm block">Finished pieces needed</label>
+                  <input type="number" min="1" step="1" id="finished_qty" x-model.number="qty"
+                         placeholder="e.g. 250" class="input input-bordered w-36">
                 </div>
-                {% endif %}
+                <template x-if="qty > 0">
+                  <div class="text-center">
+                    <div class="text-4xl leading-none font-bold text-primary" x-text="Math.ceil(qty / perSheet)"></div>
+                    <p class="text-xs font-medium text-base-content/60 mt-1">sheets to load in Fiery</p>
+                  </div>
+                </template>
+                <template x-if="qty > 0">
+                  <div class="alert alert-soft alert-info py-2 px-4">
+                    <span>For <strong x-text="qty"></strong> pieces at <strong x-text="perSheet"></strong> up
+                    — you need <strong x-text="Math.ceil(qty / perSheet)"></strong>
+                    <span x-text="Math.ceil(qty / perSheet) === 1 ? 'sheet' : 'sheets'"></span> total.</span>
+                  </div>
+                </template>
+                <template x-if="!(qty > 0)">
+                  <span class="badge badge-warning justify-self-start">Enter finished pieces above to calculate</span>
+                </template>
               </div>
-              {% endif %}
-
-              {% if not job.pages_are_unique and not sheets_needed %}
-                <span class="badge badge-warning">Enter finished pieces above to calculate</span>
+              {% elif not job.pages_are_unique %}
+                <span class="badge badge-warning">No imposition template, so the sheet count can't be calculated.</span>
               {% else %}
                 <div class="grid grid-cols-1 gap-3">
                   <div class="text-center">
