@@ -6,7 +6,7 @@ from django.views.decorators.http import require_POST
 
 from .forms import EstimateHeaderForm, LineFormSet, initial_from_spec, spec_from_cleaned
 from .models import Estimate
-from .pricing import RATE_INFO, PricingError, price_estimate
+from .pricing import RATE_INFO, PricingError, price_estimate, stock_size_for_sheet
 
 
 def _header_initial(estimate: Estimate) -> dict:
@@ -96,18 +96,23 @@ def _page_context(estimate, header, formset, quote, banner_error):
 
 
 def _size_templates():
-    """Imposition templates for the Size list, with the copies per sheet."""
+    """Imposition templates for the Size list, with copies per sheet and stock size."""
     from apps.impose.models import ImpositionTemplate
 
-    rows = ImpositionTemplate.objects.select_related("product_category").order_by(
-        "product_category__name", "name"
-    )
+    rows = ImpositionTemplate.objects.select_related(
+        "product_category", "sheet_size"
+    ).order_by("product_category__name", "name")
     return [
         {
             "id": t.pk,
             "name": t.name,
             "category_id": t.product_category_id or "",
             "up": (t.columns or 1) * (t.rows or 1),
+            "stock_size": (
+                stock_size_for_sheet(t.sheet_size.width, t.sheet_size.height)
+                if t.sheet_size
+                else ""
+            ),
         }
         for t in rows
     ]

@@ -36,7 +36,7 @@
                   class="select select-bordered w-full">
             <option value="">Choose a size…</option>
             {% for t in size_templates %}
-            <option value="{{ t.id }}" data-category="{{ t.category_id }}" data-up="{{ t.up }}"
+            <option value="{{ t.id }}" data-category="{{ t.category_id }}" data-up="{{ t.up }}" data-stock-size="{{ t.stock_size }}"
                     {% if form.template.value|stringformat:"s" == t.id|stringformat:"s" %}selected{% endif %}>{{ t.name }}</option>
             {% endfor %}
           </select>
@@ -68,10 +68,15 @@
       </div>
 
       <div x-show="job !== 'booklet'" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {% include "estimates/_field.html" with field=form.sides %}
-        {% include "estimates/_field.html" with field=form.side1 %}
+        <label class="flex items-center justify-between gap-3 rounded-box border border-base-300 px-3 py-2 cursor-pointer">
+          <span class="text-sm font-bold">Printed on both sides</span>
+          <input type="checkbox" class="toggle toggle-primary toggle-sm" :checked="sides === '2'"
+                 @change="sides = $event.target.checked ? '2' : '1'" aria-label="Printed on both sides">
+          <input type="hidden" name="{{ form.sides.html_name }}" :value="sides">
+        </label>
+        {% include "estimates/_ink_toggle.html" with field=form.side1 label="Side 1" %}
         <div x-show="sides === '2'" x-cloak>
-          {% include "estimates/_field.html" with field=form.side2 %}
+          {% include "estimates/_ink_toggle.html" with field=form.side2 label="Side 2" %}
         </div>
       </div>
 
@@ -90,13 +95,13 @@
         <p class="text-xs text-base-content/50">
           A 6×9 booklet is imposed on 9.5×13, two of those on each 13×19 sheet.
           Page counts have to be a multiple of 4; anything else rounds up.
-          Use 0 cover pages for a self-cover. A saddle stitch usually takes 2 staples.
+          Use 0 cover pages for a self-cover. Booklets are saddle-stitched with 2 staples.
         </p>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {% include "estimates/_field.html" with field=form.inside_pages %}
           {% include "estimates/_field.html" with field=form.inside_stock_key %}
-          {% include "estimates/_field.html" with field=form.inside_side1 %}
-          {% include "estimates/_field.html" with field=form.inside_side2 %}
+          {% include "estimates/_ink_toggle.html" with field=form.inside_side1 label="Inside, one side" %}
+          {% include "estimates/_ink_toggle.html" with field=form.inside_side2 label="Inside, other side" %}
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {% include "estimates/_field.html" with field=form.cover_pages help="0 for a self-cover. 4 is a wrap cover." %}
@@ -105,18 +110,13 @@
           </div>
         </div>
         <div x-show="Number(coverPages) > 0" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {% include "estimates/_field.html" with field=form.cover_side1 %}
-          {% include "estimates/_field.html" with field=form.cover_side2 %}
+          {% include "estimates/_ink_toggle.html" with field=form.cover_side1 label="Cover, one side" %}
+          {% include "estimates/_ink_toggle.html" with field=form.cover_side2 label="Cover, other side" %}
         </div>
         <div x-show="coverStock === 'custom' && Number(coverPages) > 0" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {% include "estimates/_field.html" with field=form.cover_custom_name %}
           {% include "estimates/_field.html" with field=form.cover_custom_price_per_m help="13×19 carton price per 1,000. Leave blank if you do not have it." %}
         </div>
-      </div>
-
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {% include "estimates/_field.html" with field=form.spoilage_pct help="Leave at 0 unless this is a large run or a cover stock. Those usually add 2–3%." %}
-        {% include "estimates/_field.html" with field=form.staples_each help="Konica Minolta SK-601H, $0.00833 each. A saddle-stitched booklet usually takes 2." %}
       </div>
 
       <div class="flex justify-end">

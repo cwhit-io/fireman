@@ -1,0 +1,14 @@
+{% comment %}
+  Color / black & white as a switch. The posted value is "color" or "bw".
+  Expects: field (a bound form field), label (text shown on the left).
+{% endcomment %}
+<div class="flex items-center justify-between gap-3 rounded-box border border-base-300 px-3 py-2"
+     x-data="{ on: {% if field.value == 'bw' %}false{% else %}true{% endif %} }">
+  <span class="text-sm font-bold">{{ label }}</span>
+  <label class="flex items-center gap-2 text-sm cursor-pointer select-none">
+    <span :class="on ? 'text-base-content/50' : 'font-bold'">B&amp;W</span>
+    <input type="checkbox" class="toggle toggle-primary toggle-sm" x-model="on" aria-label="{{ label }}">
+    <span :class="on ? 'font-bold' : 'text-base-content/50'">Color</span>
+    <input type="hidden" name="{{ field.html_name }}" :value="on ? 'color' : 'bw'">
+  </label>
+</div>

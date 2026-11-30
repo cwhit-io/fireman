@@ -125,36 +125,31 @@
           this.filterStocks();
         });
         this.$watch("category", () => this.filterSizes());
-        this.$watch("job", (value, oldValue) => {
-          this.filterStocks();
-          const input = this.$refs.staples;
-          if (value === "booklet" && oldValue !== "booklet") {
-            if (input && (input.value === "" || input.value === "0")) {
-              input.value = "2";
-            }
-          } else if (oldValue === "booklet" && value !== "booklet") {
-            // Undo the automatic booklet staples, but keep any count typed in
-            if (input && input.value === "2") {
-              input.value = "0";
-            }
-          }
-        });
+        this.$watch("job", () => this.filterStocks());
+        this.$watch("size", () => this.filterStocks());
         this.$watch("deleted", () => {
           this.$nextTick(() => refreshEstimate());
         });
+      },
+      // The stock size the chosen Size prints on ("8.5x11", "13x19"...), or "".
+      stockSize() {
+        const sel = this.$refs.size;
+        const opt = sel && [...sel.options].find((o) => o.value === this.size);
+        return opt ? opt.dataset.stockSize || "" : "";
       },
       filterStocks() {
         if (this.job !== "sheet" && this.job !== "envelope") return;
         const sel = this.$refs.stock;
         if (!sel) return;
         const want = this.job === "envelope" ? "envelope" : "sheet";
+        const fit = this.job === "sheet" ? this.stockSize() : "";
         for (const opt of sel.options) {
           if (!opt.dataset.kind || opt.value === "custom") {
             opt.hidden = false;
             opt.disabled = false;
             continue;
           }
-          const hide = opt.dataset.kind !== want;
+          const hide = opt.dataset.kind !== want || (fit && opt.dataset.size !== fit);
           opt.hidden = hide;
           opt.disabled = hide;
         }
