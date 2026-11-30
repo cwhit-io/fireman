@@ -47,34 +47,36 @@
 [data-theme="ember-dark"] {
   color-scheme: dark;
 
-  /* Same brand hues on warm charcoal surfaces. Error is lifted so
-     text-error stays readable on the dark page. */
-  --color-primary: #4d8ccd;
-  --color-primary-content: #ffffff;
+  /* Midnight ink surfaces with a faint cool tint, brand hues lifted so they
+     hold up on dark. Filled controls use dark text (~7:1 or better); text on
+     the page is ~15:1. Borders are kept just visible without shouting.     */
 
-  --color-secondary: #ff6b6b;
-  --color-secondary-content: #ffffff;
+  --color-primary: #6ea8fe;
+  --color-primary-content: #0b1220;
 
-  --color-accent: #1db973;
-  --color-accent-content: #ffffff;
+  --color-secondary: #ff8a80;
+  --color-secondary-content: #1a0907;
 
-  --color-neutral: #4a4743;
-  --color-neutral-content: #f4f1ec;
+  --color-accent: #34d399;
+  --color-accent-content: #04140d;
 
-  --color-base-100: #1c1b19;
-  --color-base-200: #262421;
-  --color-base-300: #3d3a36;
-  --color-base-content: #f4f1ec;
+  --color-neutral: #252b36;
+  --color-neutral-content: #e6e9ef;
 
-  --color-info: #4d8ccd;
-  --color-success: #3ecf8e;
-  --color-warning: #eaa63b;
-  --color-error: #e07064;
+  --color-base-100: #0e1117;
+  --color-base-200: #161a22;
+  --color-base-300: #353d4d;
+  --color-base-content: #e6e9ef;
 
-  --color-info-content: #ffffff;
-  --color-success-content: #ffffff;
-  --color-warning-content: #1c1b19;
-  --color-error-content: #1c1b19;
+  --color-info: #60a5fa;
+  --color-success: #34d399;
+  --color-warning: #fbbf24;
+  --color-error: #f87171;
+
+  --color-info-content: #071426;
+  --color-success-content: #04140d;
+  --color-warning-content: #1f1400;
+  --color-error-content: #1a0606;
 }
 
 [data-theme="ember"] .theme-toggle-sun,
