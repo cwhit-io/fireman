@@ -16,6 +16,11 @@ urlpatterns = [
         views.MailMergeArtworkInspectView.as_view(),
         name="inspect_artwork",
     ),
+    path(
+        "<uuid:pk>/thumbnail/",
+        views.MailMergeThumbnailView.as_view(),
+        name="thumbnail",
+    ),
     path("<uuid:pk>/", views.MailMergeJobDetailView.as_view(), name="detail"),
     path("<uuid:pk>/edit/", views.MailMergeJobEditView.as_view(), name="edit"),
     path(
