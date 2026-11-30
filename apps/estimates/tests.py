@@ -256,6 +256,24 @@ class TestCutAndBooklet:
         assert part.staple_count == 2
         assert not any("No staples included" in note for note in part.notes)
 
+    def test_one_sided_cover_prints_one_side(self):
+        spec = {
+            "job_type": "booklet",
+            "quantity": 100,
+            "inside_pages": 16,
+            "inside_stock_key": "13x19-60-omnilux",
+            "inside_side1": "color",
+            "inside_side2": "color",
+            "cover_pages": 4,
+            "cover_stock_key": "13x19-100-blazer-cover",
+            "cover_side1": "color",
+            "cover_side2": "color",
+            "staples_each": 2,
+        }
+        two = price_job({**spec, "cover_sides": 2}).sections[1]
+        one = price_job({**spec, "cover_sides": 1}).sections[1]
+        assert one.color_clicks * 2 == two.color_clicks
+
     def test_saddle_stitched_booklet(self):
         part = price_job(
             {

@@ -124,6 +124,10 @@
       insideStock: dataset.insideStock || "",
       coverStock: dataset.coverStock || "",
       coverPages: Number(dataset.coverPages || 0),
+      setCover(n) {
+        this.coverPages = n;
+        this.$nextTick(() => refreshEstimate());
+      },
       init() {
         this.$nextTick(() => {
           this.filterSizes();

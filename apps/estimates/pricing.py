@@ -935,6 +935,7 @@ def _booklet_section(
     side1: str,
     side2: str,
     spoilage: Decimal,
+    sides: int = 2,
 ) -> SectionQuote:
     rounded, round_note = _round_pages(pages, name)
     per_book = rounded // 4
@@ -945,7 +946,7 @@ def _booklet_section(
         name=name,
         stock=stock,
         sheets=parent,
-        side_inks=[side1, side2],
+        side_inks=[side1, side2][:sides],
     )
     if round_note:
         section.notes.append(round_note)
@@ -1021,6 +1022,9 @@ def _price_booklet(spec: dict) -> PartQuote:
                 side1=str(spec.get("cover_side1") or "color"),
                 side2=str(spec.get("cover_side2") or "color"),
                 spoilage=spoilage,
+                sides=_int(
+                    spec, "cover_sides", 2, minimum=1, maximum=2, label="Cover sides"
+                ),
             )
         )
         stocks.append(cover)
