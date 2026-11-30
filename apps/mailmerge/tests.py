@@ -301,7 +301,7 @@ class TestMailMergeListView:
         response = client.get(reverse("mailmerge:list"))
         thumb = reverse("mailmerge:thumbnail", kwargs={"pk": job.pk})
         assert thumb.encode() in response.content
-        assert b"w-14 h-14" in response.content
+        assert b"w-24 h-24" in response.content
 
 
 class TestMailMergeThumbnail:
