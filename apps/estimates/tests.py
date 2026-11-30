@@ -408,67 +408,25 @@ class TestEstimatePages:
         assert estimate.lines[0]["quantity"] == 100
         assert estimate.total == Decimal("10.48")
 
-    def test_new_form_does_not_require_a_ministry(self, client, user):
+    def test_form_has_only_the_estimate_name_and_lines(self, client, user):
         client.force_login(user)
         response = client.get(reverse("estimates:new"))
         body = response.content.decode()
         assert response.status_code == 200
-        assert "Charge this to a ministry" not in body
-        assert 'name="ministry"' in body
+        for gone in ('name="ministry"', 'name="gl_number"', 'name="account_name"', 'name="notes"', "Who asked"):
+            assert gone not in body
+        assert 'name="title"' in body
 
-    def test_ministry_box_does_not_block_save(self, client, user):
+    def test_save_ignores_removed_fields(self, client, user):
         client.force_login(user)
         response = client.post(
             reverse("estimates:new"),
-            _post(action="save", title="Plain run", charge_ministry="on"),
+            _post(action="save", title="Plain run", ministry="Youth"),
         )
         assert response.status_code == 302
         estimate = Estimate.objects.get()
         assert estimate.title == "Plain run"
         assert estimate.ministry == ""
-        assert estimate.gl_number == ""
-        assert estimate.account_name == ""
-
-    def test_partial_ministry_is_stored_without_guessing(self, client, user):
-        client.force_login(user)
-        response = client.post(
-            reverse("estimates:new"),
-            _post(
-                action="save",
-                title="Youth retreat",
-                ministry="Youth",
-                gl_number="",
-                account_name="",
-            ),
-        )
-        assert response.status_code == 302
-        estimate = Estimate.objects.get()
-        assert estimate.ministry == "Youth"
-        assert estimate.gl_number == ""
-        assert estimate.account_name == ""
-        reopened = client.get(estimate.get_absolute_url())
-        assert b"Youth" in reopened.content
-        assert b"exact account name" not in reopened.content
-
-    def test_ministry_is_stored_when_complete(self, client, user):
-        client.force_login(user)
-        client.post(
-            reverse("estimates:new"),
-            _post(
-                action="save",
-                title="Youth retreat",
-                ministry="Youth",
-                gl_number="10-4100",
-                account_name="Youth Ministry Printing",
-            ),
-        )
-        estimate = Estimate.objects.get()
-        assert estimate.ministry == "Youth"
-        assert estimate.gl_number == "10-4100"
-        assert estimate.account_name == "Youth Ministry Printing"
-        reopened = client.get(estimate.get_absolute_url())
-        assert b"Youth Ministry Printing" in reopened.content
-        assert b"10-4100" in reopened.content
 
     def test_delete(self, client, user):
         client.force_login(user)

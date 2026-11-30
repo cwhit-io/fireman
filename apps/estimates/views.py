@@ -67,10 +67,6 @@ def _save(request, estimate, header, specs, quote):
         estimate = Estimate(created_by=request.user)
     data = header.cleaned_data
     estimate.title = data["title"]
-    estimate.notes = data["notes"]
-    estimate.ministry = data["ministry"]
-    estimate.gl_number = data["gl_number"]
-    estimate.account_name = data["account_name"]
     estimate.lines = specs
     estimate.total = quote.total
     estimate.per_piece = quote.per_piece
@@ -78,33 +74,6 @@ def _save(request, estimate, header, specs, quote):
     estimate.result = quote.as_dict()
     estimate.save()
     return estimate
-
-
-def _charge_fields(data) -> dict | None:
-    ministry = (data.get("ministry") or "").strip()
-    gl_number = (data.get("gl_number") or "").strip()
-    account_name = (data.get("account_name") or "").strip()
-    if not (ministry or gl_number or account_name):
-        return None
-    return {
-        "ministry": ministry,
-        "gl_number": gl_number,
-        "account_name": account_name,
-    }
-
-
-def _charge_line(header, estimate):
-    if header.is_bound:
-        return _charge_fields(getattr(header, "cleaned_data", None) or {})
-    if estimate is not None:
-        return _charge_fields(
-            {
-                "ministry": estimate.ministry,
-                "gl_number": estimate.gl_number,
-                "account_name": estimate.account_name,
-            }
-        )
-    return None
 
 
 def _page_context(estimate, header, formset, quote, banner_error):
@@ -122,7 +91,6 @@ def _page_context(estimate, header, formset, quote, banner_error):
         "rates": RATE_INFO,
         "banner_error": banner_error,
         "rate_changed": rate_changed,
-        "charge_line": _charge_line(header, estimate),
     }
 
 

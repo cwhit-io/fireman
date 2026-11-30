@@ -23,11 +23,6 @@
         <p class="text-sm text-base-content/70">This price uses the current rates. Save to update the stored total.</p>
       {% endif %}
 
-      {% if charge_line %}
-        <p class="text-sm">
-          {% if charge_line.ministry %}Charge to {{ charge_line.ministry }}{% else %}Ministry charge{% endif %}{% if charge_line.gl_number %} · GL {{ charge_line.gl_number }}{% endif %}{% if charge_line.account_name %} · {{ charge_line.account_name }}{% endif %}
-        </p>
-      {% endif %}
 
       <div class="space-y-4">
         {% for part in quote.parts %}
