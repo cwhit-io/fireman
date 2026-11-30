@@ -19,6 +19,12 @@ class MailMergeJob(models.Model):
         upload_to="mailmerge/artwork/",
         help_text="Postcard artwork PDF (1 or 2 pages — front and/or address side).",
     )
+    thumbnail = models.ImageField(
+        upload_to="mailmerge/thumbnails/",
+        blank=True,
+        null=True,
+        help_text="Small JPEG of the first artwork page, used in the job list.",
+    )
     csv_file = models.FileField(
         upload_to="mailmerge/csv/",
         help_text="USPS Intelligent Mail CSV with address and IMb data.",
