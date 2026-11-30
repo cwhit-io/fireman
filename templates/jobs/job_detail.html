@@ -211,6 +211,7 @@
       <div class="bg-base-200 flex flex-col gap-3 px-4 py-4 min-w-0">
         {% if job.preflight_status %}
           {% with n=job.preflight_messages|length %}
+          <h3 class="font-bold text-base text-base-content">Preflight Report</h3>
           <div class="flex items-center gap-2">
             {% if job.preflight_status == 'ok' %}
               <span class="text-success">✅</span>
@@ -224,13 +225,13 @@
             {% endif %}
           </div>
           {% if job.preflight_message_pairs %}
-          <ul class="space-y-2">
+          <ol class="list-decimal pl-5 space-y-2">
             {% for msg,img in job.preflight_message_pairs %}
-            <li class="text-sm">
+            <li class="text-sm pl-1">
               <p class="preflight-msg leading-relaxed">{{ msg }}</p>
             </li>
             {% endfor %}
-          </ul>
+          </ol>
           {% endif %}
           {% endwith %}
         {% else %}
