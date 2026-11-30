@@ -1,5 +1,8 @@
-/* Ember light and Ember dark. Shape tokens match the previous DaisyUI default
-   (bumblebee) so buttons and fields keep their current radius and depth. */
+/* Ember light and Ember dark: warm and friendly.
+   Cream and espresso neutrals, an ember-orange primary for the main action,
+   and gold for highlights. Red is reserved for errors and deletes, green for
+   success, blue for work in progress. Shape tokens match the previous
+   DaisyUI default (bumblebee) so buttons and fields keep their depth. */
 
 [data-theme="ember"],
 [data-theme="ember-dark"] {
@@ -16,27 +19,31 @@
 [data-theme="ember"] {
   color-scheme: light;
 
-  --color-primary: #4d8ccd;
+  /* Main action: ember orange, white text (about 5:1) */
+  --color-primary: #b84a1a;
   --color-primary-content: #ffffff;
 
-  --color-secondary: #ff6b6b;
+  /* Secondary: warm brown for supporting actions */
+  --color-secondary: #7a5a2e;
   --color-secondary-content: #ffffff;
 
-  --color-accent: #1db973;
+  /* Accent: deep green, used sparingly */
+  --color-accent: #2b7d57;
   --color-accent-content: #ffffff;
 
-  --color-neutral: #3c3c3c;
-  --color-neutral-content: #f7f5f2;
+  --color-neutral: #3a2a1f;
+  --color-neutral-content: #fbf7f1;
 
-  --color-base-100: #fafaf9;
-  --color-base-200: #f0efed;
-  --color-base-300: #dddbd8;
-  --color-base-content: #020202;
+  /* Cream page, slightly deeper cards, espresso text */
+  --color-base-100: #fbf7f1;
+  --color-base-200: #f5eee4;
+  --color-base-300: #e0d2bf;
+  --color-base-content: #2b1d14;
 
-  --color-info: #4d8ccd;
-  --color-success: #3ecf8e;
-  --color-warning: #eaa63b;
-  --color-error: #af2b1d;
+  --color-info: #2f64b8;
+  --color-success: #2b7d57;
+  --color-warning: #9a6412;
+  --color-error: #b8322a;
 
   --color-info-content: #ffffff;
   --color-success-content: #ffffff;
@@ -47,36 +54,34 @@
 [data-theme="ember-dark"] {
   color-scheme: dark;
 
-  /* Slate-navy surfaces with a cool tint, a vivid blue for actions, and
-     status colors that stay readable on the dark page. Filled buttons use
-     white or dark text at 4.5:1 or better.                               */
+  /* Espresso surfaces with cream text. Filled controls use dark text. */
 
-  --color-primary: #2c6fe6;
-  --color-primary-content: #ffffff;
+  --color-primary: #f08a4b;
+  --color-primary-content: #22130a;
 
-  --color-secondary: #e07a72;
-  --color-secondary-content: #1a0907;
+  --color-secondary: #e8b04a;
+  --color-secondary-content: #22130a;
 
-  --color-accent: #2fb386;
-  --color-accent-content: #04140d;
+  --color-accent: #7fc79a;
+  --color-accent-content: #0f2216;
 
-  --color-neutral: #232c39;
-  --color-neutral-content: #e4e9f1;
+  --color-neutral: #3a2d24;
+  --color-neutral-content: #f3e9dc;
 
-  --color-base-100: #111822;
-  --color-base-200: #17212e;
-  --color-base-300: #2a3442;
-  --color-base-content: #e4e9f1;
+  --color-base-100: #1d1612;
+  --color-base-200: #27201a;
+  --color-base-300: #3d3129;
+  --color-base-content: #f3e9dc;
 
-  --color-info: #5591d6;
-  --color-success: #2fb386;
-  --color-warning: #e0a53a;
-  --color-error: #e0625a;
+  --color-info: #8fb8f0;
+  --color-success: #7fc79a;
+  --color-warning: #e8b04a;
+  --color-error: #f0786a;
 
-  --color-info-content: #071426;
-  --color-success-content: #04140d;
-  --color-warning-content: #1f1400;
-  --color-error-content: #1a0606;
+  --color-info-content: #0b1a2e;
+  --color-success-content: #0f2216;
+  --color-warning-content: #22130a;
+  --color-error-content: #2a0d09;
 }
 
 [data-theme="ember"] .theme-toggle-sun,
