@@ -926,6 +926,43 @@ def _round_pages(pages: int, name: str) -> tuple[int, str | None]:
     )
 
 
+@dataclass(frozen=True)
+class BookletSize:
+    label: str
+    stock_size: str  # the press sheet the pages are printed on
+    halved: bool  # 6×9 pages are 9.5×13, two per 13×19 sheet; the others fill a sheet
+
+
+BOOKLET_SIZES: dict[str, BookletSize] = {
+    "6x9": BookletSize("6×9", "13x19", True),
+    "8x10": BookletSize("8×10", "11x17", False),
+    "8.5x11": BookletSize("8.5×11", "12x18", False),
+    "5x8": BookletSize("5×8", "8.5x11", False),
+}
+DEFAULT_BOOKLET_SIZE = "6x9"
+_STOCK_SIZE_NAMES = {
+    "13x19": "13×19",
+    "12x18": "12×18",
+    "11x17": "11×17",
+    "8.5x11": "8.5×11",
+}
+
+
+def _default_booklet_stock(stock_size: str, *, cover: bool) -> str | None:
+    if stock_size == "13x19":
+        return DEFAULT_COVER_STOCK if cover else DEFAULT_13X19_STOCK
+    if stock_size == "8.5x11" and not cover:
+        return DEFAULT_SHEET_STOCK
+    return next(
+        (
+            stock.key
+            for stock in STOCKS
+            if stock.size == stock_size and stock.kind == "sheet"
+        ),
+        None,
+    )
+
+
 def _booklet_section(
     *,
     name: str,
@@ -936,11 +973,12 @@ def _booklet_section(
     side2: str,
     spoilage: Decimal,
     sides: int = 2,
+    size: BookletSize = BOOKLET_SIZES[DEFAULT_BOOKLET_SIZE],
 ) -> SectionQuote:
     rounded, round_note = _round_pages(pages, name)
     per_book = rounded // 4
-    half_sheets = quantity * per_book
-    raw_parent = _ceil_div(half_sheets, 2)
+    units = quantity * per_book
+    raw_parent = _ceil_div(units, 2) if size.halved else units
     parent, spoil_note = _apply_spoilage(raw_parent, spoilage)
     section = _press_section(
         name=name,
@@ -950,15 +988,22 @@ def _booklet_section(
     )
     if round_note:
         section.notes.append(round_note)
-    section.notes.append(
-        f"{_plural(rounded, 'page')} make {_plural(per_book, 'sheet')} of "
-        f"9.5×13 per booklet, {half_sheets} in all. Printed 2-up, that is "
-        f"{_plural(raw_parent, 'sheet')} of 13×19 and one click per side of "
-        f"each 13×19 sheet."
-    )
+    if size.halved:
+        section.notes.append(
+            f"{_plural(rounded, 'page')} make {_plural(per_book, 'sheet')} of "
+            f"9.5×13 per booklet, {units} in all. Printed 2-up, that is "
+            f"{_plural(raw_parent, 'sheet')} of 13×19 and one click per side of "
+            f"each 13×19 sheet."
+        )
+    else:
+        section.notes.append(
+            f"{_plural(rounded, 'page')} make {_plural(per_book, 'sheet')} per "
+            f"booklet, {units} in all. Each {_STOCK_SIZE_NAMES[size.stock_size]} "
+            f"sheet folds to 4 pages of {size.label}."
+        )
     if spoil_note:
         section.notes.append(spoil_note)
-    if stock.price_per_sheet is not None:
+    if size.halved and stock.price_per_sheet is not None:
         half = half_sheet_price(stock)
         section.notes.append(
             f"9.5×13 {stock.name} is ${half} a sheet, half of the 13×19 price. "
@@ -973,6 +1018,10 @@ def _price_booklet(spec: dict) -> PartQuote:
     staples_each = _int(
         spec, "staples_each", 0, minimum=0, maximum=20, label="Staples per booklet"
     )
+    size_key = str(spec.get("booklet_size") or DEFAULT_BOOKLET_SIZE)
+    size = BOOKLET_SIZES.get(size_key)
+    if size is None:
+        raise PricingError("Pick a booklet size: 6×9, 8×10, 8.5×11, or 5×8.")
     inside_pages = _int(
         spec, "inside_pages", 0, minimum=1, maximum=400, label="Inside pages"
     )
@@ -984,11 +1033,14 @@ def _price_booklet(spec: dict) -> PartQuote:
         custom_name=str(spec.get("custom_stock_name") or ""),
         custom_price=spec.get("custom_price_per_m"),
         kind="sheet",
-        size="13x19",
-        default_key=DEFAULT_13X19_STOCK,
+        size=size.stock_size,
+        default_key=_default_booklet_stock(size.stock_size, cover=False),
     )
-    if inside.key != "custom" and inside.size != "13x19":
-        raise PricingError("Booklet pages print on 13×19 stock.")
+    if inside.key != "custom" and inside.size != size.stock_size:
+        raise PricingError(
+            f"{size.label} booklet pages print on "
+            f"{_STOCK_SIZE_NAMES[size.stock_size]} stock."
+        )
 
     sections = [
         _booklet_section(
@@ -999,6 +1051,7 @@ def _price_booklet(spec: dict) -> PartQuote:
             side1=str(spec.get("inside_side1") or "color"),
             side2=str(spec.get("inside_side2") or "color"),
             spoilage=spoilage,
+            size=size,
         )
     ]
     stocks = [inside]
@@ -1009,10 +1062,14 @@ def _price_booklet(spec: dict) -> PartQuote:
             custom_name=str(spec.get("cover_custom_name") or ""),
             custom_price=spec.get("cover_custom_price_per_m"),
             kind="sheet",
-            size="13x19",
+            size=size.stock_size,
+            default_key=_default_booklet_stock(size.stock_size, cover=True),
         )
-        if cover.key != "custom" and cover.size != "13x19":
-            raise PricingError("The booklet cover prints on 13×19 stock.")
+        if cover.key != "custom" and cover.size != size.stock_size:
+            raise PricingError(
+                f"The {size.label} booklet cover prints on "
+                f"{_STOCK_SIZE_NAMES[size.stock_size]} stock."
+            )
         sections.append(
             _booklet_section(
                 name="Cover",
@@ -1025,15 +1082,22 @@ def _price_booklet(spec: dict) -> PartQuote:
                 sides=_int(
                     spec, "cover_sides", 2, minimum=1, maximum=2, label="Cover sides"
                 ),
+                size=size,
             )
         )
         stocks.append(cover)
         names.append(cover.name)
 
-    notes: list[str] = [
-        "Each 9.5×13 sheet folds to 4 booklet pages, then trims to 6×9. "
-        "Both sides of the 13×19 sheet print."
-    ]
+    if size.halved:
+        notes: list[str] = [
+            "Each 9.5×13 sheet folds to 4 booklet pages, then trims to 6×9. "
+            "Both sides of the 13×19 sheet print."
+        ]
+    else:
+        notes = [
+            f"Each {_STOCK_SIZE_NAMES[size.stock_size]} sheet folds to 4 booklet "
+            f"pages, then trims to {size.label}. Both sides of the sheet print."
+        ]
     if cover_pages == 0:
         notes.append("Self-cover: the cover is part of the inside page count.")
     suggestion = _suggest_spoilage(spoilage, stocks, quantity)
@@ -1056,7 +1120,8 @@ def _price_booklet(spec: dict) -> PartQuote:
     # Heading should say "booklets" and the priced page counts.
     spec = dict(spec)
     if not str(spec.get("finished_size") or "").strip():
-        spec["finished_size"] = "6×9 booklets"
+        size = BOOKLET_SIZES.get(str(spec.get("booklet_size") or DEFAULT_BOOKLET_SIZE))
+        spec["finished_size"] = f"{size.label if size else '6×9'} booklets"
     return _finish_part(
         spec,
         quantity=quantity,

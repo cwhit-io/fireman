@@ -11,6 +11,7 @@ from apps.estimates.pricing import (
     STAPLE_EACH,
     STOCKS,
     STOCKS_BY_KEY,
+    PricingError,
     half_sheet_price,
     price_estimate,
     price_job,
@@ -255,6 +256,51 @@ class TestCutAndBooklet:
         )
         assert part.staple_count == 2
         assert not any("No staples included" in note for note in part.notes)
+
+    def test_8x10_booklet_uses_11x17_sheets_without_halving(self):
+        base = {
+            "job_type": "booklet",
+            "quantity": 100,
+            "inside_pages": 16,
+            "inside_stock_key": "11x17-60-omnilux",
+            "inside_side1": "color",
+            "inside_side2": "color",
+            "cover_pages": 0,
+            "staples_each": 2,
+        }
+        part = price_job({**base, "booklet_size": "8x10"})
+        # 16 pages = 4 sheets per booklet, one 11x17 sheet each, 100 booklets.
+        assert part.sections[0].sheets == 400
+
+    def test_6x9_booklet_still_halves_on_13x19(self):
+        base = {
+            "job_type": "booklet",
+            "quantity": 100,
+            "inside_pages": 16,
+            "inside_stock_key": "13x19-60-omnilux",
+            "inside_side1": "color",
+            "inside_side2": "color",
+            "cover_pages": 0,
+            "staples_each": 2,
+        }
+        part = price_job({**base, "booklet_size": "6x9"})
+        assert part.sections[0].sheets == 200
+
+    def test_booklet_stock_must_match_its_size(self):
+        with pytest.raises(PricingError):
+            price_job(
+                {
+                    "job_type": "booklet",
+                    "quantity": 10,
+                    "inside_pages": 8,
+                    "inside_stock_key": "13x19-60-omnilux",
+                    "inside_side1": "color",
+                    "inside_side2": "color",
+                    "cover_pages": 0,
+                    "staples_each": 2,
+                    "booklet_size": "8x10",
+                }
+            )
 
     def test_one_sided_cover_prints_one_side(self):
         spec = {

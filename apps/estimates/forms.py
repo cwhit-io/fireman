@@ -6,9 +6,13 @@ from django.forms import formset_factory
 from apps.impose.models import ImpositionTemplate, ProductCategory
 
 from .pricing import (
+    _STOCK_SIZE_NAMES,
+    BOOKLET_SIZES,
     DEFAULT_13X19_STOCK,
+    DEFAULT_BOOKLET_SIZE,
     DEFAULT_COVER_STOCK,
     DEFAULT_SHEET_STOCK,
+    STOCKS,
     STOCKS_BY_KEY,
     parent_13x19_stocks,
     stock_choices,
@@ -37,6 +41,7 @@ SPEC_KEYS = (
     "pieces_per_sheet",
     "spoilage_pct",
     "staples_each",
+    "booklet_size",
     "inside_pages",
     "inside_stock_key",
     "inside_side1",
@@ -196,6 +201,20 @@ class EstimateLineForm(forms.Form):
             attrs={**INPUT, "min": 0, "max": 20, "x-ref": "staples"}
         ),
     )
+    booklet_size = forms.ChoiceField(
+        required=False,
+        choices=(
+            ("6x9", "6×9"),
+            ("8x10", "8×10"),
+            ("8.5x11", "8.5×11"),
+            ("5x8", "5×8"),
+        ),
+        initial="6x9",
+        label="Size",
+        widget=forms.Select(
+            attrs={**SELECT, "x-model": "bookletSize", "x-ref": "bookletSize"}
+        ),
+    )
     inside_pages = forms.IntegerField(
         required=False,
         min_value=1,
@@ -209,7 +228,9 @@ class EstimateLineForm(forms.Form):
         required=False,
         initial=DEFAULT_13X19_STOCK,
         label="Inside stock",
-        widget=StockSelect(attrs={**SELECT, "x-model": "insideStock"}),
+        widget=StockSelect(
+            attrs={**SELECT, "x-model": "insideStock", "x-ref": "insideStock"}
+        ),
     )
     inside_side1 = forms.ChoiceField(
         choices=INK_CHOICES,
@@ -238,7 +259,9 @@ class EstimateLineForm(forms.Form):
         required=False,
         initial=DEFAULT_COVER_STOCK,
         label="Cover stock",
-        widget=StockSelect(attrs={**SELECT, "x-model": "coverStock"}),
+        widget=StockSelect(
+            attrs={**SELECT, "x-model": "coverStock", "x-ref": "coverStock"}
+        ),
     )
     cover_side1 = forms.ChoiceField(
         choices=INK_CHOICES,
@@ -296,8 +319,9 @@ class EstimateLineForm(forms.Form):
         self.fields["stock_key"].choices = stock_choices()
         parents = stock_choices(parent_13x19_stocks())
         self.fields["cut_stock_key"].choices = parents
-        self.fields["inside_stock_key"].choices = parents
-        self.fields["cover_stock_key"].choices = parents
+        sheets = stock_choices([stock for stock in STOCKS if stock.kind == "sheet"])
+        self.fields["inside_stock_key"].choices = sheets
+        self.fields["cover_stock_key"].choices = sheets
 
     def clean_spoilage_pct(self):
         # Every part gets the standard 2% spoilage; the field is not shown.
@@ -370,10 +394,23 @@ class EstimateLineForm(forms.Form):
         elif job == "booklet":
             if not cleaned.get("inside_pages"):
                 self.add_error("inside_pages", "Enter the inside page count.")
-            self._require_parent(cleaned.get("inside_stock_key"), "inside_stock_key")
+            size = BOOKLET_SIZES.get(
+                cleaned.get("booklet_size") or DEFAULT_BOOKLET_SIZE
+            )
+            if size is None:
+                self.add_error("booklet_size", "Pick a size.")
+                return cleaned
+            cleaned["booklet_size"] = (
+                cleaned.get("booklet_size") or DEFAULT_BOOKLET_SIZE
+            )
+            self._require_sheet_size(
+                cleaned.get("inside_stock_key"), "inside_stock_key", size
+            )
             cover_pages = cleaned.get("cover_pages") or 0
             if cover_pages:
-                self._require_parent(cleaned.get("cover_stock_key"), "cover_stock_key")
+                self._require_sheet_size(
+                    cleaned.get("cover_stock_key"), "cover_stock_key", size
+                )
         return cleaned
 
     def _require_kind(self, key: str, kind: str, field: str, message: str) -> None:
@@ -382,6 +419,20 @@ class EstimateLineForm(forms.Form):
         stock = STOCKS_BY_KEY.get(key)
         if stock is not None and stock.kind != kind:
             self.add_error(field, message)
+
+    def _require_sheet_size(self, key: str, field: str, size) -> None:
+        if not key:
+            self.add_error(field, f"Pick a {_STOCK_SIZE_NAMES[size.stock_size]} stock.")
+            return
+        if key == "custom":
+            return
+        stock = STOCKS_BY_KEY.get(key)
+        if stock is None or stock.size != size.stock_size or stock.kind != "sheet":
+            self.add_error(
+                field,
+                f"{size.label} booklets print on {_STOCK_SIZE_NAMES[size.stock_size]} "
+                "stock. Pick one in that size.",
+            )
 
     def _require_parent(self, key: str, field: str) -> None:
         if not key:
