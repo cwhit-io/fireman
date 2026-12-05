@@ -63,9 +63,7 @@ def generate_mailmerge_thumbnail(job) -> bool:
         with source.open("rb") as fh:
             pdf_bytes = fh.read()
     except Exception as exc:
-        logger.warning(
-            "Could not read artwork for thumbnail (job %s): %s", job.pk, exc
-        )
+        logger.warning("Could not read artwork for thumbnail (job %s): %s", job.pk, exc)
         return False
 
     jpeg = render_pdf_first_page_jpeg(pdf_bytes)
