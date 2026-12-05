@@ -68,6 +68,10 @@
 
   </div>
 
+  {% if ask_ember_url %}
+    {% include "partials/_ask_ember.html" %}
+  {% endif %}
+
   {# htmx — declarative AJAX without writing JS #}
   <script src="{% static 'js/htmx.min.js' %}"></script>
   {# Pass Django CSRF token to all htmx requests #}

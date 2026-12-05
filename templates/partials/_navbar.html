@@ -105,6 +105,16 @@
       Estimates
     </a>
 
+    {% if ask_ember_url %}
+    <button type="button"
+            @click="document.getElementById('ask-ember-dialog').showModal()"
+            aria-haspopup="dialog"
+            aria-controls="ask-ember-dialog"
+            class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium text-base-content/70 hover:bg-base-300/50 hover:text-base-content transition-colors">
+      Ask Ember
+    </button>
+    {% endif %}
+
     {# Calculator — modal triggered #}
     <button @click="$store.nav.calcOpen = true" class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium text-base-content/70 hover:bg-base-300/50 hover:text-base-content transition-colors">
       <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="h-4 w-4 shrink-0" aria-hidden="true">
