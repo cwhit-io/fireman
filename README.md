@@ -424,6 +424,19 @@ make format   # ruff format
 
 ---
 
+## Ask Ember browser chat
+
+Set `ASK_EMBER_ORCA_BOT_ID`, `ASK_EMBER_ORCA_CLI`, and
+`ASK_EMBER_ORCA_MAILBOX` in the Fireman web service environment. Apply the
+Django migrations before enabling the feature. Use a dedicated Orca terminal
+mailbox that stays open and is reachable by the web service account.
+
+Orca runs these CLI questions with the bot owner's access. Configure a bot
+with print-help-only access, without private integrations or privileged tools,
+before enabling the feature for staff. Fireman links a separate Orca chat
+to each signed-in account and stores its latest 30 messages. Orca retains
+its own chat history.
+
 ## Production checklist
 
 - [ ] Set a strong `SECRET_KEY` in `.env`

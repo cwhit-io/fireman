@@ -68,8 +68,9 @@
 
   </div>
 
-  {% if ask_ember_url %}
+  {% if ask_ember_enabled %}
     {% include "partials/_ask_ember.html" %}
+    <script defer src="{% static 'js/ask-ember.js' %}"></script>
   {% endif %}
 
   {# htmx — declarative AJAX without writing JS #}

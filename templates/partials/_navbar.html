@@ -105,9 +105,9 @@
       Estimates
     </a>
 
-    {% if ask_ember_url %}
+    {% if ask_ember_enabled %}
     <button type="button"
-            @click="document.getElementById('ask-ember-dialog').showModal()"
+            id="ask-ember-open"
             aria-haspopup="dialog"
             aria-controls="ask-ember-dialog"
             class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium text-base-content/70 hover:bg-base-300/50 hover:text-base-content transition-colors">
