@@ -29,6 +29,18 @@
   <nav class="flex-1 overflow-y-auto p-2 space-y-0.5" aria-label="Main navigation">
 
 
+    {# Ask Ember — opens the chat panel #}
+    {% if ask_ember_enabled %}
+    <button type="button"
+            data-ask-ember-open
+            aria-haspopup="dialog"
+            aria-controls="ask-ember-dialog"
+            class="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium text-base-content/70 hover:bg-base-300/50 hover:text-base-content transition-colors">
+      <img src="{% static 'img/ember-avatar.webp' %}" alt="" width="20" height="20" class="h-5 w-5 -my-0.5 shrink-0 rounded-full bg-neutral ring-1 ring-primary">
+      Ask Ember
+    </button>
+    {% endif %}
+
     {# Print Jobs #}
     <a href="{% url 'jobs:list' %}"
        class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors
@@ -104,17 +116,6 @@
       </svg>
       Estimates
     </a>
-
-    {% if ask_ember_enabled %}
-    <button type="button"
-            data-ask-ember-open
-            aria-haspopup="dialog"
-            aria-controls="ask-ember-dialog"
-            class="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium text-base-content/70 hover:bg-base-300/50 hover:text-base-content transition-colors">
-      <img src="{% static 'img/ember-avatar.webp' %}" alt="" width="20" height="20" class="h-5 w-5 -my-0.5 shrink-0 rounded-full bg-neutral ring-1 ring-primary">
-      Ask Ember
-    </button>
-    {% endif %}
 
     {# Calculator — modal triggered #}
     <button @click="$store.nav.calcOpen = true" class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium text-base-content/70 hover:bg-base-300/50 hover:text-base-content transition-colors">
