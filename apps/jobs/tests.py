@@ -52,9 +52,30 @@ class TestJobUploadView:
         response = client.get(reverse("jobs:upload"))
         html = response.content.decode()
         assert 'aria-label="File preview"' in html
+        assert 'aria-label="Remove file"' in html
         assert 'x-ref="previewCanvas"' in html
         assert "renderPreview" in html
+        assert "removeFile" in html
         assert "before imposition" in html
+        assert html.index("Artwork placement") < html.index(">Category<")
+
+    def test_other_category_is_last(self, client, user):
+        client.force_login(user)
+        from apps.impose.models import ImpositionTemplate, ProductCategory
+
+        for name in ("Other", "Bookmark", "Postcard"):
+            category = ProductCategory.objects.create(name=name)
+            ImpositionTemplate.objects.create(
+                name=f"{name} size",
+                product_category=category,
+                sheet_width=900,
+                sheet_height=1368,
+                columns=1,
+                rows=1,
+            )
+        body = client.get(reverse("jobs:upload")).content.decode()
+        assert body.index(">Bookmark<") < body.index(">Other<")
+        assert body.index(">Postcard<") < body.index(">Other<")
 
     def test_upload_choices_are_cards(self, client, user):
         client.force_login(user)
@@ -86,7 +107,8 @@ class TestJobUploadView:
         body = response.content.decode()
         assert response.status_code == 200
         assert "<select" not in body
-        assert 'name="category_id"' in body
+        assert 'name="category_id" value="" class="sr-only"' in body
+        assert "--cat-cols:" in body
         assert 'name="template_id"' in body
         assert "Postcard" in body
         assert "Poster" in body

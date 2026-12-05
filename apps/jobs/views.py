@@ -126,14 +126,21 @@ class JobUploadView(LoginRequiredMixin, View):
         ).order_by("cut_width", "cut_height", "name")
         categories = (
             ProductCategory.objects.annotate(
-                template_count=models.Count("imposition_templates")
+                template_count=models.Count("imposition_templates"),
+                sort_last=models.Case(
+                    models.When(name__iexact="Other", then=models.Value(1)),
+                    default=models.Value(0),
+                    output_field=models.IntegerField(),
+                ),
             )
             .filter(template_count__gt=0)
-            .order_by("name")
+            .order_by("sort_last", "name")
         )
+        category_total = categories.count() + 1
         return {
             "templates": qs,
             "product_categories": categories,
+            "category_columns": max(1, (category_total + 1) // 2),
             "selected_category": str(category_id) if category_id else "",
             "selected_template": str(selected_template or ""),
         }
