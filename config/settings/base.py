@@ -27,6 +27,8 @@ env = environ.Env(
     ZIPLINE_URL=(str, ""),
     ZIPLINE_TOKEN=(str, ""),
     ASK_EMBER_ORCA_BOT_ID=(str, ""),
+    ASK_EMBER_ORCA_CLI=(str, ""),
+    ASK_EMBER_ORCA_MAILBOX=(str, ""),
 )
 
 environ.Env.read_env(BASE_DIR / ".env")
@@ -52,6 +54,8 @@ MCP_UPSTREAM_URL = env("MCP_UPSTREAM_URL")
 ZIPLINE_URL = env("ZIPLINE_URL").strip().rstrip("/")
 ZIPLINE_TOKEN = env("ZIPLINE_TOKEN").strip()
 ASK_EMBER_ORCA_BOT_ID = env("ASK_EMBER_ORCA_BOT_ID").strip()
+ASK_EMBER_ORCA_CLI = env("ASK_EMBER_ORCA_CLI").strip()
+ASK_EMBER_ORCA_MAILBOX = env("ASK_EMBER_ORCA_MAILBOX").strip()
 
 # Application definition
 INSTALLED_APPS = [

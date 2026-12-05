@@ -1,19 +1,26 @@
 <dialog id="ask-ember-dialog" class="modal"
         aria-labelledby="ask-ember-title" aria-describedby="ask-ember-description">
-  <div class="modal-box max-w-sm">
-    <h2 id="ask-ember-title" class="text-lg font-bold">Ask Ember</h2>
-    <p id="ask-ember-description" class="mt-2 text-sm">
-      Ask about print setup, imposition, or troubleshooting in Ember’s Home Chat.
-      You’ll need the Orca desktop app with access to Ember.
-    </p>
-    <p class="mt-2 text-sm">
-      If the link doesn’t open, select Ember’s Home Chat in Orca.
-    </p>
-    <div class="modal-action flex-wrap">
+  <div class="modal-box max-w-lg">
+    <div class="flex items-center justify-between gap-3">
+      <h2 id="ask-ember-title" class="text-lg font-bold">Ask Ember</h2>
       <form method="dialog">
-        <button class="btn btn-ghost" autofocus>Cancel</button>
+        <button class="btn btn-ghost btn-sm">Close</button>
       </form>
-      <a class="btn btn-primary" href="{{ ask_ember_url }}">Open Ember in Orca</a>
     </div>
+    <p id="ask-ember-description" class="mt-2 text-sm">
+      Ask about print setup, imposition, or troubleshooting.
+    </p>
+    <ol id="ask-ember-history" class="mt-4 max-h-64 space-y-3 overflow-y-auto wrap-anywhere"
+        aria-label="Conversation" role="log"></ol>
+    <p id="ask-ember-status" class="mt-2 text-sm" role="status"></p>
+    <form id="ask-ember-form" action="{% url 'core:ask_ember' %}" method="post" class="mt-4">
+      {% csrf_token %}
+      <label for="ask-ember-question" class="text-sm font-semibold">Your question</label>
+      <textarea id="ask-ember-question" name="question" class="textarea mt-1 w-full"
+                rows="2" maxlength="2000" required autofocus></textarea>
+      <div class="mt-2 flex justify-end">
+        <button class="btn btn-primary" type="submit">Send</button>
+      </div>
+    </form>
   </div>
 </dialog>

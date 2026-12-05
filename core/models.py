@@ -43,3 +43,14 @@ class ShortLink(models.Model):
 
     def __str__(self):
         return self.short_url
+
+
+class AskEmberConversation(models.Model):
+    user = models.OneToOneField(User, on_delete=models.CASCADE)
+    chat_id = models.CharField(max_length=64, blank=True)
+    messages = models.JSONField(default=list)
+    pending_id = models.CharField(max_length=64, blank=True)
+    pending_since = models.DateTimeField(null=True)
+
+    def __str__(self):
+        return f"Ask Ember conversation for user {self.user_id}"
