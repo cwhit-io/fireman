@@ -46,6 +46,16 @@ class TestJobUploadView:
         response = client.get(reverse("jobs:upload"))
         assert response.status_code == 200
 
+    def test_upload_page_includes_source_preview(self, client, user):
+        """The chosen file is previewed before the form submits for impose."""
+        client.force_login(user)
+        response = client.get(reverse("jobs:upload"))
+        html = response.content.decode()
+        assert 'aria-label="File preview"' in html
+        assert 'x-ref="previewCanvas"' in html
+        assert "renderPreview" in html
+        assert "before imposition" in html
+
     def test_upload_no_file(self, client, user):
         client.force_login(user)
         response = client.post(reverse("jobs:upload"), {})
