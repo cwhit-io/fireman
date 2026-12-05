@@ -111,3 +111,49 @@ def test_orca_no_answer_notice_is_not_shown_as_ember(client, user):
         data = client.get(url).json()
     assert data["pending"] is False
     assert data["messages"][-1]["role"] == "notice"
+
+
+def test_page_note_uses_server_route_names():
+    from .ask_ember import page_note
+
+    note = page_note("/jobs/", '  Print   jobs "list"\n')
+    assert "Fireman section: Print Jobs" in note
+    assert "route: jobs:" in note
+    assert 'page heading: "Print jobs \\"list\\""' in note
+    assert page_note("https://evil.example/", "x") == ""
+    assert page_note("//evil.example/", "x") == ""
+    assert page_note("/no-such-page/", "x") == ""
+    assert len(page_note("/jobs/", "h" * 5000)) < 300
+
+
+@pytest.mark.django_db
+def test_question_includes_the_page(client, user):
+    client.force_login(user)
+    with patch("core.ask_ember.orca") as orca:
+        orca.return_value = {
+            "message": {
+                "id": "msg_first",
+                "to_handle": "orca_session_id:staff-chat",
+                "from_handle": MAILBOX,
+            }
+        }
+        client.post(
+            reverse("core:ask_ember"),
+            {
+                "question": "Why is this blurry?",
+                "page_path": "/jobs/",
+                "page_heading": "Jobs",
+            },
+        )
+    body = orca.call_args.kwargs["body"]
+    assert "Fireman section: Print Jobs" in body
+    assert body.endswith("Why is this blurry?")
+
+
+@pytest.mark.django_db
+def test_section_suggestions_follow_the_page(client, user):
+    client.force_login(user)
+    response = client.get(reverse("jobs:list"))
+    assert response.context["ask_ember_section"] == "Print Jobs"
+    assert b"data-ask-ember-open" in response.content
+    assert b"ember-avatar.webp" in response.content
