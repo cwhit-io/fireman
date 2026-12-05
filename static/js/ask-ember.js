@@ -127,6 +127,14 @@
     refresh();
   }
 
+  // The phone sidebar slides off-screen rather than hiding, so check the box is in view.
+  function onScreen(element) {
+    if (!element?.isConnected) return false;
+    const box = element.getBoundingClientRect();
+    return box.width > 0 && box.right > 0 && box.bottom > 0
+      && box.left < innerWidth && box.top < innerHeight;
+  }
+
   function close() {
     dialog.close();
   }
@@ -154,7 +162,7 @@
     clearTimeout(timer);
     launcher.hidden = false;
     remember(false);
-    (returnFocus?.isConnected && returnFocus.offsetParent ? returnFocus : launcher).focus();
+    (onScreen(returnFocus) ? returnFocus : launcher).focus();
   });
   suggestions.addEventListener("click", (event) => {
     const chip = event.target.closest("[data-suggestion]");
