@@ -13,6 +13,29 @@ class TestIndexView:
         assert response.status_code == 200
 
 
+class TestHomepage:
+    def test_homepage_highlights_tools(self, client: Client):
+        response = client.get(reverse("homepage"))
+        html = response.content.decode()
+        assert response.status_code == 200
+        assert "The print room, in one place." in html
+        assert "<title>Ember — The print desk</title>" in html
+        for label in (
+            "Print jobs",
+            "Templates",
+            "Estimates",
+            "Links",
+            "Brand assets",
+            "EmberExpress",
+            "Calculator",
+            "Help",
+        ):
+            assert label in html
+        assert "tames Fiery" not in html
+        assert "fiery fighter" not in html
+        assert "Mail merge" not in html
+
+
 class TestNinjaAPI:
     def test_hello_requires_bearer_token(self, client: Client):
         response = client.get("/api/hello")
