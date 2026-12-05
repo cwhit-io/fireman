@@ -106,6 +106,46 @@
               <span class="text-base-content/40 font-normal shrink-0" x-show="pageCountLabel" x-text="'· ' + pageCountLabel"></span>
             </div>
           </template>
+
+          {# Source preview — shown after a file is chosen, before impose is submitted #}
+          <div class="mt-4" role="region" aria-label="File preview"
+               x-show="previewLoading || hasPreview || previewError" x-cloak>
+            <div class="flex items-center justify-between gap-3 mb-2">
+              <p class="text-sm font-medium text-base-content">Preview</p>
+              <p class="text-xs text-base-content/50" x-show="hasPreview && pageSizeLabel" x-text="pageSizeLabel"></p>
+            </div>
+
+            <div x-show="previewLoading"
+                 class="rounded-xl border border-base-300 bg-base-200/40 px-4 py-8 text-center text-sm text-base-content/50">
+              Reading preview…
+            </div>
+
+            <div x-show="previewError && !previewLoading && !hasPreview"
+                 class="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-base-content"
+                 x-text="previewError"></div>
+
+            <div x-show="hasPreview && !previewLoading" x-ref="previewFrame"
+                 class="rounded-xl border border-base-300 bg-base-200/40 p-4">
+              <div class="flex justify-center items-start overflow-hidden">
+                <img x-ref="previewImage" x-show="isImage" alt="Uploaded file"
+                     class="max-w-full object-contain bg-white shadow-sm" style="max-height: 24rem">
+                <div x-ref="previewBox" x-show="!isImage" class="bg-white shadow-sm" style="max-width:100%; min-width:0">
+                  <canvas x-ref="previewCanvas" class="block w-full h-full"></canvas>
+                </div>
+              </div>
+              <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
+                <p class="text-xs text-base-content/50">Your file, before imposition.</p>
+                <div class="flex items-center gap-2" x-show="pageCount > 1 && !isImage">
+                  <button type="button" class="btn btn-xs btn-outline"
+                          @click="prevPreview()" :disabled="previewPage <= 1">Prev</button>
+                  <span class="text-xs text-base-content/70"
+                        x-text="'Page ' + previewPage + ' of ' + pageCount"></span>
+                  <button type="button" class="btn btn-xs btn-outline"
+                          @click="nextPreview()" :disabled="previewPage >= pageCount">Next</button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="divider my-5"></div>
@@ -239,6 +279,33 @@
 
 <script>
 function uploadForm() {
+  // pdf.js documents use private fields that break under Alpine's proxy.
+  let _pdfDoc = null;
+  let _renderTask = null;
+  let _imageUrl = null;
+  let _token = 0;
+
+  function resetDocs() {
+    if (_renderTask) {
+      try { _renderTask.cancel(); } catch (e) { /* already finished */ }
+      _renderTask = null;
+    }
+    if (_pdfDoc) {
+      const doc = _pdfDoc;
+      _pdfDoc = null;
+      doc.destroy().catch(function () {});
+    }
+    if (_imageUrl) {
+      URL.revokeObjectURL(_imageUrl);
+      _imageUrl = null;
+    }
+  }
+
+  function formatInches(points) {
+    const inches = Math.round((points / 72) * 100) / 100;
+    return String(inches).replace(/\.0$/, '').replace(/(\.\d)0$/, '$1');
+  }
+
   return {
     showMultiPageOptions: false,
     pageCount: 0,
@@ -249,14 +316,44 @@ function uploadForm() {
     isDoubleSided: true,
     pagesAreUnique: false,
     pagesUniqueHint: '1-Sided: Step-and-repeat / stack-cut',
+    hasPreview: false,
+    previewLoading: false,
+    previewError: '',
+    previewPage: 1,
+    isImage: false,
+    pageSizeLabel: '',
 
     onSubmit(event) {
       this.submitting = true;
     },
 
+    _fileKind(file) {
+      const name = (file.name || '').toLowerCase();
+      const type = (file.type || '').toLowerCase();
+      if (name.endsWith('.pdf') || type === 'application/pdf') return 'pdf';
+      if (type.startsWith('image/') || /\.(jpe?g|png)$/.test(name)) return 'image';
+      return '';
+    },
+
+    _clearFile() {
+      _token += 1;
+      resetDocs();
+      this.showMultiPageOptions = false;
+      this.pageCount = 0;
+      this.pageCountLabel = '';
+      this.fileName = '';
+      this.dropLabel = 'Click or drag a PDF here';
+      this.hasPreview = false;
+      this.previewLoading = false;
+      this.previewError = '';
+      this.previewPage = 1;
+      this.isImage = false;
+      this.pageSizeLabel = '';
+    },
+
     onDrop(event) {
       const file = event.dataTransfer.files[0];
-      if (!file || !file.name.endsWith('.pdf')) return;
+      if (!file || !this._fileKind(file)) return;
       const input = document.getElementById('file');
       const dt = new DataTransfer();
       dt.items.add(file);
@@ -267,19 +364,59 @@ function uploadForm() {
     onFileChange(event) {
       const file = event.target.files[0];
       if (!file) {
-        this.showMultiPageOptions = false;
-        this.fileName = '';
-        this.dropLabel = 'Click or drag a PDF here';
+        this._clearFile();
         return;
       }
       this._processFile(file);
     },
 
+    prevPreview() {
+      if (this.previewPage <= 1) return;
+      this.previewPage -= 1;
+      this.renderPreview();
+    },
+
+    nextPreview() {
+      if (this.previewPage >= this.pageCount) return;
+      this.previewPage += 1;
+      this.renderPreview();
+    },
+
     async _processFile(file) {
+      _token += 1;
+      const token = _token;
+      resetDocs();
       this.fileName = file.name;
       this.dropLabel = file.name;
+      this.previewPage = 1;
+      this.previewError = '';
+      this.hasPreview = false;
+      this.pageSizeLabel = '';
+      this.isImage = false;
+      this.previewLoading = true;
+
+      const kind = this._fileKind(file);
+      if (kind === 'image') {
+        this.pageCount = 1;
+        this.pageCountLabel = '1 image';
+        this.showMultiPageOptions = false;
+        this.isImage = true;
+        _imageUrl = URL.createObjectURL(file);
+        this.previewLoading = false;
+        this.hasPreview = true;
+        const url = _imageUrl;
+        this.$nextTick(() => {
+          if (token !== _token) return;
+          const img = this.$refs.previewImage;
+          if (img) img.src = url;
+        });
+        return;
+      }
+
       try {
-        const pages = await this._getPdfPageCount(file);
+        _pdfDoc = await this._openPdf(file);
+        if (token !== _token) return;
+        const pages = _pdfDoc.numPages;
         this.pageCount = pages;
         if (pages > 1) {
           this.pageCountLabel = `${pages} pages detected`;
@@ -288,28 +425,76 @@ function uploadForm() {
           this.pageCountLabel = '1 page';
           this.showMultiPageOptions = false;
         }
+        this.previewLoading = false;
+        this.hasPreview = true;
+        this.$nextTick(() => requestAnimationFrame(() => this.renderPreview()));
       } catch (e) {
+        if (token !== _token) return;
+        this.previewLoading = false;
+        this.hasPreview = false;
         this.showMultiPageOptions = true;
         this.pageCountLabel = '';
+        this.previewError = 'Preview unavailable for this file. You can still choose a size and submit.';
       }
     },
 
-    _getPdfPageCount(file) {
-      return new Promise((resolve, reject) => {
-        if (typeof pdfjsLib === 'undefined') {
-          reject(new Error('PDF.js not available'));
-          return;
+    async _openPdf(file) {
+      if (typeof pdfjsLib === 'undefined') {
+        throw new Error('PDF.js not available');
+      }
+      const data = await file.arrayBuffer();
+      return pdfjsLib.getDocument({ data: new Uint8Array(data) }).promise;
+    },
+
+    async renderPreview() {
+      if (!_pdfDoc || this.isImage) return;
+      const token = _token;
+      const canvas = this.$refs.previewCanvas;
+      const frame = this.$refs.previewFrame;
+      const box = this.$refs.previewBox;
+      if (!canvas) return;
+
+      if (_renderTask) {
+        try { _renderTask.cancel(); } catch (e) { /* already finished */ }
+        _renderTask = null;
+      }
+
+      let task = null;
+      try {
+        const page = await _pdfDoc.getPage(this.previewPage);
+        if (token !== _token) return;
+        const base = page.getViewport({ scale: 1 });
+        this.pageSizeLabel = formatInches(base.width) + ' × ' + formatInches(base.height) + ' in';
+        const frameW = frame && frame.clientWidth ? frame.clientWidth : 640;
+        const maxW = Math.max(frameW - 32, 240);
+        const maxH = 384;
+        const scale = Math.min(maxW / base.width, maxH / base.height);
+        const viewport = page.getViewport({ scale: scale });
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = Math.floor(viewport.width * dpr);
+        canvas.height = Math.floor(viewport.height * dpr);
+        const cssW = Math.max(Math.floor(viewport.width), 1);
+        const cssH = Math.max(Math.floor(viewport.height), 1);
+        // The box keeps the page aspect when the column is narrower than the render.
+        if (box) {
+          box.style.width = cssW + 'px';
+          box.style.aspectRatio = cssW + ' / ' + cssH;
         }
-        const reader = new FileReader();
-        reader.onload = function(e) {
-          const typedarray = new Uint8Array(e.target.result);
-          pdfjsLib.getDocument({ data: typedarray }).promise
-            .then(pdf => resolve(pdf.numPages))
-            .catch(reject);
-        };
-        reader.onerror = reject;
-        reader.readAsArrayBuffer(file);
-      });
+        canvas.style.width = '100%';
+        canvas.style.height = '100%';
+        const ctx = canvas.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        task = page.render({ canvasContext: ctx, viewport: viewport });
+        _renderTask = task;
+        await task.promise;
+      } catch (e) {
+        if (token !== _token) return;
+        if (e && (e.name === 'RenderingCancelledException' || /cancel/i.test(e.message || ''))) return;
+        this.hasPreview = false;
+        this.previewError = 'Preview unavailable for this file. You can still choose a size and submit.';
+      } finally {
+        if (task && _renderTask === task) _renderTask = null;
+      }
     },
 
     updateHints() {
