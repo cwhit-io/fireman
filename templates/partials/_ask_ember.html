@@ -1,0 +1,19 @@
+<dialog id="ask-ember-dialog" class="modal"
+        aria-labelledby="ask-ember-title" aria-describedby="ask-ember-description">
+  <div class="modal-box max-w-sm">
+    <h2 id="ask-ember-title" class="text-lg font-bold">Ask Ember</h2>
+    <p id="ask-ember-description" class="mt-2 text-sm">
+      Ask about print setup, imposition, or troubleshooting in Ember’s Home Chat.
+      You’ll need the Orca desktop app with access to Ember.
+    </p>
+    <p class="mt-2 text-sm">
+      If the link doesn’t open, select Ember’s Home Chat in Orca.
+    </p>
+    <div class="modal-action flex-wrap">
+      <form method="dialog">
+        <button class="btn btn-ghost" autofocus>Cancel</button>
+      </form>
+      <a class="btn btn-primary" href="{{ ask_ember_url }}">Open Ember in Orca</a>
+    </div>
+  </div>
+</dialog>

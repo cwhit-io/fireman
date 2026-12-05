@@ -1,6 +1,19 @@
+import re
 import shutil
 
 from django.conf import settings
+
+
+def ask_ember(request):
+    """Expose only the navigation link to signed-in users."""
+    bot_id = settings.ASK_EMBER_ORCA_BOT_ID
+    if (
+        request.user.is_authenticated
+        and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", bot_id)
+        and bot_id != "access-request"
+    ):
+        return {"ask_ember_url": f"orca://bot/{bot_id}"}
+    return {}
 
 
 def disk_usage(request):
