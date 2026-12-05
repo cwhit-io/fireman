@@ -9,8 +9,11 @@ from urllib.parse import unquote as urlunquote
 
 import qrcode
 from django.conf import settings
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
 from django.http import HttpResponse, HttpResponseBadRequest, JsonResponse
-from django.shortcuts import render
+from django.shortcuts import redirect, render
+from django.urls import reverse
 from PIL import Image, ImageColor, ImageDraw
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
@@ -70,8 +73,78 @@ def printer_setup(request):
 
 
 def qr_page(request):
-    """Render the QR generator page."""
-    return render(request, "core/qr.html")
+    """Old QR generator address. The link tool lives at /links/."""
+    return redirect("short_links")
+
+
+@login_required
+def short_links(request):
+    """Create a Zipline short link and show how many times each one was opened."""
+    from .forms import ShortLinkForm
+    from .models import ShortLink
+    from .zipline import ZiplineError, configured, create_short_link, list_short_links
+
+    form = ShortLinkForm(request.POST or None)
+    error = ""
+    if request.method == "POST" and form.is_valid():
+        try:
+            created = create_short_link(
+                form.cleaned_data["destination"],
+                form.cleaned_data["vanity"],
+            )
+        except ZiplineError as exc:
+            error = str(exc)
+        else:
+            link = ShortLink.objects.create(
+                zipline_id=created["id"],
+                code=created.get("code") or "",
+                vanity=created.get("vanity") or "",
+                destination=form.cleaned_data["destination"],
+                short_url=created["url"],
+                note=form.cleaned_data["note"],
+                views=int(created.get("views") or 0),
+                created_by=request.user,
+            )
+            messages.success(request, "Link created.")
+            return redirect(f"{reverse('short_links')}?new={link.pk}")
+
+    links = list(ShortLink.objects.select_related("created_by"))
+    refresh_error = ""
+    if links and configured():
+        try:
+            remote = {item["id"]: item for item in list_short_links() if item.get("id")}
+        except ZiplineError:
+            refresh_error = "unavailable"
+        else:
+            changed = []
+            for link in links:
+                item = remote.get(link.zipline_id)
+                if item is None:
+                    continue
+                views = int(item.get("views") or 0)
+                if link.views != views:
+                    link.views = views
+                    changed.append(link)
+            if changed:
+                ShortLink.objects.bulk_update(changed, ["views"])
+
+    new_link = None
+    new_id = (request.GET.get("new") or "").strip()
+    if new_id:
+        new_link = next((link for link in links if str(link.pk) == new_id), None)
+
+    return render(
+        request,
+        "core/short_links.html",
+        {
+            "form": form if request.method == "POST" else ShortLinkForm(),
+            "links": links,
+            "new_link": new_link,
+            "error": error,
+            "refresh_error": refresh_error,
+            "zipline_ready": configured(),
+        },
+    )
 
 
 def _apply_circular_style(img, matrix):

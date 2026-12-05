@@ -56,6 +56,61 @@ class TestJobUploadView:
         assert "renderPreview" in html
         assert "before imposition" in html
 
+    def test_upload_choices_are_cards(self, client, user):
+        client.force_login(user)
+        from apps.impose.models import ImpositionTemplate, ProductCategory
+
+        postcards = ProductCategory.objects.create(name="Postcard")
+        posters = ProductCategory.objects.create(name="Poster")
+        half = ImpositionTemplate.objects.create(
+            name="Half Page",
+            product_category=postcards,
+            notes="Half Page",
+            sheet_width=900,
+            sheet_height=1368,
+            cut_width=396,
+            cut_height=612,
+            columns=2,
+            rows=2,
+        )
+        ImpositionTemplate.objects.create(
+            name="Sign",
+            product_category=posters,
+            notes="Sign Holder",
+            sheet_width=900,
+            sheet_height=1368,
+            columns=1,
+            rows=1,
+        )
+        response = client.get(reverse("jobs:upload"))
+        body = response.content.decode()
+        assert response.status_code == 200
+        assert "<select" not in body
+        assert 'name="category_id"' in body
+        assert 'name="template_id"' in body
+        assert "Postcard" in body
+        assert "Poster" in body
+        assert "5.5 × 8.5 in" in body
+        assert "Half Page" in body
+        assert "Sign Holder" in body
+        assert f'data-category="{postcards.pk}"' in body
+        assert f'value="{half.pk}"' in body
+
+        rejected = client.post(
+            reverse("jobs:upload"),
+            {
+                "file": SimpleUploadedFile(
+                    "bad.pdf", b"NOT_A_PDF_AT_ALL", content_type="application/pdf"
+                ),
+                "category_id": str(postcards.pk),
+                "template_id": str(half.pk),
+            },
+        )
+        rejected_body = rejected.content.decode()
+        assert rejected.status_code == 400
+        assert f"categoryId: '{postcards.pk}'" in rejected_body
+        assert f"templateId: '{half.pk}'" in rejected_body
+
     def test_upload_no_file(self, client, user):
         client.force_login(user)
         response = client.post(reverse("jobs:upload"), {})

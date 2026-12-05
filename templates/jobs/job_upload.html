@@ -30,6 +30,10 @@
     border-style: solid;
     border-color: var(--color-base-300) transparent transparent transparent;
   }
+  .choice-card:has(input:checked) {
+    border-color: var(--color-primary);
+    background-color: color-mix(in oklab, var(--color-primary) 10%, transparent);
+  }
 </style>
 
 <div class="max-w-6xl mx-auto px-4 py-8">
@@ -154,22 +158,28 @@
         <div class="mb-1">
           <div class="flex items-center gap-3 mb-3">
             <div class="flex items-center justify-center w-8 h-8 rounded-full bg-primary text-primary-content text-sm font-bold shrink-0">2</div>
-            <label for="category_id" class="font-semibold text-base-content">
-              Product Category <span class="text-error">*</span>
-            </label>
+            <p class="font-semibold text-base-content">Product Category</p>
           </div>
-          <select name="category_id" id="category_id"
-            hx-get="{% url 'jobs:upload_templates' %}"
-            hx-trigger="change"
-            hx-target="#template_id"
-            hx-swap="innerHTML"
-            hx-include="[name='category_id']"
-            class="select select-bordered w-full">
-            <option value="">— All categories —</option>
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+            <label class="choice-card flex items-center gap-2 rounded-xl border border-base-300 bg-base-100 p-3 cursor-pointer hover:border-primary transition-colors">
+              <input type="radio" name="category_id" value="" class="radio radio-primary radio-sm"
+                     x-model="categoryId" {% if not selected_category %}checked{% endif %}>
+              <span class="min-w-0">
+                <span class="block text-sm font-semibold text-base-content">All</span>
+                <span class="block text-xs text-base-content/50 mt-1">Every size</span>
+              </span>
+            </label>
             {% for cat in product_categories %}
-            <option value="{{ cat.pk }}" {% if selected_category == cat.pk|stringformat:'s' %}selected{% endif %}>{{ cat.name }}</option>
+            <label class="choice-card flex items-center gap-2 rounded-xl border border-base-300 bg-base-100 p-3 cursor-pointer hover:border-primary transition-colors">
+              <input type="radio" name="category_id" value="{{ cat.pk }}" class="radio radio-primary radio-sm"
+                     x-model="categoryId" {% if selected_category == cat.pk|stringformat:'s' %}checked{% endif %}>
+              <span class="min-w-0">
+                <span class="block text-sm font-semibold text-base-content">{{ cat.name }}</span>
+                <span class="block text-xs text-base-content/50 mt-1">{{ cat.template_count }} size{{ cat.template_count|pluralize }}</span>
+              </span>
+            </label>
             {% endfor %}
-          </select>
+          </div>
         </div>
 
         <div class="divider my-5"></div>
@@ -178,25 +188,21 @@
         <div class="mb-1">
           <div class="flex items-center gap-3 mb-3">
             <div class="flex items-center justify-center w-8 h-8 rounded-full bg-primary text-primary-content text-sm font-bold shrink-0">3</div>
-            <label for="template_id" class="font-semibold text-base-content">
-              Size <span class="text-error">*</span>
-            </label>
+            <p class="font-semibold text-base-content">Size <span class="text-error">*</span></p>
           </div>
-          <select name="template_id" id="template_id" required class="select select-bordered w-full">
-            <option value="" disabled selected>— Select a size —</option>
-            {% for tmpl in templates %}
-            <option value="{{ tmpl.pk }}">{{ tmpl.name }}{% if tmpl.notes %} - {{ tmpl.notes }}{% endif %}</option>
-            {% endfor %}
-          </select>
+          <div id="upload-sizes" class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {% include "jobs/_upload_size_cards.html" %}
+          </div>
+          <p class="mt-2 text-xs text-error" x-show="sizeError" x-cloak x-text="sizeError"></p>
           <p class="mt-2 text-xs text-base-content/40 leading-relaxed">
-            Controls imposition layout, barcode program, and printer preset. Filter by category above to narrow by cut size.
+            Pick a category to narrow the sizes. The size sets the imposition, the barcode program, and the printer preset.
           </p>
 
           {# Fit mode — how the artwork fills the selected canvas #}
           <div class="mt-4">
             <p class="text-sm font-medium text-base-content mb-2">Artwork placement</p>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <label class="flex items-start gap-3 rounded-xl border border-base-300 bg-base-100 p-3 cursor-pointer hover:border-primary transition-colors has-[:checked]:border-primary has-[:checked]:bg-primary/5">
+              <label class="choice-card flex items-start gap-3 rounded-xl border border-base-300 bg-base-100 p-3 cursor-pointer hover:border-primary transition-colors">
                 <input type="radio" name="fit_mode" value="cover" checked
                   class="radio radio-primary radio-sm mt-0.5">
                 <span class="min-w-0">
@@ -204,7 +210,7 @@
                   <span class="block text-xs text-base-content/60 mt-1">Artwork is enlarged to fill the cut size plus bleed. Edges stretch past the cut line — nothing shows white when trimmed.</span>
                 </span>
               </label>
-              <label class="flex items-start gap-3 rounded-xl border border-base-300 bg-base-100 p-3 cursor-pointer hover:border-primary transition-colors has-[:checked]:border-primary has-[:checked]:bg-primary/5">
+              <label class="choice-card flex items-start gap-3 rounded-xl border border-base-300 bg-base-100 p-3 cursor-pointer hover:border-primary transition-colors">
                 <input type="radio" name="fit_mode" value="center"
                   class="radio radio-primary radio-sm mt-0.5">
                 <span class="min-w-0">
@@ -322,8 +328,29 @@ function uploadForm() {
     previewPage: 1,
     isImage: false,
     pageSizeLabel: '',
+    categoryId: '{{ selected_category|default:""|escapejs }}',
+    templateId: '{{ selected_template|default:""|escapejs }}',
+    sizeError: '',
+
+    init() {
+      this.$watch('categoryId', () => {
+        this.$nextTick(() => {
+          const selected = this.$root.querySelector('input[name="template_id"]:checked');
+          if (selected && selected.disabled) {
+            selected.checked = false;
+            this.templateId = '';
+          }
+        });
+      });
+    },
 
     onSubmit(event) {
+      if (!this.templateId) {
+        event.preventDefault();
+        this.submitting = false;
+        this.sizeError = 'Choose a size.';
+        return;
+      }
       this.submitting = true;
     },
 

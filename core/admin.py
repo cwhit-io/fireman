@@ -3,7 +3,7 @@ from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
 from core.admin_mixins import ImportExportAdminMixin
 
-from .models import User
+from .models import ShortLink, User
 
 
 @admin.register(User)
@@ -70,3 +70,18 @@ class UserAdmin(ImportExportAdminMixin, BaseUserAdmin):
         user.set_unusable_password()
         user.save()
         return ("created", None)
+
+
+@admin.register(ShortLink)
+class ShortLinkAdmin(admin.ModelAdmin):
+    list_display = ("short_url", "destination", "views", "created_by", "created_at")
+    search_fields = ("short_url", "destination", "note", "code", "vanity")
+    readonly_fields = (
+        "zipline_id",
+        "code",
+        "vanity",
+        "short_url",
+        "views",
+        "created_at",
+        "updated_at",
+    )

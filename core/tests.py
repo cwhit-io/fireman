@@ -68,14 +68,20 @@ class TestPdfUtils:
 class TestQrViews:
     """Tests for QR code generation views."""
 
-    def test_qr_page_returns_200(self, client: Client):
+    def test_qr_page_redirects_to_links(self, client: Client):
         response = client.get(reverse("qr_page"))
-        assert response.status_code == 200
+        assert response.status_code == 302
+        assert response.url == reverse("short_links")
 
-    def test_qr_page_with_data(self, client: Client):
-        # qr_page is now GET-only and renders the template without echoing GET params
+    def test_qr_page_with_data_still_redirects(self, client: Client):
         response = client.get(reverse("qr_page") + "?data=test")
-        assert response.status_code == 200
+        assert response.status_code == 302
+        assert response.url == reverse("short_links")
+
+    def test_namespaced_qr_page_redirects(self, client: Client):
+        response = client.get(reverse("core:qr_page"))
+        assert response.status_code == 302
+        assert response.url == reverse("short_links")
 
     def test_qr_image_requires_data(self, client: Client):
         response = client.get(reverse("qr_image"))
@@ -528,3 +534,278 @@ class TestJobStatusConsumer:
         assert data["timestamp"]  # non-empty
 
         await communicator.disconnect()
+
+
+class TestShortLinks:
+    """Staff short links backed by Zipline. The HTTP client is mocked."""
+
+    def test_anonymous_links_require_login(self, client: Client):
+        response = client.get(reverse("short_links"))
+        assert response.status_code == 302
+        assert response.url.startswith("/accounts/login/")
+
+    def test_page_refreshes_view_counts(
+        self, client: Client, user, settings, monkeypatch
+    ):
+        settings.ZIPLINE_URL = "https://links.example"
+        settings.ZIPLINE_TOKEN = "test-token"
+        from core.models import ShortLink
+
+        link = ShortLink.objects.create(
+            zipline_id="zid-1",
+            code="AbCd",
+            destination="https://example.com/page",
+            short_url="https://links.example/go/AbCd",
+            note="Lobby poster",
+            views=1,
+            created_by=user,
+        )
+        monkeypatch.setattr(
+            "core.zipline.list_short_links",
+            lambda: [{"id": "zid-1", "views": 7}],
+        )
+        client.force_login(user)
+        response = client.get(reverse("short_links"))
+        assert response.status_code == 200
+        body = response.content.decode()
+        assert "https://links.example/go/AbCd" in body
+        assert "Lobby poster" in body
+        assert "7" in body
+        link.refresh_from_db()
+        assert link.views == 7
+
+    def test_create_stores_link_and_shows_qr(
+        self, client: Client, user, settings, monkeypatch
+    ):
+        settings.ZIPLINE_URL = "https://links.example"
+        settings.ZIPLINE_TOKEN = "test-token"
+        captured = {}
+
+        def create(destination, vanity=""):
+            captured["destination"] = destination
+            captured["vanity"] = vanity
+            return {
+                "id": "zid-new",
+                "code": "NewCode",
+                "vanity": vanity,
+                "url": "https://links.example/go/easter",
+                "views": 0,
+            }
+
+        monkeypatch.setattr("core.zipline.create_short_link", create)
+        monkeypatch.setattr(
+            "core.zipline.list_short_links",
+            lambda: [{"id": "zid-new", "views": 0}],
+        )
+        client.force_login(user)
+        response = client.post(
+            reverse("short_links"),
+            {
+                "destination": "https://example.com/easter",
+                "vanity": "easter",
+                "note": "Easter card",
+            },
+        )
+        assert response.status_code == 302
+        from core.models import ShortLink
+
+        link = ShortLink.objects.get(zipline_id="zid-new")
+        assert captured == {
+            "destination": "https://example.com/easter",
+            "vanity": "easter",
+        }
+        assert link.short_url == "https://links.example/go/easter"
+        assert link.note == "Easter card"
+        assert link.created_by == user
+        follow = client.get(response.url)
+        body = follow.content.decode()
+        assert follow.status_code == 200
+        assert "Link created." in body
+        assert "https://links.example/go/easter" in body
+        assert "qr/image/" in body
+
+    def test_invalid_destination_is_rejected(
+        self, client: Client, user, settings, monkeypatch
+    ):
+        settings.ZIPLINE_URL = "https://links.example"
+        settings.ZIPLINE_TOKEN = "test-token"
+        called = {"n": 0}
+
+        def create(*args, **kwargs):
+            called["n"] += 1
+            return {}
+
+        monkeypatch.setattr("core.zipline.create_short_link", create)
+        client.force_login(user)
+        response = client.post(
+            reverse("short_links"),
+            {"destination": "not a url", "vanity": "", "note": ""},
+        )
+        assert response.status_code == 200
+        assert called["n"] == 0
+        from core.models import ShortLink
+
+        assert ShortLink.objects.count() == 0
+
+    def test_bad_vanity_is_rejected(self, client: Client, user, settings, monkeypatch):
+        settings.ZIPLINE_URL = "https://links.example"
+        settings.ZIPLINE_TOKEN = "test-token"
+        monkeypatch.setattr(
+            "core.zipline.create_short_link",
+            lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("called")),
+        )
+        client.force_login(user)
+        response = client.post(
+            reverse("short_links"),
+            {
+                "destination": "https://example.com/page",
+                "vanity": "has space",
+                "note": "",
+            },
+        )
+        assert response.status_code == 200
+        assert "letters, numbers" in response.content.decode()
+        from core.models import ShortLink
+
+        assert ShortLink.objects.count() == 0
+
+    def test_zipline_error_is_shown(self, client: Client, user, settings, monkeypatch):
+        settings.ZIPLINE_URL = "https://links.example"
+        settings.ZIPLINE_TOKEN = "test-token"
+        from core.zipline import ZiplineError
+
+        def create(*args, **kwargs):
+            raise ZiplineError("That short name is already in use.")
+
+        monkeypatch.setattr("core.zipline.create_short_link", create)
+        client.force_login(user)
+        response = client.post(
+            reverse("short_links"),
+            {
+                "destination": "https://example.com/page",
+                "vanity": "taken",
+                "note": "note",
+            },
+        )
+        assert response.status_code == 200
+        assert "already in use" in response.content.decode()
+        from core.models import ShortLink
+
+        assert ShortLink.objects.count() == 0
+
+    def test_refresh_failure_keeps_last_count(
+        self, client: Client, user, settings, monkeypatch
+    ):
+        settings.ZIPLINE_URL = "https://links.example"
+        settings.ZIPLINE_TOKEN = "test-token"
+        from core.models import ShortLink
+        from core.zipline import ZiplineError
+
+        link = ShortLink.objects.create(
+            zipline_id="zid-keep",
+            code="Keep",
+            destination="https://example.com/keep",
+            short_url="https://links.example/go/Keep",
+            views=4,
+            created_by=user,
+        )
+
+        def listing():
+            raise ZiplineError("Could not reach Zipline.")
+
+        monkeypatch.setattr("core.zipline.list_short_links", listing)
+        client.force_login(user)
+        response = client.get(reverse("short_links"))
+        body = response.content.decode()
+        assert "could not be refreshed" in body
+        assert "4" in body
+        link.refresh_from_db()
+        assert link.views == 4
+
+    def test_unconfigured_cannot_create(self, client: Client, user, settings):
+        settings.ZIPLINE_URL = ""
+        settings.ZIPLINE_TOKEN = ""
+        client.force_login(user)
+        response = client.post(
+            reverse("short_links"),
+            {"destination": "https://example.com/page", "vanity": "", "note": ""},
+        )
+        assert response.status_code == 200
+        assert "not configured" in response.content.decode()
+        from core.models import ShortLink
+
+        assert ShortLink.objects.count() == 0
+
+
+class TestZiplineClient:
+    def test_list_accepts_a_bare_list_and_sends_the_raw_token(
+        self, settings, monkeypatch
+    ):
+        settings.ZIPLINE_URL = "https://links.example"
+        settings.ZIPLINE_TOKEN = "test-token"
+        seen = {}
+
+        class Resp:
+            def read(self):
+                return b'[{"id": "a", "views": 2}]'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def urlopen(request, timeout=0):
+            seen["auth"] = request.get_header("Authorization")
+            seen["ua"] = request.get_header("User-agent")
+            return Resp()
+
+        monkeypatch.setattr("core.zipline.urllib.request.urlopen", urlopen)
+        from core.zipline import list_short_links
+
+        assert list_short_links() == [{"id": "a", "views": 2}]
+        assert seen["auth"] == "test-token"
+        assert "Chrome" in seen["ua"]
+
+    def test_list_accepts_a_page_object(self, settings, monkeypatch):
+        settings.ZIPLINE_URL = "https://links.example"
+        settings.ZIPLINE_TOKEN = "test-token"
+
+        class Resp:
+            def read(self):
+                return b'{"page": [{"id": "b", "views": 1}]}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        monkeypatch.setattr(
+            "core.zipline.urllib.request.urlopen", lambda *args, **kwargs: Resp()
+        )
+        from core.zipline import list_short_links
+
+        assert list_short_links() == [{"id": "b", "views": 1}]
+
+    def test_http_error_uses_zipline_message(self, settings, monkeypatch):
+        import urllib.error
+        from io import BytesIO
+
+        settings.ZIPLINE_URL = "https://links.example"
+        settings.ZIPLINE_TOKEN = "test-token"
+        error = urllib.error.HTTPError(
+            "https://links.example/api/user/urls",
+            400,
+            "bad",
+            hdrs=None,
+            fp=BytesIO(b'{"message": "Vanity taken"}'),
+        )
+        monkeypatch.setattr(
+            "core.zipline.urllib.request.urlopen",
+            lambda *args, **kwargs: (_ for _ in ()).throw(error),
+        )
+        from core.zipline import ZiplineError, create_short_link
+
+        with pytest.raises(ZiplineError, match="Vanity taken"):
+            create_short_link("https://example.com/page", "taken")

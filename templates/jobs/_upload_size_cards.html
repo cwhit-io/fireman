@@ -1,0 +1,26 @@
+{% for tmpl in templates %}
+  <label class="choice-card flex items-start gap-2 rounded-xl border border-base-300 bg-base-100 p-3 cursor-pointer hover:border-primary transition-colors"
+         data-category="{{ tmpl.product_category_id|default:'' }}"
+         x-show="categoryId === '' || categoryId === '{{ tmpl.product_category_id|default:'' }}'">
+    <input type="radio" name="template_id" value="{{ tmpl.pk }}" required
+           class="radio radio-primary radio-sm mt-0.5"
+           x-model="templateId"
+           :disabled="categoryId !== '' && categoryId !== '{{ tmpl.product_category_id|default:'' }}'"
+           {% if selected_template == tmpl.pk|stringformat:'s' %}checked{% endif %}>
+    <span class="min-w-0">
+      <span class="block text-sm font-semibold text-base-content">
+        {% if tmpl.cut_size %}{{ tmpl.cut_size.label }}{% elif tmpl.cut_width and tmpl.cut_height %}{{ tmpl.cut_size_label }}{% else %}{{ tmpl.name }}{% endif %}
+      </span>
+      {% if tmpl.notes %}
+        <span class="block text-xs text-base-content/70 mt-1">{{ tmpl.notes }}</span>
+      {% elif tmpl.cut_size or tmpl.cut_width %}
+        <span class="block text-xs text-base-content/70 mt-1">{{ tmpl.name }}</span>
+      {% endif %}
+      {% if tmpl.product_category %}
+        <span class="block text-xs text-base-content/50 mt-1">{{ tmpl.product_category.name }}</span>
+      {% endif %}
+    </span>
+  </label>
+{% empty %}
+  <p class="text-sm text-base-content/60">No sizes in this category.</p>
+{% endfor %}

@@ -64,16 +64,15 @@
       Templates
     </a>
 
-    {# QR Generator #}
-    <a href="{% url 'qr_page' %}"
+    {# Short links #}
+    <a href="{% url 'short_links' %}"
        class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors
-              {% if un == 'qr_page' %}bg-primary/10 text-primary{% else %}text-base-content/70 hover:bg-base-300/50 hover:text-base-content{% endif %}">
+              {% if un == 'short_links' %}bg-primary/10 text-primary{% else %}text-base-content/70 hover:bg-base-300/50 hover:text-base-content{% endif %}">
       <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-        <rect x="3" y="3" width="8" height="8" rx="1"/>
-        <rect x="13" y="3" width="8" height="8" rx="1"/>
-        <rect x="3" y="13" width="8" height="8" rx="1"/>
+        <path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 010 5.656l-3 3a4 4 0 01-5.656-5.656l1.5-1.5"/>
+        <path stroke-linecap="round" stroke-linejoin="round" d="M10.172 13.828a4 4 0 010-5.656l3-3a4 4 0 015.656 5.656l-1.5 1.5"/>
       </svg>
-      QR Generator
+      Links
     </a>
 
     {# Printer Setup #}

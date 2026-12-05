@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% block title %}Links{% endblock %}
+{% block content %}
+<div class="max-w-6xl mx-auto px-4 py-8 space-y-6">
+  <div>
+    <h1 class="text-3xl font-extrabold tracking-tight">Links</h1>
+    <p class="text-base-content/60 mt-1 text-sm">Make a short link and a QR code. The view count comes from Zipline.</p>
+  </div>
+
+  {% if messages %}
+    <div class="space-y-2">
+      {% for message in messages %}
+        <div class="alert {% if message.tags == 'error' %}alert-error{% else %}alert-success{% endif %} shadow-sm">
+          <span>{{ message }}</span>
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  {% if not zipline_ready %}
+    <div class="alert alert-warning shadow-sm"><span>Zipline is not configured, so new links cannot be created.</span></div>
+  {% endif %}
+  {% if refresh_error %}
+    <div class="alert alert-warning shadow-sm"><span>View counts could not be refreshed. Showing the last counts Ember saved.</span></div>
+  {% endif %}
+  {% if error %}
+    <div class="alert alert-error shadow-sm"><span>{{ error }}</span></div>
+  {% endif %}
+
+  <div class="card bg-base-100 border border-base-300 shadow-sm">
+    <div class="card-body gap-4">
+      <form method="post" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {% csrf_token %}
+        <div class="sm:col-span-2">
+          <label class="block text-sm font-medium mb-1" for="{{ form.destination.id_for_label }}">{{ form.destination.label }}</label>
+          {{ form.destination }}
+          {% for item in form.destination.errors %}<p class="text-error text-xs mt-1">{{ item }}</p>{% endfor %}
+        </div>
+        <div>
+          <label class="block text-sm font-medium mb-1" for="{{ form.vanity.id_for_label }}">{{ form.vanity.label }}</label>
+          {{ form.vanity }}
+          <p class="text-xs text-base-content/50 mt-1">Optional. Leave blank and Zipline picks one.</p>
+          {% for item in form.vanity.errors %}<p class="text-error text-xs mt-1">{{ item }}</p>{% endfor %}
+        </div>
+        <div>
+          <label class="block text-sm font-medium mb-1" for="{{ form.note.id_for_label }}">{{ form.note.label }}</label>
+          {{ form.note }}
+          <p class="text-xs text-base-content/50 mt-1">Only shown in Ember.</p>
+          {% for item in form.note.errors %}<p class="text-error text-xs mt-1">{{ item }}</p>{% endfor %}
+        </div>
+        <div class="sm:col-span-2">
+          <button type="submit" class="btn btn-primary" {% if not zipline_ready %}disabled{% endif %}>Create link</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  {% if new_link %}
+    <div class="card bg-base-100 border border-base-300 shadow-sm">
+      <div class="card-body gap-4 sm:flex-row sm:items-center">
+        <img src="{% url 'qr_image' %}?data={{ new_link.short_url|urlencode }}&amp;size=240"
+             alt="QR code for {{ new_link.short_url }}"
+             width="240" height="240" class="bg-white rounded-xl">
+        <div class="min-w-0 space-y-2">
+          <p class="text-xs font-semibold uppercase tracking-wide text-base-content/50">New link</p>
+          <p class="text-lg font-bold break-all">{{ new_link.short_url }}</p>
+          <p class="text-sm text-base-content/70 break-all">{{ new_link.destination }}</p>
+          <p class="text-sm">{{ new_link.views }} view{{ new_link.views|pluralize }}</p>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" class="btn btn-ghost btn-sm" onclick="navigator.clipboard.writeText('{{ new_link.short_url|escapejs }}')">Copy link</button>
+            <a class="btn btn-ghost btn-sm" href="{% url 'qr_image' %}?data={{ new_link.short_url|urlencode }}&amp;size=800&amp;format=png" download="link-qr.png">Download QR</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  {% endif %}
+
+  <div class="card bg-base-100 border border-base-300 shadow-sm">
+    <div class="card-body gap-3">
+      <h2 class="font-semibold">Saved links</h2>
+      {% if links %}
+        <div class="overflow-x-auto">
+          <table class="table table-sm">
+            <thead>
+              <tr>
+                <th>Short link</th>
+                <th>Goes to</th>
+                <th>Note</th>
+                <th class="text-right">Views</th>
+                <th>Created</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for link in links %}
+                <tr>
+                  <td class="max-w-xs">
+                    <a href="{{ link.short_url }}" class="link link-primary break-all" target="_blank" rel="noopener">{{ link.short_url }}</a>
+                    <div class="mt-1">
+                      <a class="text-xs link" href="{% url 'qr_image' %}?data={{ link.short_url|urlencode }}&amp;size=800" target="_blank" rel="noopener">QR code</a>
+                    </div>
+                  </td>
+                  <td class="max-w-xs break-all text-sm">{{ link.destination }}</td>
+                  <td class="text-sm">{{ link.note }}</td>
+                  <td class="text-right font-semibold">{{ link.views }}</td>
+                  <td class="text-sm text-base-content/70">
+                    {{ link.created_at|date:"M j, Y" }}
+                    {% if link.created_by %}<span class="block text-xs">{{ link.created_by }}</span>{% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="text-sm text-base-content/60">No links yet.</p>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
