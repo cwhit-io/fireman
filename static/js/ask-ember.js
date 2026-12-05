@@ -1,31 +1,78 @@
 (() => {
   const dialog = document.getElementById("ask-ember-dialog");
-  const launcher = document.getElementById("ask-ember-open");
+  const launcher = document.getElementById("ask-ember-launcher");
   const form = document.getElementById("ask-ember-form");
+  const question = form.elements.question;
   const history = document.getElementById("ask-ember-history");
+  const scroller = document.getElementById("ask-ember-scroll");
+  const typing = document.getElementById("ask-ember-typing");
+  const suggestions = document.getElementById("ask-ember-suggestions");
   const status = document.getElementById("ask-ember-status");
+  const pageLabel = document.getElementById("ask-ember-page");
   const send = form.querySelector('button[type="submit"]');
+  const avatar = dialog.querySelector("header img").src;
+  const OPEN_KEY = "askEmberOpen";
   let timer;
   let displayedMessages;
   let busy = false;
+  let returnFocus = launcher;
+
+  // What Ember is told about this page: the server maps the path to its own route name.
+  const heading = () =>
+    (document.querySelector("main h1")?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 120);
+  if (heading()) pageLabel.textContent = heading();
+
+  const remember = (open) => {
+    try {
+      open ? sessionStorage.setItem(OPEN_KEY, "1") : sessionStorage.removeItem(OPEN_KEY);
+    } catch {}
+  };
+
+  function bubble({ role, text }) {
+    const entry = document.createElement("li");
+    const content = document.createElement("p");
+    content.className = "whitespace-pre-wrap";
+    content.textContent = text;
+    const label = document.createElement("span");
+    label.className = "sr-only";
+    if (role === "staff") {
+      entry.className = "flex justify-end";
+      label.textContent = "You: ";
+      const box = document.createElement("div");
+      box.className = "max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-sm text-primary-content";
+      box.append(label, content);
+      entry.append(box);
+    } else if (role === "ember") {
+      entry.className = "flex items-end gap-2";
+      label.textContent = "Ember: ";
+      const img = document.createElement("img");
+      img.src = avatar;
+      img.alt = "";
+      img.className = "h-7 w-7 shrink-0 rounded-full bg-neutral";
+      const box = document.createElement("div");
+      box.className = "max-w-[85%] rounded-2xl rounded-bl-sm bg-base-200 px-3 py-2 text-sm";
+      box.append(label, content);
+      entry.append(img, box);
+    } else {
+      entry.className = "text-center text-xs text-base-content/60";
+      entry.append(content);
+    }
+    return entry;
+  }
 
   function render(messages) {
     const serialized = JSON.stringify(messages);
     if (serialized === displayedMessages) return;
     displayedMessages = serialized;
-    const labels = { staff: "You", ember: "Ember", notice: "Status" };
-    history.replaceChildren(...messages.map(({ role, text }) => {
-      const entry = document.createElement("li");
-      entry.className = "rounded-lg bg-base-200 p-3 text-sm";
-      const author = document.createElement("strong");
-      author.textContent = labels[role] || "Message";
-      const content = document.createElement("p");
-      content.className = "mt-1 whitespace-pre-wrap";
-      content.textContent = text;
-      entry.append(author, content);
-      return entry;
-    }));
-    history.scrollTop = history.scrollHeight;
+    history.replaceChildren(...messages.map(bubble));
+    suggestions.hidden = messages.length > 0;
+    scroller.scrollTop = scroller.scrollHeight;
+  }
+
+  function setTyping(on) {
+    typing.classList.toggle("hidden", !on);
+    typing.classList.toggle("flex", on);
+    if (on) scroller.scrollTop = scroller.scrollHeight;
   }
 
   async function refresh(body) {
@@ -40,31 +87,94 @@
       const isJson = response.headers.get("content-type")?.includes("application/json");
       const data = isJson ? await response.json() : null;
       if (!response.ok || !data) {
-        status.textContent = data?.error || "Ask Ember is unavailable. Reload if your session has expired.";
+        status.textContent = data?.error || "Ember is unavailable right now. Reload if your session has expired.";
         poll = !body && response.status >= 500;
         return;
       }
       render(data.messages);
-      if (body) form.elements.question.value = "";
-      status.textContent = data.pending ? "Waiting for Ember…" : "";
+      if (body) {
+        question.value = "";
+        resize();
+      }
+      status.textContent = data.pending ? "Ember is thinking…" : "";
+      setTyping(data.pending);
       poll = data.pending;
     } catch {
-      status.textContent = "Could not reach Ask Ember. Try again shortly.";
+      status.textContent = "Could not reach Ember. Try again shortly.";
       poll = !body;
     } finally {
       busy = false;
       send.disabled = poll;
+      if (!poll) setTyping(false);
       if (poll && dialog.open) timer = setTimeout(() => refresh(), 4000);
     }
   }
 
-  launcher.addEventListener("click", () => {
-    dialog.showModal();
+  function ask(text) {
+    const body = new FormData(form);
+    body.set("question", text);
+    body.set("page_path", location.pathname);
+    body.set("page_heading", heading());
+    refresh(body);
+  }
+
+  function open(trigger, focus = true) {
+    if (trigger) returnFocus = trigger;
+    if (!dialog.open) dialog.show();
+    launcher.hidden = true;
+    remember(true);
+    if (focus) question.focus();
     refresh();
+  }
+
+  function close() {
+    dialog.close();
+  }
+
+  function resize() {
+    question.style.height = "auto";
+    question.style.height = `${question.scrollHeight}px`;
+  }
+
+  document.addEventListener("click", (event) => {
+    const trigger = event.target.closest("[data-ask-ember-open]");
+    if (!trigger) return;
+    event.preventDefault();
+    window.Alpine?.store("nav") && (window.Alpine.store("nav").open = false);
+    open(trigger);
   });
-  dialog.addEventListener("close", () => clearTimeout(timer));
+  document.getElementById("ask-ember-close").addEventListener("click", close);
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+    }
+  });
+  dialog.addEventListener("close", () => {
+    clearTimeout(timer);
+    launcher.hidden = false;
+    remember(false);
+    (returnFocus?.isConnected && returnFocus.offsetParent ? returnFocus : launcher).focus();
+  });
+  suggestions.addEventListener("click", (event) => {
+    const chip = event.target.closest("[data-suggestion]");
+    if (chip && !send.disabled) ask(chip.textContent.trim());
+  });
+  question.addEventListener("input", resize);
+  question.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      form.requestSubmit();
+    }
+  });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    refresh(new FormData(form));
+    const text = question.value.trim();
+    if (text && !send.disabled) ask(text);
   });
+
+  // Keep the chat open as staff move between pages.
+  try {
+    if (sessionStorage.getItem(OPEN_KEY)) open(null, false);
+  } catch {}
 })();

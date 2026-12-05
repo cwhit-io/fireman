@@ -107,10 +107,11 @@
 
     {% if ask_ember_enabled %}
     <button type="button"
-            id="ask-ember-open"
+            data-ask-ember-open
             aria-haspopup="dialog"
             aria-controls="ask-ember-dialog"
-            class="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium text-base-content/70 hover:bg-base-300/50 hover:text-base-content transition-colors">
+            class="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium text-base-content/70 hover:bg-base-300/50 hover:text-base-content transition-colors">
+      <img src="{% static 'img/ember-avatar.webp' %}" alt="" width="20" height="20" class="h-5 w-5 -my-0.5 shrink-0 rounded-full bg-neutral ring-1 ring-primary">
       Ask Ember
     </button>
     {% endif %}
