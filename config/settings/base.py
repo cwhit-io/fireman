@@ -26,6 +26,7 @@ env = environ.Env(
     MCP_UPSTREAM_URL=(str, "http://127.0.0.1:8766"),
     ZIPLINE_URL=(str, ""),
     ZIPLINE_TOKEN=(str, ""),
+    ASK_EMBER_ORCA_BOT_ID=(str, ""),
 )
 
 environ.Env.read_env(BASE_DIR / ".env")
@@ -50,6 +51,7 @@ MCP_UPSTREAM_URL = env("MCP_UPSTREAM_URL")
 # Shared Zipline instance used by the Links page. The token is a user API token.
 ZIPLINE_URL = env("ZIPLINE_URL").strip().rstrip("/")
 ZIPLINE_TOKEN = env("ZIPLINE_TOKEN").strip()
+ASK_EMBER_ORCA_BOT_ID = env("ASK_EMBER_ORCA_BOT_ID").strip()
 
 # Application definition
 INSTALLED_APPS = [
@@ -111,6 +113,7 @@ TEMPLATES = [
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
                 "core.context_processors.disk_usage",
+                "core.context_processors.ask_ember",
             ],
         },
     },
