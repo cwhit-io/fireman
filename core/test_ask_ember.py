@@ -2,6 +2,7 @@ from unittest.mock import patch
 
 import pytest
 from django.urls import reverse
+from django.utils import timezone
 
 from .models import AskEmberConversation
 
@@ -82,3 +83,31 @@ def test_reuses_the_signed_in_users_chat(client, user, django_user_model):
         )
         arguments = orca.call_args.args
         assert arguments[arguments.index("--chat") + 1] == "new"
+
+
+@pytest.mark.django_db
+def test_orca_no_answer_notice_is_not_shown_as_ember(client, user):
+    url = reverse("core:ask_ember")
+    client.force_login(user)
+    AskEmberConversation.objects.create(
+        user=user,
+        chat_id="staff-chat",
+        pending_id="msg_first",
+        pending_since=timezone.now(),
+    )
+    with patch("core.ask_ember.orca") as orca:
+        orca.return_value = {
+            "messages": [
+                {
+                    "thread_id": "msg_first",
+                    "from_handle": "orca_session_id:staff-chat",
+                    "to_handle": MAILBOX,
+                    "type": "status",
+                    "body": "Ember ended its turn without answering your question, so do "
+                    "it yourself or tell your owner that Ember couldn't take it.",
+                }
+            ]
+        }
+        data = client.get(url).json()
+    assert data["pending"] is False
+    assert data["messages"][-1]["role"] == "notice"
