@@ -2,11 +2,19 @@ import shutil
 
 from django.conf import settings
 
-from .ask_ember import is_configured
+from .ask_ember import is_configured, section_for
 
 
 def ask_ember(request):
-    return {"ask_ember_enabled": request.user.is_authenticated and is_configured()}
+    if not (request.user.is_authenticated and is_configured()):
+        return {"ask_ember_enabled": False}
+    match = getattr(request, "resolver_match", None)
+    section, suggestions = section_for(match.app_name if match else "")
+    return {
+        "ask_ember_enabled": True,
+        "ask_ember_section": section,
+        "ask_ember_suggestions": suggestions,
+    }
 
 
 def disk_usage(request):
