@@ -16,3 +16,30 @@ class User(AbstractUser):
 
     def __str__(self):
         return self.email or self.username
+
+
+class ShortLink(models.Model):
+    """A Zipline short link created from Ember, with the last view count we saw."""
+
+    zipline_id = models.CharField(max_length=64, unique=True)
+    code = models.CharField(max_length=64)
+    vanity = models.CharField(max_length=64, blank=True)
+    destination = models.URLField(max_length=2000)
+    short_url = models.URLField(max_length=500)
+    note = models.CharField(max_length=200, blank=True)
+    views = models.PositiveIntegerField(default=0)
+    created_by = models.ForeignKey(
+        "core.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="short_links",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return self.short_url

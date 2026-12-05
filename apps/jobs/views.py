@@ -120,19 +120,22 @@ class JobUploadView(LoginRequiredMixin, View):
     template_name = "jobs/job_upload.html"
 
     @staticmethod
-    def _template_context(category_id=None):
+    def _template_context(category_id=None, selected_template=""):
         qs = ImpositionTemplate.objects.select_related(
-            "product_category", "routing_preset", "cutter_program"
-        ).order_by("name")
-        if category_id:
-            try:
-                qs = qs.filter(product_category_id=int(category_id))
-            except (ValueError, TypeError):
-                pass
+            "product_category", "routing_preset", "cutter_program", "cut_size"
+        ).order_by("cut_width", "cut_height", "name")
+        categories = (
+            ProductCategory.objects.annotate(
+                template_count=models.Count("imposition_templates")
+            )
+            .filter(template_count__gt=0)
+            .order_by("name")
+        )
         return {
             "templates": qs,
-            "product_categories": ProductCategory.objects.order_by("name"),
+            "product_categories": categories,
             "selected_category": str(category_id) if category_id else "",
+            "selected_template": str(selected_template or ""),
         }
 
     def get(self, request):
@@ -157,7 +160,8 @@ class JobUploadView(LoginRequiredMixin, View):
                     # fallback: keep original file and let validation report an error
                     pass
         category_id = request.POST.get("category_id", "").strip() or None
-        ctx = self._template_context(category_id)
+        template_id = request.POST.get("template_id", "").strip()
+        ctx = self._template_context(category_id, template_id)
         if not file:
             messages.error(request, "No file selected.")
             return render(request, self.template_name, ctx, status=400)
@@ -203,7 +207,6 @@ class JobUploadView(LoginRequiredMixin, View):
             messages.warning(request, w)
 
         # Apply the selected template
-        template_id = request.POST.get("template_id", "").strip()
         if not template_id:
             messages.error(request, "Please select a template.")
             job.delete()

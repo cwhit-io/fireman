@@ -24,6 +24,8 @@ env = environ.Env(
     # MCP server reverse proxy (see core/mcp_proxy.py)
     MCP_PROXY_ENABLED=(bool, True),
     MCP_UPSTREAM_URL=(str, "http://127.0.0.1:8766"),
+    ZIPLINE_URL=(str, ""),
+    ZIPLINE_TOKEN=(str, ""),
 )
 
 environ.Env.read_env(BASE_DIR / ".env")
@@ -44,6 +46,10 @@ INTERNAL_IPS = env("INTERNAL_IPS")
 # Disable to serve MCP straight from its own port instead.
 MCP_PROXY_ENABLED = env("MCP_PROXY_ENABLED")
 MCP_UPSTREAM_URL = env("MCP_UPSTREAM_URL")
+
+# Shared Zipline instance used by the Links page. The token is a user API token.
+ZIPLINE_URL = env("ZIPLINE_URL").strip().rstrip("/")
+ZIPLINE_TOKEN = env("ZIPLINE_TOKEN").strip()
 
 # Application definition
 INSTALLED_APPS = [
