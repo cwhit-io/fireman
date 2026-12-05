@@ -177,7 +177,7 @@ window.MAILMERGE_IMB_FONT_URL = '{% static "fonts/usps/USPSIMBStandard.ttf" %}';
 
 {# ── Sticky Bottom Action Bar ── #}
 {% if job.status == "done" %}
-<div class="fixed bottom-0 left-0 right-0 z-40 bg-neutral text-neutral-content border-t border-base-300 shadow-lg"
+<div data-fixed-bottom-bar class="fixed bottom-0 left-0 sm:left-56 right-0 z-20 bg-neutral text-neutral-content border-t border-base-300 shadow-lg"
      role="region" aria-label="Print action toolbar">
   <div class="max-w-3xl mx-auto px-4 py-3 flex gap-3 items-center justify-end flex-wrap">
     <span class="text-sm opacity-60 mr-auto">

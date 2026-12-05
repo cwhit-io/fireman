@@ -181,6 +181,17 @@
     if (text && !send.disabled) ask(text);
   });
 
+  // Float the launcher above a page's fixed bottom toolbar (e.g. Send to Printer).
+  const bottomBar = document.querySelector("[data-fixed-bottom-bar]");
+  if (bottomBar) {
+    const lift = () => {
+      launcher.style.bottom = `calc(${bottomBar.offsetHeight}px + 1rem)`;
+    };
+    lift();
+    if ("ResizeObserver" in window) new ResizeObserver(lift).observe(bottomBar);
+    else addEventListener("resize", lift);
+  }
+
   // Keep the chat open as staff move between pages.
   try {
     if (sessionStorage.getItem(OPEN_KEY)) open(null, false);
