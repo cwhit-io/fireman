@@ -3,8 +3,9 @@ import json
 from django.contrib import admin, messages
 from django.http import HttpResponse
 from django.urls import path, reverse
-from django.utils.html import format_html, mark_safe
+from django.utils.html import format_html
 
+from apps.jobs.admin import status_badge
 from apps.jobs.models import PrintJob
 from core.admin_mixins import ImportExportAdminMixin
 
@@ -13,10 +14,8 @@ from .models import POINTS_PER_INCH, ImpositionTemplate, PrintSize, ProductCateg
 
 def _published_icon(published: bool):
     if published:
-        return mark_safe(
-            '<span style="color:#16a34a;font-weight:600;">&#x2713; Published</span>'
-        )
-    return mark_safe('<span style="color:#9ca3af;">&#x2013; Draft</span>')
+        return format_html('<span class="ember-flag-on">Published</span>')
+    return format_html('<span class="ember-flag-off">Draft</span>')
 
 
 @admin.action(description="Publish selected")
@@ -66,21 +65,7 @@ class RecentPrintJobInline(admin.TabularInline):
 
     @admin.display(description="Status")
     def colored_status(self, obj):
-        color_map = {
-            "error": "#dc2626",
-            "sent": "#16a34a",
-            "printed": "#15803d",
-            "imposed": "#2563eb",
-            "processing": "#ea580c",
-        }
-        color = color_map.get(obj.status, "#6b7280")
-        label = obj.get_status_display()
-        return format_html(
-            '<span style="background:{};color:#fff;padding:2px 8px;'
-            'border-radius:4px;font-size:11px;font-weight:bold;">{}</span>',
-            color,
-            label,
-        )
+        return status_badge(obj)
 
 
 @admin.register(ProductCategory)
@@ -153,7 +138,7 @@ class PrintSizeAdmin(ImportExportAdminMixin, admin.ModelAdmin):
     def thumbnail_preview(self, obj):
         if obj.thumbnail:
             return format_html(
-                '<img src="{}" style="height:40px;width:auto;border-radius:3px;">',
+                '<img class="ember-thumb" src="{}" alt="">',
                 obj.thumbnail.url,
             )
         return "—"

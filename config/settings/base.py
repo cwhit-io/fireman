@@ -291,17 +291,23 @@ CELERY_BEAT_SCHEDULE = {
     },
 }
 
-# django-daisy admin theme
+# django-daisy admin theme. The site class replaces DaisyAdminSite in ready().
+DEFAULT_ADMIN_SITE_CLASS = "core.admin_site.EmberAdminSite"
 DAISY_SETTINGS = {
     "SITE_TITLE": "Ember",
-    "SITE_HEADER": "Ember Admin",
-    "INDEX_TITLE": "Welcome to Ember Admin",
+    "SITE_HEADER": "Ember",
+    "INDEX_TITLE": "Admin",
     "DEFAULT_THEME": "ember",
     "DONT_SUPPORT_ME": True,
     "SHOW_THEME_SELECTOR": True,
-    "EXTRA_STYLES": ["/static/css/themes.css"],
+    "EXTRA_STYLES": ["/static/css/themes.css", "/static/css/admin.css"],
     "THEME_LIST": [
         {"name": "Ember", "value": "ember"},
         {"name": "Ember Dark", "value": "ember-dark"},
     ],
+    # Replaces the package default, including the military icon on auth.
+    "APPS_REORDER": {
+        "admin": {"hide": True},
+        "auth": {"name": "Groups", "priority": 15, "icon": ""},
+    },
 }

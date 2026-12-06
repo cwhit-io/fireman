@@ -1,0 +1,91 @@
+{% extends "admin/base_site.html" %}
+{% load humanize %}
+{% load i18n %}
+
+{% block content_title %}{% endblock %}
+
+{% block content %}
+<div class="desk">
+  <header class="desk-head">
+    <h1>Admin</h1>
+    <p>The records behind the shop: jobs, templates, presets, and brand files.</p>
+  </header>
+
+  {% if job_stats %}
+  <div class="desk-stats">
+    {% for stat in job_stats %}
+    <a class="desk-stat{% if stat.key == 'error' and stat.count %} desk-stat-error{% endif %}" href="{{ stat.url }}">
+      <span class="desk-stat-n">{{ stat.count }}</span>
+      <span class="desk-stat-l">{{ stat.label }}</span>
+    </a>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="desk-cols">
+    <section class="desk-panel">
+      <header>
+        <h2>Recent jobs</h2>
+        {% if perms.jobs.view_printjob %}
+        <a href="{% url 'admin:jobs_printjob_changelist' %}">All jobs</a>
+        {% endif %}
+      </header>
+      {% for job in recent_jobs %}
+      <a class="desk-row" href="{% url 'admin:jobs_printjob_change' job.pk %}">
+        <strong>{{ job.name|default:job.pk }}</strong>
+        <span class="ember-status ember-status-{{ job.status }}">{{ job.get_status_display }}</span>
+        <time>{{ job.updated_at|naturaltime }}</time>
+      </a>
+      {% empty %}
+      <p class="desk-empty">No print jobs yet.</p>
+      {% endfor %}
+    </section>
+
+    <section class="desk-panel">
+      <header>
+        <h2>Edit</h2>
+        <a href="/">Back to Ember</a>
+      </header>
+      <div class="desk-shortcuts">
+        {% for item in desk_shortcuts %}
+        <a href="{{ item.url }}">
+          <strong>{{ item.label }}</strong>
+          <span>{{ item.detail }}</span>
+        </a>
+        {% empty %}
+        <p class="desk-empty">Nothing here is open to this account.</p>
+        {% endfor %}
+      </div>
+    </section>
+  </div>
+
+  <section class="desk-panel desk-history">
+    <header>
+      <h2>Recent changes</h2>
+      <a href="{{ logentry_changelist_url }}">{% trans "Show all" %}</a>
+    </header>
+    <table>
+      <thead>
+        <tr>
+          <th>{% trans "What" %}</th>
+          <th>{% trans "Change" %}</th>
+          <th>{% trans "When" %}</th>
+          <th>{% trans "Who" %}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for history in latest_history %}
+        <tr>
+          <td><a href="{{ history.get_admin_url }}">{{ history.content_type }}</a></td>
+          <td>{{ history.get_action_flag_display }}</td>
+          <td>{{ history.action_time|naturaltime }}</td>
+          <td>{{ history.user }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="4" class="desk-empty">No changes yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+</div>
+{% endblock %}
