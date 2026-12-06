@@ -1,3 +1,4 @@
+import json
 from unittest.mock import patch
 
 import pytest
@@ -10,10 +11,11 @@ MAILBOX = "term_fireman"
 
 
 @pytest.fixture(autouse=True)
-def configure_ember(settings, monkeypatch):
+def configure_ember(settings, monkeypatch, tmp_path):
     settings.ASK_EMBER_ORCA_BOT_ID = "ember"
     settings.ASK_EMBER_ORCA_CLI = "/opt/orca/bin/orca"
     settings.ASK_EMBER_ORCA_MAILBOX = MAILBOX
+    settings.ASK_EMBER_ORCA_BOT_DIR = tmp_path
     monkeypatch.setattr("core.ask_ember.ensure_mailbox", lambda: MAILBOX)
 
 
@@ -345,6 +347,32 @@ def test_section_suggestions_follow_the_page(client, user):
     assert b"data-ask-ember-open" in response.content
     assert b"ember-avatar.webp" in response.content
     assert b'id="ask-ember-new"' in response.content
+
+
+@pytest.mark.django_db
+def test_uploaded_avatar_follows_orca_revision(client, user, tmp_path):
+    image_url = reverse("core:ask_ember_avatar")
+    assert client.get(image_url).status_code == 404
+    client.force_login(user)
+    page_url = reverse("jobs:list")
+    bot_json = tmp_path / "bot.json"
+    image_file = tmp_path / "avatar.png"
+
+    for revision, image in [(5, b"first upload"), (6, b"second upload")]:
+        bot_json.write_text(
+            json.dumps({"avatar": "upload:abc", "avatarRevision": revision}),
+            encoding="utf-8",
+        )
+        image_file.write_bytes(image)
+        versioned_url = f"{image_url}?v={revision}"
+        assert client.get(page_url).content.count(versioned_url.encode()) == 5
+        response = client.get(versioned_url)
+        assert response.headers["Content-Type"] == "image/png"
+        assert b"".join(response.streaming_content) == image
+
+    image_file.unlink()
+    assert b"ember-avatar.webp" in client.get(page_url).content
+    assert client.get(versioned_url).status_code == 302
 
 
 @pytest.mark.django_db
