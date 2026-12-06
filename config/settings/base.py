@@ -56,6 +56,9 @@ ZIPLINE_TOKEN = env("ZIPLINE_TOKEN").strip()
 ASK_EMBER_ORCA_BOT_ID = env("ASK_EMBER_ORCA_BOT_ID").strip()
 ASK_EMBER_ORCA_CLI = env("ASK_EMBER_ORCA_CLI").strip()
 ASK_EMBER_ORCA_MAILBOX = env("ASK_EMBER_ORCA_MAILBOX").strip()
+ASK_EMBER_ORCA_BOT_DIR = Path(
+    env("ASK_EMBER_ORCA_BOT_DIR", default=str(Path.home() / ".orca" / "bots" / "ember"))
+)
 
 # Application definition
 INSTALLED_APPS = [

@@ -2,7 +2,7 @@ import shutil
 
 from django.conf import settings
 
-from .ask_ember import is_configured, job_on_page, section_for
+from .ask_ember import avatar_url, is_configured, job_on_page, section_for
 
 
 def ask_ember(request):
@@ -13,6 +13,7 @@ def ask_ember(request):
     job = job_on_page(request.user, request.path)
     return {
         "ask_ember_enabled": True,
+        "ask_ember_avatar_url": avatar_url(),
         "ask_ember_section": section,
         "ask_ember_suggestions": suggestions,
         "ask_ember_file": job.name

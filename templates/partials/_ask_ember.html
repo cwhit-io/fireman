@@ -1,4 +1,3 @@
-{% load static %}
 {# Ask Ember: floating launcher + docked chat panel. Opened by any [data-ask-ember-open] button. #}
 
 <button type="button"
@@ -7,7 +6,7 @@
         aria-haspopup="dialog"
         aria-controls="ask-ember-dialog"
         class="group fixed bottom-4 right-4 z-40 flex items-center gap-2 rounded-full bg-base-100 py-1 pl-1 pr-1 shadow-lg ring-1 ring-base-300 transition hover:-translate-y-0.5 hover:shadow-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none motion-reduce:hover:translate-y-0 sm:pr-4">
-  <img src="{% static 'img/ember-avatar.webp' %}" alt="" width="48" height="48"
+  <img src="{{ ask_ember_avatar_url }}" alt="" width="48" height="48"
        class="h-12 w-12 rounded-full bg-neutral ring-2 ring-primary">
   <span class="hidden text-left leading-tight sm:block">
     <span class="block text-sm font-semibold">Ask Ember</span>
@@ -21,7 +20,7 @@
         class="fixed inset-auto bottom-0 right-0 z-50 m-0 h-dvh w-full max-w-none flex-col overflow-hidden border-0 bg-base-100 p-0 text-base-content shadow-2xl open:flex sm:bottom-4 sm:right-4 sm:h-[min(38rem,calc(100dvh-2rem))] sm:w-96 sm:rounded-2xl sm:ring-1 sm:ring-base-300">
 
   <header class="flex items-center gap-3 bg-primary px-4 py-3 text-primary-content">
-    <img src="{% static 'img/ember-avatar.webp' %}" alt="" width="44" height="44"
+    <img src="{{ ask_ember_avatar_url }}" alt="" width="44" height="44"
          class="h-11 w-11 shrink-0 rounded-full bg-neutral ring-2 ring-primary-content/70">
     <div class="min-w-0 flex-1">
       <h2 id="ask-ember-title" class="text-base font-bold leading-tight">Ember</h2>
@@ -50,14 +49,14 @@
 
   <div id="ask-ember-scroll" class="flex-1 space-y-3 overflow-y-auto px-4 py-4">
     <div id="ask-ember-welcome" class="flex items-end gap-2">
-      <img src="{% static 'img/ember-avatar.webp' %}" alt="" width="28" height="28" class="h-7 w-7 shrink-0 rounded-full bg-neutral">
+      <img src="{{ ask_ember_avatar_url }}" alt="" width="28" height="28" class="h-7 w-7 shrink-0 rounded-full bg-neutral">
       <div class="rounded-2xl rounded-bl-sm bg-base-200 px-3 py-2 text-sm">
         <p>Hi {{ request.user.first_name|default:request.user.get_username }}! I’m Ember. Ask me anything about printing: paper, sizes, layouts, or why a job looks off.</p>
       </div>
     </div>
     <ol id="ask-ember-history" class="space-y-3 wrap-anywhere" aria-label="Conversation with Ember" role="log"></ol>
     <div id="ask-ember-typing" class="hidden items-end gap-2" aria-hidden="true">
-      <img src="{% static 'img/ember-avatar.webp' %}" alt="" width="28" height="28" class="h-7 w-7 shrink-0 rounded-full bg-neutral">
+      <img src="{{ ask_ember_avatar_url }}" alt="" width="28" height="28" class="h-7 w-7 shrink-0 rounded-full bg-neutral">
       <div class="flex gap-1 rounded-2xl rounded-bl-sm bg-base-200 px-3 py-3">
         <span class="h-2 w-2 animate-bounce rounded-full bg-base-content/40 motion-reduce:animate-none"></span>
         <span class="h-2 w-2 animate-bounce rounded-full bg-base-content/40 [animation-delay:150ms] motion-reduce:animate-none"></span>
