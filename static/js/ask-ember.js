@@ -92,6 +92,12 @@
         return;
       }
       render(data.messages);
+      // Server sends a same-origin job path only after it has checked access.
+      if (/^\/jobs\/[0-9a-f-]{36}\/$/i.test(data.open || "")) {
+        status.textContent = "Opening the new job…";
+        location.assign(data.open);
+        return;
+      }
       if (data.reload) {
         status.textContent = "Updating the open file…";
         location.reload();

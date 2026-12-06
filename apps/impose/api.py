@@ -116,6 +116,7 @@ def impose_job(
                     ["imposition_template", "cutter_program", "routing_preset"]
                 )
         if fields:
+            fields.append("updated_at")
             job.save(update_fields=fields)
 
     impose_job_task.delay(job_id, template_id)
