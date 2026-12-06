@@ -59,17 +59,17 @@
   {% if new_link %}
     <div class="card bg-base-100 border border-base-300 shadow-sm">
       <div class="card-body gap-4 sm:flex-row sm:items-center">
-        <img src="{% url 'qr_image' %}?data={{ new_link.short_url|urlencode }}&amp;size=240"
-             alt="QR code for {{ new_link.short_url }}"
+        <img src="{% url 'qr_image' %}?data={{ new_link.public_url|urlencode }}&amp;size=240"
+             alt="QR code for {{ new_link.public_url }}"
              width="240" height="240" class="bg-white rounded-xl">
         <div class="min-w-0 space-y-2">
           <p class="text-xs font-semibold uppercase tracking-wide text-base-content/50">New link</p>
-          <p class="text-lg font-bold break-all">{{ new_link.short_url }}</p>
+          <p class="text-lg font-bold break-all">{{ new_link.public_url }}</p>
           <p class="text-sm text-base-content/70 break-all">{{ new_link.destination }}</p>
           <p class="text-sm">{{ new_link.views }} view{{ new_link.views|pluralize }}</p>
           <div class="flex flex-wrap gap-2">
-            <button type="button" class="btn btn-ghost btn-sm" onclick="navigator.clipboard.writeText('{{ new_link.short_url|escapejs }}')">Copy link</button>
-            <a class="btn btn-ghost btn-sm" href="{% url 'qr_image' %}?data={{ new_link.short_url|urlencode }}&amp;size=800&amp;format=png" download="link-qr.png">Download QR</a>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="navigator.clipboard.writeText('{{ new_link.public_url|escapejs }}')">Copy link</button>
+            <a class="btn btn-ghost btn-sm" href="{% url 'qr_image' %}?data={{ new_link.public_url|urlencode }}&amp;size=800&amp;format=png" download="link-qr.png">Download QR</a>
           </div>
         </div>
       </div>
@@ -98,15 +98,15 @@
                   <td>
                     <button type="button"
                             class="block rounded-lg border border-base-300 bg-white p-1 hover:border-primary transition-colors"
-                            aria-label="Open QR code for {{ link.short_url }}"
+                            aria-label="Open QR code for {{ link.public_url }}"
                             title="Open QR code"
-                            @click="qr = '{{ link.short_url|escapejs }}'">
-                      <img src="{{ qr_image_url }}?data={{ link.short_url|urlencode }}&amp;size=96"
+                            @click="qr = '{{ link.public_url|escapejs }}'">
+                      <img src="{{ qr_image_url }}?data={{ link.public_url|urlencode }}&amp;size=96"
                            width="48" height="48" alt="" loading="lazy" class="block">
                     </button>
                   </td>
                   <td class="max-w-xs">
-                    <a href="{{ link.short_url }}" class="link link-primary break-all" target="_blank" rel="noopener">{{ link.short_url }}</a>
+                    <a href="{{ link.public_url }}" class="link link-primary break-all" target="_blank" rel="noopener">{{ link.public_url }}</a>
                   </td>
                   <td class="max-w-xs break-all text-sm">{{ link.destination }}</td>
                   <td class="text-sm">{{ link.note }}</td>
