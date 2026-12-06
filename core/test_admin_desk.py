@@ -5,6 +5,7 @@ from django.core.files.base import ContentFile
 from django.test import Client
 from django.urls import reverse
 
+from apps.impose.models import ImpositionTemplate, PrintSize
 from apps.jobs.models import PrintJob
 from core.admin_site import EmberAdminSite
 
@@ -68,3 +69,78 @@ def test_desk_lists_the_shop(client: Client):
     assert "ember-copy" in body
     assert "ember-preview" in body
     assert "document.currentScript" not in body
+
+
+def _staff(client):
+    staff = get_user_model().objects.create_superuser(
+        "page-admin", "page-admin@example.com", "pass"
+    )
+    client.force_login(staff)
+    return staff
+
+
+def test_published_flags_render_on_the_lists(client: Client):
+    _staff(client)
+    PrintSize.objects.create(name="Card", width=252, height=144, is_published=True)
+    PrintSize.objects.create(
+        name="Draft card", width=252, height=144, is_published=False
+    )
+    ImpositionTemplate.objects.create(
+        name="Poster", sheet_width=792, sheet_height=1224, is_published=True
+    )
+    ImpositionTemplate.objects.create(
+        name="Draft poster", sheet_width=792, sheet_height=1224, is_published=False
+    )
+
+    sizes = client.get(reverse("admin:impose_printsize_changelist"))
+    assert sizes.status_code == 200
+    size_html = sizes.content.decode()
+    assert "ember-flag-on" in size_html
+    assert "ember-flag-off" in size_html
+
+    templates = client.get(reverse("admin:impose_impositiontemplate_changelist"))
+    assert templates.status_code == 200
+    template_html = templates.content.decode()
+    assert "ember-flag-on" in template_html
+    assert "ember-flag-off" in template_html
+
+
+def test_every_admin_page_renders(client: Client):
+    """Staff can open each list, add form, and an existing record."""
+    _staff(client)
+    PrintSize.objects.create(name="Card", width=252, height=144, is_published=True)
+    ImpositionTemplate.objects.create(
+        name="Poster", sheet_width=792, sheet_height=1224, is_published=False
+    )
+    job = PrintJob.objects.create(name="Poster.pdf", status=PrintJob.Status.PENDING)
+    job.file.save("poster.pdf", ContentFile(b"%PDF-1.4"), save=True)
+
+    failures = []
+    seen = set()
+
+    def check(url):
+        if url in seen:
+            return
+        seen.add(url)
+        try:
+            response = client.get(url, follow=True)
+        except Exception as exc:
+            failures.append(f"{url} {type(exc).__name__}: {exc}")
+            return
+        if response.status_code != 200:
+            failures.append(f"{url} {response.status_code}")
+
+    index = client.get(reverse("admin:index"))
+    assert index.status_code == 200
+    request = index.wsgi_request
+    for model, model_admin in admin.site._registry.items():
+        opts = model._meta
+        prefix = f"admin:{opts.app_label}_{opts.model_name}"
+        check(reverse(f"{prefix}_changelist"))
+        if model_admin.has_add_permission(request):
+            check(reverse(f"{prefix}_add"))
+        obj = model.objects.first()
+        if obj is not None:
+            check(reverse(f"{prefix}_change", args=[obj.pk]))
+
+    assert not failures, "\n".join(failures)

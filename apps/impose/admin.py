@@ -3,7 +3,7 @@ import json
 from django.contrib import admin, messages
 from django.http import HttpResponse
 from django.urls import path, reverse
-from django.utils.html import format_html
+from django.utils.html import format_html, mark_safe
 
 from apps.jobs.admin import status_badge
 from apps.jobs.models import PrintJob
@@ -13,9 +13,10 @@ from .models import POINTS_PER_INCH, ImpositionTemplate, PrintSize, ProductCateg
 
 
 def _published_icon(published: bool):
+    # Constant markup. format_html() rejects a call with no placeholders.
     if published:
-        return format_html('<span class="ember-flag-on">Published</span>')
-    return format_html('<span class="ember-flag-off">Draft</span>')
+        return mark_safe('<span class="ember-flag-on">Published</span>')
+    return mark_safe('<span class="ember-flag-off">Draft</span>')
 
 
 @admin.action(description="Publish selected")
