@@ -84,3 +84,69 @@ class TestBrandAssetsLlmsTxt:
     def test_empty_state(self, client):
         response = client.get(reverse("brand_assets:llms_txt"))
         assert b"No brand assets are currently published." in response.content
+
+
+class TestColorPalettes:
+    def test_page_separates_athletic_colors(self, client):
+        BrandColor.objects.create(name="Ember Red", hex_value="#FF0000", order=1)
+        BrandColor.objects.create(
+            name="Court Teal",
+            hex_value="#008080",
+            palette=BrandColor.Palette.ATHLETIC,
+            order=2,
+        )
+
+        body = client.get(reverse("brand_assets:index")).content.decode()
+
+        main_heading = body.index(">Brand Colors<")
+        athletic_heading = body.index(">Athletic Colors<")
+        assert body.index("Ember Red") < athletic_heading
+        assert body.index("Court Teal") > athletic_heading
+        assert main_heading < athletic_heading
+
+    def test_no_athletic_section_when_none_defined(self, client):
+        BrandColor.objects.create(name="Ember Red", hex_value="#FF0000")
+
+        body = client.get(reverse("brand_assets:index")).content.decode()
+
+        assert ">Athletic Colors<" not in body
+
+    def test_json_includes_palette(self, client):
+        BrandColor.objects.create(name="Ember Red", hex_value="#FF0000")
+        BrandColor.objects.create(
+            name="Court Teal",
+            hex_value="#008080",
+            palette=BrandColor.Palette.ATHLETIC,
+        )
+
+        payload = json.loads(client.get(reverse("brand_assets:index_json")).content)
+        palettes = {c["name"]: c["palette"] for c in payload["colors"]}
+
+        assert palettes == {"Ember Red": "main", "Court Teal": "athletic"}
+
+    def test_llms_txt_lists_athletic_colors_separately(self, client):
+        BrandColor.objects.create(name="Ember Red", hex_value="#FF0000")
+        BrandColor.objects.create(
+            name="Court Teal",
+            hex_value="#008080",
+            palette=BrandColor.Palette.ATHLETIC,
+        )
+
+        body = client.get(reverse("brand_assets:llms_txt")).content.decode()
+
+        assert "## Brand Colours" in body
+        assert "## Athletic Colours" in body
+        assert body.index("Ember Red") < body.index("## Athletic Colours")
+        assert body.index("Court Teal") > body.index("## Athletic Colours")
+
+
+class TestColorPreviewInDarkMode:
+    def test_color_preview_is_marked_for_dark_theme_override(self, client):
+        category = BrandAssetCategory.objects.create(name="Logos", order=1)
+        asset = _make_asset(category=category)
+
+        body = client.get(reverse("brand_assets:index")).content.decode()
+
+        assert 'class="ba-preview' in body
+        assert f'id="ba-box-{asset.pk}"' in body
+        assert 'data-variant="color"' in body

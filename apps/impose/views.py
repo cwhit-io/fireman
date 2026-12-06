@@ -25,6 +25,26 @@ _GROUP_COLORS = [
     "#a88d22",  # Muted Amber — Friendly warmth (for highlights)
 ]
 
+# Icon shown for a product category, matched by keyword against the category
+# name (case-insensitive, first match wins). Anything unmatched gets "default".
+_CATEGORY_ICON_KEYWORDS = (
+    ("bookmark", "bookmark"),
+    ("postcard", "postcard"),
+    ("poster", "poster"),
+    ("card", "card"),
+    ("letter", "document"),
+    ("flyer", "document"),
+    ("brochure", "document"),
+)
+
+
+def _category_icon(name):
+    lowered = (name or "").lower()
+    for keyword, icon in _CATEGORY_ICON_KEYWORDS:
+        if keyword in lowered:
+            return icon
+    return "default"
+
 
 def print_templates(request):
     """Public page listing all cut sizes grouped by category."""
@@ -51,16 +71,22 @@ def print_templates(request):
     if None in groups:
         named.append((None, groups[None]))
 
-    # Attach a background colour to each group
+    # Attach a background colour and icon to each group
     sorted_groups = [
-        (name, sizes, _GROUP_COLORS[i % len(_GROUP_COLORS)])
+        (
+            name,
+            sizes,
+            _GROUP_COLORS[i % len(_GROUP_COLORS)],
+            _category_icon(name),
+        )
         for i, (name, sizes) in enumerate(named)
     ]
+    total_count = sum(len(sizes) for _, sizes, _, _ in sorted_groups)
 
     return render(
         request,
         "impose/print_templates.html",
-        {"groups": sorted_groups},
+        {"groups": sorted_groups, "total_count": total_count},
     )
 
 
