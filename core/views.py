@@ -82,7 +82,13 @@ def short_links(request):
     """Create a Zipline short link and show how many times each one was opened."""
     from .forms import ShortLinkForm
     from .models import ShortLink
-    from .zipline import ZiplineError, configured, create_short_link, list_short_links
+    from .zipline import (
+        ZiplineError,
+        configured,
+        create_short_link,
+        list_short_links,
+        public_short_url,
+    )
 
     form = ShortLinkForm(request.POST or None)
     error = ""
@@ -100,7 +106,7 @@ def short_links(request):
                 code=created.get("code") or "",
                 vanity=created.get("vanity") or "",
                 destination=form.cleaned_data["destination"],
-                short_url=created["url"],
+                short_url=public_short_url(created["url"]),
                 note=form.cleaned_data["note"],
                 views=int(created.get("views") or 0),
                 created_by=request.user,

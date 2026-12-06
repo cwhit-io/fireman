@@ -3,8 +3,12 @@
 import json
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit, urlunsplit
 
 from django.conf import settings
+
+# Zipline's file host. Short links are served from ZIPLINE_URL instead.
+_STORAGE_HOST = "b2-storage.bhm.li"
 
 # Cloudflare in front of Zipline rejects the default Python user agent.
 _USER_AGENT = (
@@ -15,6 +19,26 @@ _USER_AGENT = (
 
 class ZiplineError(Exception):
     """The Zipline request failed or the instance is not configured."""
+
+
+def public_short_url(url: str) -> str:
+    """Show a short link on the public Zipline host, not the storage host."""
+    base = (settings.ZIPLINE_URL or "").strip().rstrip("/")
+    if not url or not base:
+        return url
+    parsed = urlsplit(url)
+    if parsed.netloc.lower() != _STORAGE_HOST:
+        return url
+    public = urlsplit(base if "://" in base else f"https://{base}")
+    return urlunsplit(
+        (
+            public.scheme or "https",
+            public.netloc,
+            parsed.path,
+            parsed.query,
+            parsed.fragment,
+        )
+    )
 
 
 def configured() -> bool:
