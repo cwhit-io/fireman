@@ -4,7 +4,8 @@
 
   {# SVG Preview — background swaps to dark when white variant is active #}
   <div id="ba-box-{{ asset.pk }}"
-       class="flex-1 flex items-center justify-center bg-base-200 p-6 min-h-[120px]"
+       class="ba-preview flex-1 flex items-center justify-center bg-base-200 p-6 min-h-[120px]"
+       data-variant="color"
        style="transition: background-color 0.15s;">
     <img id="ba-img-{{ asset.pk }}"
          src="{{ asset.svg_file.url }}"
@@ -82,6 +83,7 @@ if (!window._baVariantDefined) {
                      : '';
 
     // Preview background — dark for white logos so they're visible
+    box.dataset.variant = v;
     box.classList.toggle('bg-base-200', v !== 'white');
     box.classList.toggle('bg-neutral',  v === 'white');
 

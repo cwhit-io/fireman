@@ -96,7 +96,10 @@ def brand_assets_page(request):
         {
             "categories": categories,
             "uncategorised": uncategorised,
-            "colors": colors,
+            "main_colors": [c for c in colors if c.palette == BrandColor.Palette.MAIN],
+            "athletic_colors": [
+                c for c in colors if c.palette == BrandColor.Palette.ATHLETIC
+            ],
         },
     )
 
@@ -108,6 +111,7 @@ def brand_assets_json(request):
     colors = [
         {
             "name": color.name,
+            "palette": color.palette,
             "hex": color.hex_value,
             "rgb": color.rgb_label,
             "cmyk": color.cmyk_label,
@@ -171,10 +175,16 @@ def brand_assets_llms_txt(request):
         lines.append("")
 
     colors = BrandColor.objects.order_by("order", "name")
-    if colors:
-        lines.append("## Brand Colours")
+    for palette, heading in (
+        (BrandColor.Palette.MAIN, "## Brand Colours"),
+        (BrandColor.Palette.ATHLETIC, "## Athletic Colours"),
+    ):
+        palette_colors = [c for c in colors if c.palette == palette]
+        if not palette_colors:
+            continue
+        lines.append(heading)
         lines.append("")
-        for color in colors:
+        for color in palette_colors:
             details = [color.hex_value]
             if color.rgb_label:
                 details.append(color.rgb_label)

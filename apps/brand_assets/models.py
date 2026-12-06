@@ -55,7 +55,17 @@ class BrandAsset(models.Model):
 class BrandColor(models.Model):
     """A brand color swatch shown on the brand assets page."""
 
+    class Palette(models.TextChoices):
+        MAIN = "main", "Main brand"
+        ATHLETIC = "athletic", "Athletic"
+
     name = models.CharField(max_length=100, help_text="e.g. 'Primary Blue'")
+    palette = models.CharField(
+        max_length=20,
+        choices=Palette.choices,
+        default=Palette.MAIN,
+        help_text="Which palette this color belongs to. Athletic colors are listed separately.",
+    )
     hex_value = models.CharField(
         max_length=7,
         help_text="Hex color code including #, e.g. #1A2B3C",

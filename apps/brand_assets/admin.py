@@ -34,13 +34,21 @@ class BrandAssetAdmin(admin.ModelAdmin):
 
 @admin.register(BrandColor)
 class BrandColorAdmin(admin.ModelAdmin):
-    list_display = ("name", "hex_value", "cmyk_label", "pantone_label", "order")
+    list_display = (
+        "name",
+        "palette",
+        "hex_value",
+        "cmyk_label",
+        "pantone_label",
+        "order",
+    )
+    list_filter = ("palette",)
     ordering = ("order", "name")
     fieldsets = (
         (
             None,
             {
-                "fields": ("name", "hex_value", "order"),
+                "fields": ("name", "palette", "hex_value", "order"),
             },
         ),
         (

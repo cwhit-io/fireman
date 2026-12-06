@@ -63,31 +63,18 @@
   {% endif %}
 
   {# ── Brand Colors ─────────────────────────────────────────────────── #}
-  {% if colors %}
+  {% if main_colors %}
   <section>
     <h2 class="text-lg font-bold mb-4 border-b border-base-300 pb-2">Brand Colors</h2>
-    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-      {% for color in colors %}
-      <div class="rounded-xl border border-base-300 overflow-hidden shadow-sm">
-        {# Swatch #}
-        <div class="h-24 w-full" style="background-color: {{ color.hex_value }};"></div>
-        {# Details #}
-        <div class="p-3 bg-base-100 space-y-1">
-          <p class="font-semibold text-sm leading-snug">{{ color.name }}</p>
-          <p class="font-mono text-xs text-base-content/60 uppercase tracking-wide">{{ color.hex_value }}</p>
-          {% if color.rgb_label %}
-          <p class="text-xs text-base-content/50">{{ color.rgb_label }}</p>
-          {% endif %}
-          {% if color.cmyk_label %}
-          <p class="text-xs text-base-content/50">{{ color.cmyk_label }}</p>
-          {% endif %}
-          {% if color.pantone_label %}
-          <p class="text-xs text-base-content/50">{{ color.pantone_label }}</p>
-          {% endif %}
-        </div>
-      </div>
-      {% endfor %}
-    </div>
+    {% include "brand_assets/_color_grid.html" with colors=main_colors %}
+  </section>
+  {% endif %}
+
+  {# ── Athletic Colors ──────────────────────────────────────────────── #}
+  {% if athletic_colors %}
+  <section>
+    <h2 class="text-lg font-bold mb-4 border-b border-base-300 pb-2">Athletic Colors</h2>
+    {% include "brand_assets/_color_grid.html" with colors=athletic_colors %}
   </section>
   {% endif %}
 
