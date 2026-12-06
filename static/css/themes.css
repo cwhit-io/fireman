@@ -88,3 +88,10 @@
 [data-theme="ember-dark"] .theme-toggle-moon {
   display: none;
 }
+
+/* Brand asset previews: colour logos are drawn for light surfaces, so in the
+   dark theme the colour preview uses the light theme's base-200 instead of the
+   dark one. Only the colour variant is affected. */
+[data-theme="ember-dark"] .ba-preview[data-variant="color"] {
+  background-color: #f5eee4;
+}
