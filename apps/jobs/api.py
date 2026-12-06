@@ -100,6 +100,40 @@ def get_job(request, job_id: uuid.UUID):
     return get_object_or_404(PrintJob, pk=job_id)
 
 
+class JobFileOut(Schema):
+    """Where the original uploaded file for a job is stored on this machine."""
+
+    id: uuid.UUID
+    name: str
+    original_file_path: str
+
+
+@router.get(
+    "/{job_id}/file",
+    response={200: JobFileOut, 404: dict},
+    summary="Absolute path of the job's original uploaded file",
+)
+def get_job_file(request, job_id: uuid.UUID):
+    """Return the absolute path to the original PDF for *job_id*.
+
+    The path is on the server's disk. Local tools (such as the Ask Ember
+    bot) open it directly instead of downloading it.
+    """
+    import os
+
+    from django.http import Http404
+
+    from apps.jobs.models import PrintJob
+
+    job = get_object_or_404(PrintJob, pk=job_id)
+    if not job.file or not job.file.name:
+        raise Http404("This job has no original file.")
+    path = job.file.path
+    if not os.path.isfile(path):
+        raise Http404("The original file is missing from storage.")
+    return {"id": job.pk, "name": job.name, "original_file_path": path}
+
+
 @router.delete("/{job_id}", summary="Delete a print job")
 def delete_job(request, job_id: uuid.UUID):
     """Permanently delete the print job and its associated files."""
