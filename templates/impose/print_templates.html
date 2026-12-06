@@ -7,68 +7,68 @@
 {% block main_class %}overflow-hidden{% endblock %}
 
 {% block content %}
-<div class="flex flex-col md:flex-row overflow-hidden" style="height:100dvh" x-data="{ selectedCategory: 'All' }">
+<div class="flex flex-col overflow-hidden" style="height:100dvh" x-data="{ selectedCategory: 'All' }">
 
-  {# ── Left: scrollable category selector ── #}
-  <div class="hidden md:block md:w-80 md:shrink-0 overflow-y-auto border-r border-base-300 pt-8 px-3 pb-3 space-y-3 bg-base-100">
-    <div class="mb-6">
-      <h1 class="text-3xl font-extrabold tracking-tight">Templates</h1>
-    </div>
-
-    <div class="space-y-2">
-      <button type="button" @click="selectedCategory='All'" :class="selectedCategory==='All' ? 'w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-semibold bg-primary text-primary-content shadow-sm' : 'w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-left bg-base-200 text-base-content hover:bg-base-300'">
-        <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg" :class="selectedCategory==='All' ? 'bg-white/20' : 'bg-base-100'">
-          {% include "impose/_category_icon.html" with icon="default" cls="h-4 w-4" %}
-        </span>
-        <span class="flex-1 truncate">All templates</span>
-        <span class="text-xs tabular-nums opacity-70">{{ total_count }}</span>
-      </button>
-      {% for c_name, c_sizes, c_bg, c_icon in groups %}
-        <button type="button"
-                @click="selectedCategory='{{ c_name|default:'Other'|escapejs }}'"
-                :class="selectedCategory==='{{ c_name|default:'Other'|escapejs }}' ? 'w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-semibold text-white shadow-sm' : 'w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-left text-base-content hover:bg-base-200'"
-                :style="selectedCategory==='{{ c_name|default:'Other'|escapejs }}' ? 'background: {{ c_bg }};' : ''">
-          <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-                :style="selectedCategory==='{{ c_name|default:'Other'|escapejs }}' ? 'background: rgba(255,255,255,.2);' : 'background: {{ c_bg }}1f; color: {{ c_bg }};'">
-            {% include "impose/_category_icon.html" with icon=c_icon cls="h-4 w-4" %}
-          </span>
-          <span class="flex-1 truncate">{{ c_name|default:'Other' }}</span>
-          <span class="text-xs tabular-nums opacity-70">{{ c_sizes|length }}</span>
-        </button>
-      {% endfor %}
-    </div>
-
-  </div><!-- /left -->
-
-  {# ── Right: scrollable cards grid ── #}
   {% if groups %}
-  <div class="flex-1 flex flex-col overflow-hidden bg-base-100">
 
-    {# ── Mobile: header + horizontal category chips ── #}
-    <div class="flex-none md:hidden">
-      <div class="px-4 pt-5 pb-1">
-        <h1 class="text-2xl font-extrabold tracking-tight">Templates</h1>
-      </div>
-      <div class="flex gap-2 overflow-x-auto px-4 py-3 border-b border-base-300 snap-x">
+  {# ── Header: title and horizontal category cards (like the upload page) ── #}
+  <div class="flex-none border-b border-base-300 bg-base-100 px-4 pt-5 pb-4 md:px-6 md:pt-8">
+    <div class="max-w-7xl">
+      <h1 class="text-2xl md:text-3xl font-extrabold tracking-tight mb-4">Templates</h1>
+
+      <style>
+        .tpl-category-grid {
+          display: grid;
+          gap: 0.5rem;
+          grid-template-rows: repeat(2, auto);
+          grid-auto-flow: column;
+          grid-auto-columns: minmax(7.5rem, 1fr);
+          overflow-x: auto;
+          padding-bottom: 0.25rem;
+        }
+        @media (min-width: 768px) {
+          .tpl-category-grid {
+            grid-auto-flow: row;
+            grid-auto-columns: auto;
+            grid-template-rows: none;
+            grid-template-columns: repeat(var(--cat-cols), minmax(0, 1fr));
+            overflow-x: visible;
+          }
+        }
+      </style>
+      <div class="tpl-category-grid" style="--cat-cols: {{ category_columns }};">
+
         <button type="button" @click="selectedCategory='All'"
-                :class="selectedCategory==='All' ? 'shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-primary text-primary-content shadow-sm' : 'shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs bg-base-200 text-base-content hover:bg-base-300'">
-          {% include "impose/_category_icon.html" with icon="default" cls="h-3.5 w-3.5" %}
-          All
+                class="flex min-w-0 flex-col items-center gap-1 rounded-lg border px-2 py-2 text-center text-xs transition-colors hover:border-primary"
+                :class="selectedCategory==='All' ? 'border-transparent bg-primary text-primary-content shadow-sm' : 'border-base-300 bg-base-100 text-base-content'">
+          <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg" :class="selectedCategory==='All' ? 'bg-white/20' : 'bg-base-200'">
+            {% include "impose/_category_icon.html" with icon="default" cls="h-4 w-4" %}
+          </span>
+          <span class="max-w-full truncate font-semibold">All templates</span>
+          <span class="tabular-nums opacity-70">{{ total_count }}</span>
         </button>
+
         {% for c_name, c_sizes, c_bg, c_icon in groups %}
           <button type="button"
                   @click="selectedCategory='{{ c_name|default:'Other'|escapejs }}'"
-                  :class="selectedCategory==='{{ c_name|default:'Other'|escapejs }}' ? 'shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-white shadow-sm' : 'shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs bg-base-200 text-base-content hover:bg-base-300'"
+                  class="flex min-w-0 flex-col items-center gap-1 rounded-lg border px-2 py-2 text-center text-xs transition-colors hover:border-primary"
+                  :class="selectedCategory==='{{ c_name|default:'Other'|escapejs }}' ? 'border-transparent text-white shadow-sm' : 'border-base-300 bg-base-100 text-base-content'"
                   :style="selectedCategory==='{{ c_name|default:'Other'|escapejs }}' ? 'background: {{ c_bg }};' : ''">
-            {% include "impose/_category_icon.html" with icon=c_icon cls="h-3.5 w-3.5" %}
-            {{ c_name|default:'Other' }}
+            <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+                  :style="selectedCategory==='{{ c_name|default:'Other'|escapejs }}' ? 'background: rgba(255,255,255,.2);' : 'background: {{ c_bg }}1f; color: {{ c_bg }};'">
+              {% include "impose/_category_icon.html" with icon=c_icon cls="h-4 w-4" %}
+            </span>
+            <span class="max-w-full truncate font-semibold">{{ c_name|default:'Other' }}</span>
+            <span class="tabular-nums opacity-70">{{ c_sizes|length }}</span>
           </button>
         {% endfor %}
+
       </div>
     </div>
+  </div>
 
-    {# ── Scrollable content ── #}
-    <div class="flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-8">
+  {# ── Scrollable cards grid ── #}
+  <div class="flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-6 bg-base-100">
     <div class="max-w-7xl">
       <div class="hidden md:block mb-6">
         <p class="text-base-content/60 text-sm">
@@ -141,8 +141,7 @@
         {% endfor %}
       </div>
     </div>
-    </div><!-- /scrollable content -->
-  </div><!-- /right -->
+  </div><!-- /scrollable content -->
 
   {% else %}
   <div class="flex-1 flex items-center justify-center">
