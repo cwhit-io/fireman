@@ -85,11 +85,11 @@ class PrintSize(models.Model):
 
     @property
     def preview_box(self):
-        """(width, height) in px for a shape preview whose longest side is 56px."""
+        """(width, height) in px for a shape preview whose longest side is 36px."""
         w, h = float(self.width), float(self.height)
         if w <= 0 or h <= 0:
-            return (56, 56)
-        scale = 56 / max(w, h)
+            return (36, 36)
+        scale = 36 / max(w, h)
         return (max(1, round(w * scale)), max(1, round(h * scale)))
 
     @property
