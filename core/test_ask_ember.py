@@ -10,10 +10,11 @@ MAILBOX = "term_fireman"
 
 
 @pytest.fixture(autouse=True)
-def configure_ember(settings):
+def configure_ember(settings, monkeypatch):
     settings.ASK_EMBER_ORCA_BOT_ID = "ember"
     settings.ASK_EMBER_ORCA_CLI = "/opt/orca/bin/orca"
     settings.ASK_EMBER_ORCA_MAILBOX = MAILBOX
+    monkeypatch.setattr("core.ask_ember.ensure_mailbox", lambda: MAILBOX)
 
 
 def test_requires_login(client):
@@ -147,7 +148,81 @@ def test_question_includes_the_page(client, user):
         )
     body = orca.call_args.kwargs["body"]
     assert "Fireman section: Print Jobs" in body
+    assert "reimpose" in body
     assert body.endswith("Why is this blurry?")
+
+
+@pytest.mark.django_db
+def test_open_job_is_described_and_hidden_from_other_staff(
+    client, user, django_user_model
+):
+    from apps.jobs.models import PrintJob
+
+    job = PrintJob.objects.create(name="Bulletin.pdf", owner=user, page_count=4)
+    other = django_user_model.objects.create_user(username="someone-else")
+    hidden = PrintJob.objects.create(name="Secret.pdf", owner=other)
+    client.force_login(user)
+    with patch("core.ask_ember.orca") as orca:
+        orca.return_value = {
+            "message": {
+                "id": "msg_first",
+                "to_handle": "orca_session_id:staff-chat",
+                "from_handle": MAILBOX,
+            }
+        }
+        client.post(
+            reverse("core:ask_ember"),
+            {
+                "question": "Reimpose this as a postcard.",
+                "page_path": reverse("jobs:detail", args=[job.pk]),
+                "page_heading": "Bulletin.pdf",
+            },
+        )
+        body = orca.call_args.kwargs["body"]
+        assert f"job_id: {job.pk}" in body
+        assert "Bulletin.pdf" in body
+        assert "pages: 4" in body
+        AskEmberConversation.objects.filter(user=user).update(
+            pending_id="", pending_since=None
+        )
+        client.post(
+            reverse("core:ask_ember"),
+            {
+                "question": "What is this?",
+                "page_path": reverse("jobs:detail", args=[hidden.pk]),
+            },
+        )
+        assert "Secret.pdf" not in orca.call_args.kwargs["body"]
+
+
+@pytest.mark.django_db
+def test_reload_mark_reloads_the_page_and_is_not_shown(client, user):
+    url = reverse("core:ask_ember")
+    client.force_login(user)
+    AskEmberConversation.objects.create(
+        user=user,
+        chat_id="staff-chat",
+        pending_id="msg_first",
+        pending_since=timezone.now(),
+    )
+    with patch("core.ask_ember.orca") as orca:
+        orca.return_value = {
+            "messages": [
+                {
+                    "thread_id": "msg_first",
+                    "from_handle": "orca_session_id:staff-chat",
+                    "to_handle": MAILBOX,
+                    "type": "status",
+                    "body": "Reimposed the bulletin.\n[[reload]]",
+                }
+            ]
+        }
+        data = client.get(url).json()
+    assert data["reload"] is True
+    assert data["messages"][-1] == {
+        "role": "ember",
+        "text": "Reimposed the bulletin.",
+    }
 
 
 @pytest.mark.django_db
