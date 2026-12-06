@@ -42,7 +42,13 @@ class ShortLink(models.Model):
         ordering = ["-created_at"]
 
     def __str__(self):
-        return self.short_url
+        return self.public_url
+
+    @property
+    def public_url(self) -> str:
+        from .zipline import public_short_url
+
+        return public_short_url(self.short_url)
 
 
 class AskEmberConversation(models.Model):
