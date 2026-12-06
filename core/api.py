@@ -3,7 +3,7 @@ from ninja.errors import HttpError
 
 from .forms import ShortLinkForm
 from .models import ShortLink
-from .zipline import ZiplineError, configured, create_short_link
+from .zipline import ZiplineError, configured, create_short_link, public_short_url
 
 router = Router(tags=["links"])
 
@@ -46,7 +46,7 @@ def create_link_api(request, payload: ShortLinkIn):
         code=created.get("code") or "",
         vanity=created.get("vanity") or "",
         destination=form.cleaned_data["destination"],
-        short_url=created["url"],
+        short_url=public_short_url(created["url"]),
         note=form.cleaned_data["note"],
         views=int(created.get("views") or 0),
         created_by=None,

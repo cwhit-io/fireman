@@ -15,6 +15,25 @@ def signed_in(client, django_user_model):
     return client
 
 
+def test_storage_host_is_shown_as_the_public_short_link(
+    signed_in, monkeypatch, settings
+):
+    settings.ZIPLINE_URL = "https://bhm.li"
+    monkeypatch.setattr("core.zipline.configured", lambda: False)
+    ShortLink.objects.create(
+        zipline_id="card1",
+        code="card",
+        destination="https://example.org/flyer",
+        short_url="https://b2-storage.bhm.li/card",
+    )
+
+    body = signed_in.get(reverse("short_links")).content.decode()
+
+    assert "https://bhm.li/card" in body
+    assert "b2-storage.bhm.li" not in body
+    assert "data=https%3A//bhm.li/card" in body
+
+
 def test_saved_links_show_qr_preview_and_large_modal(signed_in, monkeypatch):
     monkeypatch.setattr("core.zipline.configured", lambda: False)
     ShortLink.objects.create(
