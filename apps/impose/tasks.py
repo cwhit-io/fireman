@@ -32,7 +32,7 @@ def impose_job_task(job_id: str, template_id: int | None = None) -> None:
         return
 
     job.status = PrintJob.Status.PROCESSING
-    job.save(update_fields=["status"])
+    job.save(update_fields=["status", "updated_at"])
 
     try:
         with job.file.open("rb") as fh:
@@ -60,7 +60,7 @@ def impose_job_task(job_id: str, template_id: int | None = None) -> None:
         fname = f"{stem}{barcode_suffix}_imposed.pdf"
         job.imposed_file.save(fname, ContentFile(output_buf.read()), save=False)
         job.status = PrintJob.Status.IMPOSED
-        job.save(update_fields=["imposed_file", "status"])
+        job.save(update_fields=["imposed_file", "status", "updated_at"])
     except Exception as exc:
         logger.exception("Imposition failed for job %s: %s", job_id, exc)
         job.status = PrintJob.Status.ERROR

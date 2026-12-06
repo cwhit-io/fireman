@@ -425,6 +425,9 @@ class JobPreviewView(LoginRequiredMixin, View):
             filename=f"preview_{job.name}",
             content_type="application/pdf",
         )
+        # The imposed path stays the same across a reimpose, so the browser
+        # must not reuse the previous PDF after the page reloads.
+        response["Cache-Control"] = "private, no-store"
         return response
 
 

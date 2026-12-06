@@ -149,6 +149,8 @@ def test_question_includes_the_page(client, user):
     body = orca.call_args.kwargs["body"]
     assert "Fireman section: Print Jobs" in body
     assert "reimpose" in body
+    assert "[[job:" in body
+    assert "fireman_upload" in body
     assert body.endswith("Why is this blurry?")
 
 
@@ -223,6 +225,114 @@ def test_reload_mark_reloads_the_page_and_is_not_shown(client, user):
         "role": "ember",
         "text": "Reimposed the bulletin.",
     }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Reimposed the bulletin.\\n[[reload]]",
+        "Reimposed the bulletin. [[reload]]",
+    ],
+)
+def test_reload_mark_is_hidden_when_it_is_not_its_own_line(client, user, body):
+    url = reverse("core:ask_ember")
+    client.force_login(user)
+    AskEmberConversation.objects.create(
+        user=user,
+        chat_id="staff-chat",
+        pending_id="msg_first",
+        pending_since=timezone.now(),
+    )
+    with patch("core.ask_ember.orca") as orca:
+        orca.return_value = {
+            "messages": [
+                {
+                    "thread_id": "msg_first",
+                    "from_handle": "orca_session_id:staff-chat",
+                    "to_handle": MAILBOX,
+                    "type": "status",
+                    "body": body,
+                }
+            ]
+        }
+        data = client.get(url).json()
+    assert data["reload"] is True
+    assert "[[reload]]" not in data["messages"][-1]["text"]
+    assert data["messages"][-1]["text"] == "Reimposed the bulletin."
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "body_template",
+    [
+        "Uploaded the fixed poster.\n[[job:{job_id}]]",
+        "Uploaded the fixed poster.\\n[[job:{job_id}]]",
+        "Uploaded the fixed poster. [[job:{job_id}]]\n[[reload]]",
+    ],
+)
+def test_new_job_marker_opens_that_job(client, user, body_template):
+    from apps.jobs.models import PrintJob
+
+    job = PrintJob.objects.create(name="Fixed poster.pdf", owner=user)
+    url = reverse("core:ask_ember")
+    client.force_login(user)
+    AskEmberConversation.objects.create(
+        user=user,
+        chat_id="staff-chat",
+        pending_id="msg_first",
+        pending_since=timezone.now(),
+    )
+    with patch("core.ask_ember.orca") as orca:
+        orca.return_value = {
+            "messages": [
+                {
+                    "thread_id": "msg_first",
+                    "from_handle": "orca_session_id:staff-chat",
+                    "to_handle": MAILBOX,
+                    "type": "status",
+                    "body": body_template.format(job_id=job.pk),
+                }
+            ]
+        }
+        data = client.get(url).json()
+    assert data["open"] == reverse("jobs:detail", args=[job.pk])
+    assert "reload" not in data
+    assert "[[job:" not in data["messages"][-1]["text"]
+    assert data["messages"][-1]["text"] == "Uploaded the fixed poster."
+
+
+@pytest.mark.django_db
+def test_new_job_marker_does_not_open_someone_elses_job(client, user, django_user_model):
+    from apps.jobs.models import PrintJob
+
+    other = django_user_model.objects.create_user(username="someone-else")
+    hidden = PrintJob.objects.create(name="Secret.pdf", owner=other)
+    url = reverse("core:ask_ember")
+    client.force_login(user)
+    AskEmberConversation.objects.create(
+        user=user,
+        chat_id="staff-chat",
+        pending_id="msg_first",
+        pending_since=timezone.now(),
+    )
+    with patch("core.ask_ember.orca") as orca:
+        orca.return_value = {
+            "messages": [
+                {
+                    "thread_id": "msg_first",
+                    "from_handle": "orca_session_id:staff-chat",
+                    "to_handle": MAILBOX,
+                    "type": "status",
+                    "body": f"Uploaded it.\n[[job:{hidden.pk}]]",
+                }
+            ]
+        }
+        data = client.get(url).json()
+    assert "open" not in data
+    assert "reload" not in data
+    assert "Secret" not in data["messages"][-1]["text"]
+    assert data["messages"][-1]["text"] == "Uploaded it."
 
 
 @pytest.mark.django_db

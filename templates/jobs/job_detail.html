@@ -255,7 +255,7 @@
 
   {# ── PDF Preview ── #}
   {% if job.imposed_file %}
-  <div class="card card-bordered shadow mb-6 overflow-hidden" x-data="pdfPreview('{% url 'jobs:preview' job.pk %}')" @preview-next.window="nextPage()" @preview-prev.window="prevPage()" x-init="init()">
+  <div class="card card-bordered shadow mb-6 overflow-hidden" x-data="pdfPreview('{% url 'jobs:preview' job.pk %}?v={{ job.updated_at|date:'U' }}')" @preview-next.window="nextPage()" @preview-prev.window="prevPage()" x-init="init()">
 
     <div class="bg-base-200 border-b border-base-300 px-5 py-3 flex items-center gap-2">
       <span class="text-xl">🔍</span>
