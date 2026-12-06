@@ -344,3 +344,64 @@ def test_section_suggestions_follow_the_page(client, user):
     assert response.context["ask_ember_section"] == "Print Jobs"
     assert b"data-ask-ember-open" in response.content
     assert b"ember-avatar.webp" in response.content
+    assert b'id="ask-ember-new"' in response.content
+
+
+@pytest.mark.django_db
+def test_new_chat_clears_the_transcript_and_the_orca_thread(client, user):
+    url = reverse("core:ask_ember")
+    client.force_login(user)
+    AskEmberConversation.objects.create(
+        user=user,
+        chat_id="staff-chat",
+        messages=[
+            {"role": "staff", "text": "Old question"},
+            {"role": "ember", "text": "Old answer"},
+        ],
+        pending_id="msg_first",
+        pending_since=timezone.now(),
+    )
+
+    with patch("core.ask_ember.orca") as orca:
+        cleared = client.post(url, {"new_chat": "1"})
+        orca.assert_not_called()
+    assert cleared.status_code == 200
+    assert cleared.json() == {"messages": [], "pending": False}
+    chat = AskEmberConversation.objects.get(user=user)
+    assert chat.chat_id == ""
+    assert chat.messages == []
+    assert chat.pending_id == ""
+    assert chat.pending_since is None
+
+    # A reply that belonged to the old thread must not reappear.
+    with patch("core.ask_ember.orca") as orca:
+        orca.return_value = {
+            "messages": [
+                {
+                    "thread_id": "msg_first",
+                    "from_handle": "orca_session_id:staff-chat",
+                    "to_handle": MAILBOX,
+                    "type": "status",
+                    "body": "This answer is for the old chat.",
+                }
+            ]
+        }
+        assert client.get(url).json() == {"messages": [], "pending": False}
+        orca.assert_not_called()
+
+        orca.return_value = {
+            "message": {
+                "id": "msg_second",
+                "to_handle": "orca_session_id:fresh-chat",
+                "from_handle": MAILBOX,
+            }
+        }
+        assert (
+            client.post(url, {"question": "What paper for posters?"}).status_code == 200
+        )
+        arguments = orca.call_args.args
+        assert arguments[arguments.index("--chat") + 1] == "new"
+
+
+def test_new_chat_requires_login(client):
+    assert client.post(reverse("core:ask_ember"), {"new_chat": "1"}).status_code == 401
