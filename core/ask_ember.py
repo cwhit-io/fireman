@@ -289,6 +289,18 @@ def job_page(user, job_id):
     return reverse("jobs:detail", args=[job.pk])
 
 
+def start_new(conversation):
+    """Drop the transcript and the Orca chat so the next question starts fresh."""
+    AskEmberConversation.objects.filter(pk=conversation.pk).update(
+        chat_id="",
+        messages=[],
+        pending_id="",
+        pending_since=None,
+    )
+    conversation.refresh_from_db()
+    return snapshot(conversation)
+
+
 def snapshot(conversation, reload=False, open_path=""):
     payload = {
         "messages": conversation.messages,
@@ -446,6 +458,10 @@ def conversation(request):
         return JsonResponse({"error": "Sign in to Ask Ember."}, status=401)
     if not is_configured():
         return JsonResponse({"error": "Ask Ember is unavailable."}, status=503)
+    # Clearing the transcript is local. A down mailbox must not trap a stuck chat.
+    if request.method == "POST" and request.POST.get("new_chat") == "1":
+        chat, _ = AskEmberConversation.objects.get_or_create(user=request.user)
+        return start_new(chat)
     try:
         ensure_mailbox()
     except OrcaUnavailable:

@@ -10,11 +10,13 @@
   const status = document.getElementById("ask-ember-status");
   const pageLabel = document.getElementById("ask-ember-page");
   const send = form.querySelector('button[type="submit"]');
+  const newer = document.getElementById("ask-ember-new");
   const avatar = dialog.querySelector("header img").src;
   const OPEN_KEY = "askEmberOpen";
   let timer;
   let displayedMessages;
   let busy = false;
+  let requestId = 0;
   let returnFocus = launcher;
 
   // What Ember is told about this page: the server maps the path to its own route name.
@@ -77,8 +79,10 @@
 
   async function refresh(body) {
     if (busy) return;
+    const id = ++requestId;
     busy = true;
     send.disabled = true;
+    newer.disabled = true;
     clearTimeout(timer);
     let poll = false;
     try {
@@ -86,6 +90,7 @@
       const response = await fetch(form.action, options);
       const isJson = response.headers.get("content-type")?.includes("application/json");
       const data = isJson ? await response.json() : null;
+      if (id !== requestId) return;
       if (!response.ok || !data) {
         status.textContent = data?.error || "Ember is unavailable right now. Reload if your session has expired.";
         poll = !body && response.status >= 500;
@@ -111,13 +116,56 @@
       setTyping(data.pending);
       poll = data.pending;
     } catch {
+      if (id !== requestId) return;
       status.textContent = "Could not reach Ember. Try again shortly.";
       poll = !body;
     } finally {
-      busy = false;
-      send.disabled = poll;
-      if (!poll) setTyping(false);
-      if (poll && dialog.open) timer = setTimeout(() => refresh(), 4000);
+      if (id === requestId) {
+        busy = false;
+        send.disabled = poll;
+        newer.disabled = false;
+        if (!poll) setTyping(false);
+        if (poll && dialog.open) timer = setTimeout(() => refresh(), 4000);
+      }
+    }
+  }
+
+  async function startNew() {
+    const hasMessages = history.childElementCount > 0;
+    if (hasMessages && !window.confirm("Start a new chat? This conversation will be cleared.")) return;
+    const id = ++requestId;
+    busy = true;
+    send.disabled = true;
+    newer.disabled = true;
+    clearTimeout(timer);
+    setTyping(false);
+    try {
+      const body = new FormData();
+      body.set("csrfmiddlewaretoken", form.elements.csrfmiddlewaretoken.value);
+      body.set("new_chat", "1");
+      const response = await fetch(form.action, { method: "POST", body });
+      const isJson = response.headers.get("content-type")?.includes("application/json");
+      const data = isJson ? await response.json() : null;
+      if (id !== requestId) return;
+      if (!response.ok || !data) {
+        status.textContent = data?.error || "Could not start a new chat. Try again shortly.";
+        return;
+      }
+      render(data.messages);
+      question.value = "";
+      resize();
+      status.textContent = "";
+      question.focus();
+    } catch {
+      if (id !== requestId) return;
+      status.textContent = "Could not start a new chat. Try again shortly.";
+    } finally {
+      if (id === requestId) {
+        busy = false;
+        send.disabled = false;
+        newer.disabled = false;
+        setTyping(false);
+      }
     }
   }
 
@@ -163,6 +211,7 @@
     open(trigger);
   });
   document.getElementById("ask-ember-close").addEventListener("click", close);
+  newer.addEventListener("click", startNew);
   dialog.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       event.preventDefault();
