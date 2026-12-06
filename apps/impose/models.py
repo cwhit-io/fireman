@@ -4,6 +4,15 @@ from django.db import models
 POINTS_PER_INCH = 72.0
 
 
+def shape_preview_box(width, height, longest=36):
+    """Pixel box whose longest side is `longest`, keeping the real proportions."""
+    w, h = float(width), float(height)
+    if w <= 0 or h <= 0:
+        return (longest, longest)
+    scale = longest / max(w, h)
+    return (max(1, round(w * scale)), max(1, round(h * scale)))
+
+
 class ProductCategory(models.Model):
     """Lookup table for product categories (e.g. Bookmarks, Postcards, Business Cards)."""
 
@@ -86,11 +95,7 @@ class PrintSize(models.Model):
     @property
     def preview_box(self):
         """(width, height) in px for a shape preview whose longest side is 36px."""
-        w, h = float(self.width), float(self.height)
-        if w <= 0 or h <= 0:
-            return (36, 36)
-        scale = 36 / max(w, h)
-        return (max(1, round(w * scale)), max(1, round(h * scale)))
+        return shape_preview_box(self.width, self.height)
 
     @property
     def width_in(self):
@@ -242,6 +247,17 @@ class ImpositionTemplate(models.Model):
     @property
     def cut_height_in(self):
         return self._to_in(self.cut_height)
+
+    @property
+    def preview_box(self):
+        """Shape icon in the same proportions as the finished cut size."""
+        if self.cut_size is not None:
+            return self.cut_size.preview_box
+        if self.cut_width and self.cut_height:
+            return shape_preview_box(self.cut_width, self.cut_height)
+        if self.sheet_width and self.sheet_height:
+            return shape_preview_box(self.sheet_width, self.sheet_height)
+        return (36, 36)
 
     @property
     def picker_label(self):
