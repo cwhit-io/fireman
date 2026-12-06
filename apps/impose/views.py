@@ -86,7 +86,12 @@ def print_templates(request):
     return render(
         request,
         "impose/print_templates.html",
-        {"groups": sorted_groups, "total_count": total_count},
+        {
+            "groups": sorted_groups,
+            "total_count": total_count,
+            # All + one card per category, laid out in two rows (as on the upload page).
+            "category_columns": max(1, (len(sorted_groups) + 2) // 2),
+        },
     )
 
 
