@@ -303,7 +303,9 @@ def test_new_job_marker_opens_that_job(client, user, body_template):
 
 
 @pytest.mark.django_db
-def test_new_job_marker_does_not_open_someone_elses_job(client, user, django_user_model):
+def test_new_job_marker_does_not_open_someone_elses_job(
+    client, user, django_user_model
+):
     from apps.jobs.models import PrintJob
 
     other = django_user_model.objects.create_user(username="someone-else")
