@@ -115,6 +115,9 @@ class TestJobUploadView:
         assert "5.5 × 8.5 in" in body
         assert "Half Page" in body
         assert "Sign Holder" in body
+        assert 'class="tpl-shape"' in body
+        # 5.5 × 8.5 in (396 × 612 pt) keeps its proportions inside a 36px box.
+        assert "width: 23px; height: 36px;" in body
         assert f'data-category="{postcards.pk}"' in body
         assert f'value="{half.pk}"' in body
 
