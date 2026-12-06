@@ -67,6 +67,6 @@ def test_print_templates_page_shows_category_icons_and_counts(client):
         size_type__in=[PrintSize.SizeType.CUT, PrintSize.SizeType.BOTH],
         is_published=True,
     ).count()
-    assert f'<span class="text-xs tabular-nums opacity-70">{total}</span>' in body
+    assert f'<span class="tabular-nums opacity-70">{total}</span>' in body
     # Shape preview is sized to the real proportions (4x6 portrait -> 37x56).
     assert "width: 37px; height: 56px;" in body
