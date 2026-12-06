@@ -25,19 +25,19 @@ def test_category_icon_keyword_match(name, icon):
     assert _category_icon(name) == icon
 
 
-def test_preview_box_keeps_proportions_within_56px():
+def test_preview_box_keeps_proportions_within_36px():
     landscape = PrintSize(name="L", width=Decimal("252"), height=Decimal("144"))
-    assert landscape.preview_box == (56, 32)
+    assert landscape.preview_box == (36, 21)
 
     portrait = PrintSize(name="P", width=Decimal("144"), height=Decimal("252"))
-    assert portrait.preview_box == (32, 56)
+    assert portrait.preview_box == (21, 36)
 
     degenerate = PrintSize(name="D", width=Decimal("0"), height=Decimal("0"))
-    assert degenerate.preview_box == (56, 56)
+    assert degenerate.preview_box == (36, 36)
 
 
 @pytest.mark.django_db
-def test_print_templates_page_shows_category_icons_and_counts(client):
+def test_print_templates_page_is_a_grouped_list_with_icons_and_counts(client):
     postcards = ProductCategory.objects.create(name="Postcard")
     bookmarks = ProductCategory.objects.create(name="Bookmark")
     PrintSize.objects.create(
@@ -59,14 +59,18 @@ def test_print_templates_page_shows_category_icons_and_counts(client):
 
     assert response.status_code == 200
     body = response.content.decode()
-    # Both categories get their icon in the sidebar and in the card headers.
-    assert body.count('d="M21.75 6.75v10.5') >= 2  # postcard icon path
-    assert body.count('d="M17.593 3.322c1.1.128') >= 2  # bookmark icon path
-    # Total count shown on the "All" button (migrations seed sizes too, so ask the DB).
+    # Each category heading carries its icon.
+    assert body.count('d="M21.75 6.75v10.5') >= 1  # postcard icon path
+    assert body.count('d="M17.593 3.322c1.1.128') >= 1  # bookmark icon path
+    # Total count shown on the "All" pill (migrations seed sizes too, so ask the DB).
     total = PrintSize.objects.filter(
         size_type__in=[PrintSize.SizeType.CUT, PrintSize.SizeType.BOTH],
         is_published=True,
     ).count()
-    assert f'<span class="tabular-nums opacity-70">{total}</span>' in body
-    # Shape preview is sized to the real proportions (4x6 portrait -> 37x56).
-    assert "width: 37px; height: 56px;" in body
+    assert f"All<small>{total}</small>" in body
+    assert "Postcard<small>1</small>" in body
+    # Shape preview is sized to the real proportions (4x6 portrait -> 24x36).
+    assert "width: 24px; height: 36px;" in body
+    # Search text covers name, category, and size so the box can filter rows.
+    assert 'data-search="4x6 postcard postcard 4 × 6 in"' in body
+    assert 'id="template-search"' in body

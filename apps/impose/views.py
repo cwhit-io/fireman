@@ -13,18 +13,6 @@ from reportlab.pdfgen import canvas as rl_canvas
 
 from .models import POINTS_PER_INCH, ImpositionTemplate, PrintSize, ProductCategory
 
-# Muted background colours cycled per category
-_GROUP_COLORS = [
-    "#4d8ccd",  # Soft Blue — Trustworthy and calm (primary)
-    "#ff6b6b",  # Coral — Warmth and urgency (secondary)
-    "#3ecf8e",  # Muted Mint Green — Success and confirmation (accent)
-    "#eaa63b",  # Muted Orange — Warm warning (for alerts)
-    "#305780",  # Darker Blue — Reliable alternative (for depth)
-    "#af2b1d",  # Muted Red — Clear error indication (emergency)
-    "#7c1e14",  # Dark Coral — Stronger secondary focus (hover state)
-    "#a88d22",  # Muted Amber — Friendly warmth (for highlights)
-]
-
 # Icon shown for a product category, matched by keyword against the category
 # name (case-insensitive, first match wins). Anything unmatched gets "default".
 _CATEGORY_ICON_KEYWORDS = (
@@ -71,27 +59,14 @@ def print_templates(request):
     if None in groups:
         named.append((None, groups[None]))
 
-    # Attach a background colour and icon to each group
-    sorted_groups = [
-        (
-            name,
-            sizes,
-            _GROUP_COLORS[i % len(_GROUP_COLORS)],
-            _category_icon(name),
-        )
-        for i, (name, sizes) in enumerate(named)
-    ]
-    total_count = sum(len(sizes) for _, sizes, _, _ in sorted_groups)
+    # Attach an icon to each group
+    sorted_groups = [(name, sizes, _category_icon(name)) for name, sizes in named]
+    total_count = sum(len(sizes) for _, sizes, _ in sorted_groups)
 
     return render(
         request,
         "impose/print_templates.html",
-        {
-            "groups": sorted_groups,
-            "total_count": total_count,
-            # All + one card per category, laid out in two rows (as on the upload page).
-            "category_columns": max(1, (len(sorted_groups) + 2) // 2),
-        },
+        {"groups": sorted_groups, "total_count": total_count},
     )
 
 
