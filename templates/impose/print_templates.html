@@ -7,141 +7,174 @@
 {% block main_class %}overflow-hidden{% endblock %}
 
 {% block content %}
-<div class="flex flex-col overflow-hidden" style="height:100dvh" x-data="{ selectedCategory: 'All' }">
+<style>
+  /* Templates page: a compact grouped list. Colours come from the theme tokens so
+     light and dark both work. */
+  .tpl-pills { display: flex; gap: 0.375rem; overflow-x: auto; padding-bottom: 0.25rem; }
+  .tpl-pill {
+    flex: none; cursor: pointer; font-size: 0.8125rem; font-weight: 500;
+    padding: 0.375rem 0.75rem; border-radius: 999px;
+    border: 1px solid var(--color-base-300); color: var(--color-base-content);
+    background: transparent; transition: border-color 0.15s;
+  }
+  .tpl-pill:hover { border-color: var(--color-primary); }
+  .tpl-pill:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+  .tpl-pill small { margin-left: 0.25rem; font-size: 0.75rem; opacity: 0.6; font-variant-numeric: tabular-nums; }
+  .tpl-pill[aria-pressed="true"] {
+    background: var(--color-primary); border-color: var(--color-primary); color: var(--color-primary-content);
+  }
+  .tpl-pill[aria-pressed="true"] small { opacity: 0.85; }
+
+  .tpl-heading {
+    display: flex; align-items: center; gap: 0.5rem; margin: 1.5rem 0 0.25rem;
+    font-size: 0.75rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+    color: color-mix(in oklab, var(--color-base-content) 55%, transparent);
+  }
+  .tpl-heading em { font-style: normal; opacity: 0.7; font-variant-numeric: tabular-nums; }
+  .tpl-rows { border-top: 1px solid var(--color-base-300); }
+  .tpl-row {
+    display: grid; grid-template-columns: 3rem minmax(0, 1fr) auto; align-items: center; gap: 0.875rem;
+    padding: 0.625rem 0.25rem; border-bottom: 1px solid var(--color-base-300);
+  }
+  .tpl-shape {
+    width: 2.75rem; height: 2.75rem; display: grid; place-items: center;
+    border-radius: 0.5rem; background: var(--color-base-200);
+  }
+  .tpl-shape i {
+    display: block; border: 1.5px solid var(--color-primary); border-radius: 2px;
+    background: color-mix(in oklab, var(--color-primary) 14%, transparent);
+  }
+  .tpl-actions { display: flex; gap: 0.5rem; align-items: center; }
+  @media (max-width: 560px) {
+    .tpl-row { grid-template-columns: 2.75rem minmax(0, 1fr); }
+    .tpl-actions { grid-column: 1 / -1; }
+    .tpl-actions > * { flex: 1; }
+    .tpl-actions .btn { width: 100%; }
+  }
+</style>
+
+<div class="flex flex-col overflow-hidden" style="height:100dvh"
+     x-data="{
+       cat: 'All',
+       q: '',
+       rows: [],
+       init() {
+         this.rows = Array.from(this.$root.querySelectorAll('[data-row]')).map(el => ({ cat: el.dataset.cat, text: el.dataset.search }));
+       },
+       show(cat, text) {
+         const q = this.q.trim().toLowerCase();
+         return (this.cat === 'All' || this.cat === cat) && (!q || text.includes(q));
+       },
+       count(cat) { return this.rows.filter(r => r.cat === cat && this.show(r.cat, r.text)).length; },
+       total() { return this.rows.filter(r => this.show(r.cat, r.text)).length; }
+     }">
 
   {% if groups %}
 
-  {# ── Header: title and horizontal category cards (like the upload page) ── #}
-  <div class="flex-none border-b border-base-300 bg-base-100 px-4 pt-5 pb-4 md:px-6 md:pt-8">
-    <div class="max-w-7xl">
-      <h1 class="text-2xl md:text-3xl font-extrabold tracking-tight mb-4">Templates</h1>
+  {# ── Header: title, search, and one line of category pills ── #}
+  <div class="flex-none border-b border-base-300 bg-base-100 px-4 pt-5 pb-3 md:px-6 md:pt-8">
+    <div class="max-w-5xl">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <h1 class="text-2xl md:text-3xl font-extrabold tracking-tight">Templates</h1>
+        <label class="relative w-full sm:w-64" for="template-search">
+          <span class="sr-only">Search templates</span>
+          <svg xmlns="http://www.w3.org/2000/svg" class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-base-content/50" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z"/>
+          </svg>
+          <input id="template-search" type="search" x-model="q" placeholder="Search templates" autocomplete="off"
+                 class="input input-bordered input-sm w-full pl-9">
+        </label>
+      </div>
 
-      <style>
-        .tpl-category-grid {
-          display: grid;
-          gap: 0.5rem;
-          grid-template-rows: repeat(2, auto);
-          grid-auto-flow: column;
-          grid-auto-columns: minmax(7.5rem, 1fr);
-          overflow-x: auto;
-          padding-bottom: 0.25rem;
-        }
-        @media (min-width: 768px) {
-          .tpl-category-grid {
-            grid-auto-flow: row;
-            grid-auto-columns: auto;
-            grid-template-rows: none;
-            grid-template-columns: repeat(var(--cat-cols), minmax(0, 1fr));
-            overflow-x: visible;
-          }
-        }
-      </style>
-      <div class="tpl-category-grid" style="--cat-cols: {{ category_columns }};">
-
-        <button type="button" @click="selectedCategory='All'"
-                class="flex min-w-0 flex-col items-center gap-1 rounded-lg border px-2 py-2 text-center text-xs transition-colors hover:border-primary"
-                :class="selectedCategory==='All' ? 'border-transparent bg-primary text-primary-content shadow-sm' : 'border-base-300 bg-base-100 text-base-content'">
-          <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg" :class="selectedCategory==='All' ? 'bg-white/20' : 'bg-base-200'">
-            {% include "impose/_category_icon.html" with icon="default" cls="h-4 w-4" %}
-          </span>
-          <span class="max-w-full truncate font-semibold">All templates</span>
-          <span class="tabular-nums opacity-70">{{ total_count }}</span>
-        </button>
-
-        {% for c_name, c_sizes, c_bg, c_icon in groups %}
-          <button type="button"
-                  @click="selectedCategory='{{ c_name|default:'Other'|escapejs }}'"
-                  class="flex min-w-0 flex-col items-center gap-1 rounded-lg border px-2 py-2 text-center text-xs transition-colors hover:border-primary"
-                  :class="selectedCategory==='{{ c_name|default:'Other'|escapejs }}' ? 'border-transparent text-white shadow-sm' : 'border-base-300 bg-base-100 text-base-content'"
-                  :style="selectedCategory==='{{ c_name|default:'Other'|escapejs }}' ? 'background: {{ c_bg }};' : ''">
-            <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-                  :style="selectedCategory==='{{ c_name|default:'Other'|escapejs }}' ? 'background: rgba(255,255,255,.2);' : 'background: {{ c_bg }}1f; color: {{ c_bg }};'">
-              {% include "impose/_category_icon.html" with icon=c_icon cls="h-4 w-4" %}
-            </span>
-            <span class="max-w-full truncate font-semibold">{{ c_name|default:'Other' }}</span>
-            <span class="tabular-nums opacity-70">{{ c_sizes|length }}</span>
-          </button>
+      <div class="tpl-pills">
+        <button type="button" class="tpl-pill" @click="cat = 'All'" :aria-pressed="cat === 'All'">All<small>{{ total_count }}</small></button>
+        {% for c_name, c_sizes, c_icon in groups %}
+          <button type="button" class="tpl-pill"
+                  @click="cat = '{{ c_name|default:'Other'|escapejs }}'"
+                  :aria-pressed="cat === '{{ c_name|default:'Other'|escapejs }}'">{{ c_name|default:'Other' }}<small>{{ c_sizes|length }}</small></button>
         {% endfor %}
-
       </div>
     </div>
   </div>
 
-  {# ── Scrollable cards grid ── #}
-  <div class="flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-6 bg-base-100">
-    <div class="max-w-7xl">
-      <div class="hidden md:block mb-6">
-        <p class="text-base-content/60 text-sm">
-          Download a Canva template to design your artwork at the correct size.
-          All templates are set up with bleed and safe-zone guides already in place.
-        </p>
-      </div>
+  {# ── Scrollable list ── #}
+  <div class="flex-1 overflow-y-auto px-4 pb-8 pt-4 md:px-6 bg-base-100">
+    <div class="max-w-5xl">
+      <p class="hidden md:block text-base-content/60 text-sm">
+        Download a Canva template to design your artwork at the correct size.
+        All templates are set up with bleed and safe-zone guides already in place.
+      </p>
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {% for category_name, sizes, bg_color, cat_icon in groups %}
-          {% for size in sizes %}
-            <div data-cat="{{ category_name|default:'Other' }}" x-show="selectedCategory==='All' || selectedCategory===$el.dataset.cat" x-cloak class="group flex flex-col rounded-xl border border-base-300 bg-base-100 shadow-sm hover:shadow-md hover:border-primary/30 transition-all duration-150 min-h-[92px] overflow-hidden">
+      {% for category_name, sizes, cat_icon in groups %}
+        <section x-show="count('{{ category_name|default:'Other'|escapejs }}') > 0" x-cloak>
+          <h2 class="tpl-heading" x-show="cat === 'All'">
+            {% include "impose/_category_icon.html" with icon=cat_icon cls="h-4 w-4" %}
+            {{ category_name|default:'Other' }}
+            <em x-text="count('{{ category_name|default:'Other'|escapejs }}')">{{ sizes|length }}</em>
+          </h2>
 
-              {# colored top accent #}
-              <div style="background: {{ bg_color }}; height:6px;"></div>
+          <div class="tpl-rows">
+            {% for size in sizes %}
+              <div class="tpl-row" data-row
+                   data-cat="{{ category_name|default:'Other' }}"
+                   data-search="{{ size.name|lower }} {{ category_name|default:'Other'|lower }} {{ size.label }}"
+                   x-show="show($el.dataset.cat, $el.dataset.search)">
 
-              {# header: category icon, name and size, plus a shape preview at true proportions #}
-              <div class="flex items-center gap-3 p-4 pb-0">
-                <span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-white shadow-sm" style="background: {{ bg_color }};">
-                  {% include "impose/_category_icon.html" with icon=cat_icon cls="h-6 w-6" %}
-                </span>
-                <div class="min-w-0 flex-1">
-                  <p class="text-xs font-semibold uppercase tracking-wide truncate" style="color: {{ bg_color }};">{{ category_name|default:'Other' }}</p>
-                  <p class="text-base font-semibold leading-snug truncate">{{ size.name }}</p>
-                  <p class="text-sm text-base-content/60 truncate">{{ size.label }}</p>
+                <div class="tpl-shape" aria-hidden="true" title="Shape at actual proportions">
+                  <i style="width: {{ size.preview_box.0 }}px; height: {{ size.preview_box.1 }}px;"></i>
                 </div>
-                <div class="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-base-200" aria-hidden="true" title="Shape at actual proportions">
-                  <span class="block rounded-[3px] border-2" style="width: {{ size.preview_box.0 }}px; height: {{ size.preview_box.1 }}px; border-color: {{ bg_color }}; background: {{ bg_color }}26;"></span>
+
+                <div class="min-w-0">
+                  <p class="font-semibold leading-snug break-words">{{ size.name }}</p>
+                  <p class="text-sm text-base-content/60 tabular-nums">{{ size.label }}</p>
+                </div>
+
+                <div class="tpl-actions">
+                  {% if size.canva_template_url %}
+                  <a href="{{ size.canva_template_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm gap-1">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536M9 13l6.586-6.586a2 2 0 112.828 2.828L11.828 15.828a4 4 0 01-1.414.828l-3 1 1-3a4 4 0 01.828-1.414z"/>
+                    </svg>
+                    Canva
+                  </a>
+                  {% endif %}
+
+                  <div class="relative" x-data="{ open: false }">
+                    <button type="button" @click="open = !open" @click.outside="open = false" @keydown.escape="open = false"
+                            class="btn btn-outline btn-sm gap-1" title="Download PDF template with bleed guides"
+                            aria-haspopup="true" :aria-expanded="open">
+                      <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a2 2 0 002 2h12a2 2 0 002-2v-1M12 4v12m0 0l-4-4m4 4l4-4"/>
+                      </svg>
+                      PDF
+                    </button>
+                    <ul x-show="open" x-cloak x-transition class="absolute right-0 top-full mt-1 z-30 bg-base-100 border border-base-300 rounded-lg shadow-lg w-40 py-1 text-sm">
+                      <li>
+                        <a href="{% url 'impose:template_pdf' pk=size.pk orientation='portrait' %}" class="flex items-center gap-2 px-3 py-2 hover:bg-base-200 transition-colors">
+                          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-base-content/50 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="1.5" stroke="currentColor" fill="none"/></svg>
+                          Portrait
+                        </a>
+                      </li>
+                      <li>
+                        <a href="{% url 'impose:template_pdf' pk=size.pk orientation='landscape' %}" class="flex items-center gap-2 px-3 py-2 hover:bg-base-200 transition-colors">
+                          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-base-content/50 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="1.5" stroke="currentColor" fill="none"/></svg>
+                          Landscape
+                        </a>
+                      </li>
+                    </ul>
+                  </div>
                 </div>
               </div>
+            {% endfor %}
+          </div>
+        </section>
+      {% endfor %}
 
-              <div class="flex flex-col gap-2 p-4 pt-3">
-                {% if size.canva_template_url %}
-                <a href="{{ size.canva_template_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm w-full gap-1">
-                  <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536M9 13l6.586-6.586a2 2 0 112.828 2.828L11.828 15.828a4 4 0 01-1.414.828l-3 1 1-3a4 4 0 01.828-1.414z"/>
-                  </svg>
-                  Canva
-                </a>
-                {% endif %}
-
-                <div class="relative w-full" x-data="{ open: false }">
-                  <button @click="open = !open" @click.outside="open = false" class="btn btn-outline btn-sm w-full gap-1" title="Download PDF template with bleed guides">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a2 2 0 002 2h12a2 2 0 002-2v-1M12 4v12m0 0l-4-4m4 4l4-4"/>
-                    </svg>
-                    PDF
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3 ml-1 opacity-70" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/>
-                    </svg>
-                  </button>
-                  <ul x-show="open" x-cloak x-transition class="absolute right-0 top-full mt-1 z-30 bg-base-100 border border-base-300 rounded-lg shadow-lg w-40 py-1 text-sm">
-                    <li>
-                      <a href="{% url 'impose:template_pdf' pk=size.pk orientation='portrait' %}" class="flex items-center gap-2 px-3 py-2 hover:bg-base-200 transition-colors">
-                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-base-content/50 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75"><rect x="6" y="2" width="12" height="20" rx="1.5" stroke="currentColor" fill="none"/></svg>
-                        Portrait
-                      </a>
-                    </li>
-                    <li>
-                      <a href="{% url 'impose:template_pdf' pk=size.pk orientation='landscape' %}" class="flex items-center gap-2 px-3 py-2 hover:bg-base-200 transition-colors">
-                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-base-content/50 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75"><rect x="2" y="6" width="20" height="12" rx="1.5" stroke="currentColor" fill="none"/></svg>
-                        Landscape
-                      </a>
-                    </li>
-                  </ul>
-                </div>
-              </div>
-            </div>
-          {% endfor %}
-        {% endfor %}
-      </div>
+      <p class="py-10 text-sm text-base-content/60" x-show="total() === 0" x-cloak>
+        No templates match “<span x-text="q"></span>”.
+      </p>
     </div>
-  </div><!-- /scrollable content -->
+  </div>
 
   {% else %}
   <div class="flex-1 flex items-center justify-center">
@@ -155,5 +188,5 @@
   </div>
   {% endif %}
 
-</div><!-- /flex -->
+</div>
 {% endblock %}
