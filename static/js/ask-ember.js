@@ -92,6 +92,11 @@
         return;
       }
       render(data.messages);
+      if (data.reload) {
+        status.textContent = "Updating the open file…";
+        location.reload();
+        return;
+      }
       if (body) {
         question.value = "";
         resize();

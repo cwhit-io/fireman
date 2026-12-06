@@ -41,7 +41,7 @@
       <path stroke-linecap="round" stroke-linejoin="round" d="M15 10.5a3 3 0 11-6 0 3 3 0 016 0z"/>
       <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1115 0z"/>
     </svg>
-    <span class="truncate">Ember can see you’re on <strong id="ask-ember-page" data-section="{{ ask_ember_section }}">{{ ask_ember_section }}</strong></span>
+    <span class="truncate">{% if ask_ember_file %}Ember can see the open file <strong id="ask-ember-page" data-section="{{ ask_ember_section }}">{{ ask_ember_file }}</strong>{% else %}Ember can see you’re on <strong id="ask-ember-page" data-section="{{ ask_ember_section }}">{{ ask_ember_section }}</strong>{% endif %}</span>
   </p>
 
   <div id="ask-ember-scroll" class="flex-1 space-y-3 overflow-y-auto px-4 py-4">
