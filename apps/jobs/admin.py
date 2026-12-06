@@ -1,35 +1,27 @@
 from django.contrib import admin
 from django.shortcuts import render
+from django.urls import reverse
 from django.utils.html import format_html
 
 from .models import PrintJob
 
-_STATUS_COLORS = {
-    PrintJob.Status.ERROR: "#dc2626",
-    PrintJob.Status.SENT: "#16a34a",
-    PrintJob.Status.PRINTED: "#15803d",
-    PrintJob.Status.IMPOSED: "#2563eb",
-    PrintJob.Status.PROCESSING: "#ea580c",
-}
 
-_COPY_BTN_STYLE = "font-size:11px;padding:1px 6px;cursor:pointer;"
+def status_badge(job):
+    """Status pill. Colors live in static/css/admin.css."""
+    return format_html(
+        '<span class="ember-status ember-status-{}">{}</span>',
+        job.status,
+        job.get_status_display(),
+    )
 
 
 def _copy_field(value):
-    """Return format_html markup with a click-to-copy button for *value*."""
+    """Value plus a Copy button. The admin navbar handles the click."""
     return format_html(
-        "<span>{val}</span>"
-        '&nbsp;<button type="button" data-copy="{val}"'
-        ' style="{style}">Copy</button>'
-        "<script>(function(){{"
-        "var b=document.currentScript.previousElementSibling;"
-        'b.addEventListener("click",function(){{'
-        "navigator.clipboard.writeText(b.dataset.copy)"
-        '.then(function(){{b.textContent="Copied!";'
-        'setTimeout(function(){{b.textContent="Copy";}},1500);}});'
-        "}});}})()</script>",
-        val=value,
-        style=_COPY_BTN_STYLE,
+        '<span class="ember-copy"><code>{}</code>'
+        '<button type="button" data-copy="{}">Copy</button></span>',
+        value,
+        value,
     )
 
 
@@ -122,14 +114,7 @@ class PrintJobAdmin(admin.ModelAdmin):
 
     @admin.display(description="Status", ordering="status")
     def colored_status(self, obj):
-        color = _STATUS_COLORS.get(obj.status, "#6b7280")
-        label = obj.get_status_display()
-        return format_html(
-            '<span style="background:{};color:#fff;padding:2px 10px;'
-            'border-radius:4px;font-size:11px;font-weight:bold;">{}</span>',
-            color,
-            label,
-        )
+        return status_badge(obj)
 
     @admin.display(description="Job ID")
     def job_id_with_copy(self, obj):
@@ -151,12 +136,9 @@ class PrintJobAdmin(admin.ModelAdmin):
     def original_file_preview(self, obj):
         if not obj.file:
             return "—"
-        from django.urls import reverse
-
         url = reverse("jobs:source_preview", kwargs={"pk": obj.pk})
         return format_html(
-            '<iframe src="{}" width="100%" height="500px"'
-            ' style="border:1px solid #ccc;border-radius:4px;"></iframe>',
+            '<iframe class="ember-preview" src="{}" title="Original PDF"></iframe>',
             url,
         )
 
@@ -164,11 +146,8 @@ class PrintJobAdmin(admin.ModelAdmin):
     def imposed_file_preview(self, obj):
         if not obj.imposed_file:
             return "—"
-        from django.urls import reverse
-
         url = reverse("jobs:preview", kwargs={"pk": obj.pk})
         return format_html(
-            '<iframe src="{}" width="100%" height="500px"'
-            ' style="border:1px solid #ccc;border-radius:4px;"></iframe>',
+            '<iframe class="ember-preview" src="{}" title="Imposed PDF"></iframe>',
             url,
         )
