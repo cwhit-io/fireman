@@ -3,7 +3,7 @@ from decimal import Decimal
 import pytest
 from django.urls import reverse
 
-from apps.impose.models import PrintSize, ProductCategory
+from apps.impose.models import ImpositionTemplate, PrintSize, ProductCategory
 from apps.impose.views import _category_icon
 
 
@@ -34,6 +34,18 @@ def test_preview_box_keeps_proportions_within_36px():
 
     degenerate = PrintSize(name="D", width=Decimal("0"), height=Decimal("0"))
     assert degenerate.preview_box == (36, 36)
+
+
+def test_template_preview_box_uses_the_cut_size_shape():
+    size = PrintSize(name="Card", width=Decimal("252"), height=Decimal("144"))
+    template = ImpositionTemplate(cut_width=Decimal("10"), cut_height=Decimal("10"))
+    template.cut_size = size
+    assert template.preview_box == (36, 21)
+
+
+def test_template_preview_box_uses_cut_dimensions_without_a_named_size():
+    template = ImpositionTemplate(cut_width=Decimal("396"), cut_height=Decimal("612"))
+    assert template.preview_box == (23, 36)
 
 
 @pytest.mark.django_db

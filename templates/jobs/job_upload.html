@@ -83,6 +83,35 @@
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
   }
+  /* Size rows match the Templates page: a proportional shape, then the name and dimensions. */
+  .size-rows { border-top: 1px solid var(--color-base-300); }
+  .size-row {
+    display: grid;
+    grid-template-columns: 2.75rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.875rem;
+    padding: 0.625rem 0.5rem;
+    border-bottom: 1px solid var(--color-base-300);
+    cursor: pointer;
+    color: var(--color-base-content);
+  }
+  .size-row:hover { background: color-mix(in oklab, var(--color-primary) 6%, transparent); }
+  .size-row:has(input:checked) {
+    background: color-mix(in oklab, var(--color-primary) 10%, transparent);
+  }
+  .size-row:has(input:checked) .size-name { color: var(--color-primary); }
+  .size-row:has(input:focus-visible) {
+    outline: 2px solid var(--color-primary);
+    outline-offset: -2px;
+  }
+  .tpl-shape {
+    width: 2.75rem; height: 2.75rem; display: grid; place-items: center;
+    border-radius: 0.5rem; background: var(--color-base-200);
+  }
+  .tpl-shape i {
+    display: block; border: 1.5px solid var(--color-primary); border-radius: 2px;
+    background: color-mix(in oklab, var(--color-primary) 14%, transparent);
+  }
 </style>
 
 <div class="max-w-6xl mx-auto px-4 py-8">
@@ -238,7 +267,7 @@
 
         <div class="mt-5">
           <p class="text-sm font-medium text-base-content mb-2">Size <span class="text-error">*</span></p>
-          <div id="upload-sizes" class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          <div id="upload-sizes" class="size-rows">
             {% include "jobs/_upload_size_cards.html" %}
           </div>
           <p class="mt-2 text-xs text-error" x-show="sizeError" x-cloak x-text="sizeError"></p>
