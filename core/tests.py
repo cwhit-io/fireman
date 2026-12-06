@@ -42,6 +42,13 @@ class TestHelpPage:
         assert 'src="/static/help/fiery-properties.jpg"' in html
         assert 'src="/static/help/fiery-catalog.jpg"' in html
         assert 'src="/static/help/fiery-ok.jpg"' in html
+        assert 'id="fiery-tray"' in html
+        assert "When you change the paper in a tray" in html
+        assert "choose <strong>Assign</strong>" in html
+        assert 'src="/static/help/fiery-tray.jpg"' in html
+        assert 'data-help-full="/static/help/fiery-tray.jpg"' in html
+        assert 'id="help-shot"' in html
+        assert html.count("<details") == 4
 
     def test_job_modal_points_at_help_page(self, client: Client, django_user_model):
         from apps.jobs.models import PrintJob
