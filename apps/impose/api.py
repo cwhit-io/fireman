@@ -82,13 +82,14 @@ def impose_job(
     Enqueue the imposition task for *job_id*.  Optionally override the
     template with *template_id*.  Imposition only; never sends to a printer.
 
-    Optional duplex (simplex / duplex_long / duplex_short) and fit_mode
-    (cover / center) are saved on the job (is_double_sided / fit_mode)
-    before imposing, so this and later re-imposition use them.
+    Optional duplex (simplex / duplex_long / duplex_short), fit_mode
+    (cover / center), and template_id are saved on the job before imposing,
+    so this and later re-imposition use them.
     """
     from apps.impose.tasks import impose_job_task
 
-    if duplex is not None or fit_mode is not None:
+    if duplex is not None or fit_mode is not None or template_id:
+        from apps.impose.models import ImpositionTemplate
         from apps.jobs.models import PrintJob
 
         job = get_object_or_404(PrintJob, pk=job_id)
@@ -99,7 +100,23 @@ def impose_job(
         if fit_mode is not None:
             job.fit_mode = fit_mode
             fields.append("fit_mode")
-        job.save(update_fields=fields)
+        if template_id:
+            template = (
+                ImpositionTemplate.objects.select_related(
+                    "cutter_program", "routing_preset"
+                )
+                .filter(pk=template_id)
+                .first()
+            )
+            if template is not None:
+                job.imposition_template = template
+                job.cutter_program = template.cutter_program
+                job.routing_preset = template.routing_preset
+                fields.extend(
+                    ["imposition_template", "cutter_program", "routing_preset"]
+                )
+        if fields:
+            job.save(update_fields=fields)
 
     impose_job_task.delay(job_id, template_id)
     return {
