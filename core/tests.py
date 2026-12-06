@@ -13,6 +13,52 @@ class TestIndexView:
         assert response.status_code == 200
 
 
+class TestHelpPage:
+    def test_barcode_reader_instructions(self, client: Client):
+        response = client.get(reverse("core:links"))
+        html = response.content.decode()
+        assert response.status_code == 200
+        assert 'id="barcode-reader"' in html
+        assert "SETTING 2" in html
+        assert "Read Barcode" in html
+        assert "First sheet only" in html
+        assert "Download these settings on DC-646?" in html
+        assert "Settings2" in html
+        assert "CODE-39" in html
+        assert 'src="/static/help/dc646-setting2.jpg"' in html
+        assert 'src="/static/help/dc646-download.jpg"' in html
+
+    def test_fiery_paper_instructions(self, client: Client):
+        response = client.get(reverse("core:links"))
+        html = response.content.decode()
+        assert response.status_code == 200
+        assert 'id="fiery-paper"' in html
+        assert "When Fiery says there is no paper" in html
+        assert "8.5x11S, Plain, Auto select" in html
+        assert "In Tray" in html
+        assert "Not defined" in html
+        assert "8.5x11_086gsm_Text_065#_Plain" in html
+        assert 'src="/static/help/fiery-media.jpg"' in html
+        assert 'src="/static/help/fiery-properties.jpg"' in html
+        assert 'src="/static/help/fiery-catalog.jpg"' in html
+        assert 'src="/static/help/fiery-ok.jpg"' in html
+
+    def test_job_modal_points_at_help_page(self, client: Client, django_user_model):
+        from apps.jobs.models import PrintJob
+
+        user = django_user_model.objects.create_user(username="help", password="pass")
+        client.force_login(user)
+        job = PrintJob.objects.create(name="help.pdf", owner=user)
+        response = client.get(reverse("jobs:detail", args=[job.pk]))
+        html = response.content.decode()
+        assert response.status_code == 200
+        assert "Both ways are on the Help page." in html
+        assert f"{reverse('core:links')}#barcode-reader" in html
+        assert "On the cutter" in html
+        assert "to open the Select Menu" in html
+        assert "CODE-39" in html
+
+
 class TestHomepage:
     def test_homepage_highlights_tools(self, client: Client):
         response = client.get(reverse("homepage"))
