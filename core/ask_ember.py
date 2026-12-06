@@ -9,11 +9,13 @@ from datetime import timedelta
 from pathlib import Path
 
 from django.conf import settings
-from django.http import JsonResponse
+from django.http import FileResponse, Http404, JsonResponse
+from django.shortcuts import redirect
+from django.templatetags.static import static
 from django.urls import Resolver404, resolve, reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_http_methods
+from django.views.decorators.http import require_http_methods, require_safe
 
 from .models import AskEmberConversation
 
@@ -33,6 +35,7 @@ _JOB_MARK_RE = re.compile(
 _MAILBOX_RE = re.compile(r"term_[A-Za-z0-9-]{1,64}")
 _mailbox_lock = threading.Lock()
 _mailbox_checked_at = 0.0
+DEFAULT_AVATAR = "img/ember-avatar.webp"
 
 # Section names and starter questions, keyed by URL namespace ("" covers the home page and tools).
 SECTIONS = {
@@ -449,6 +452,49 @@ def submit(conversation, question, page=""):
         raise
     conversation.refresh_from_db()
     return snapshot(conversation)
+
+
+def uploaded_avatar_revision():
+    bot_dir = settings.ASK_EMBER_ORCA_BOT_DIR
+    try:
+        metadata = json.loads((bot_dir / "bot.json").read_text(encoding="utf-8"))
+        if not (bot_dir / "avatar.png").is_file():
+            return None
+    except (OSError, ValueError):
+        return None
+    if not isinstance(metadata, dict):
+        return None
+    avatar = metadata.get("avatar")
+    revision = metadata.get("avatarRevision")
+    if (
+        isinstance(avatar, str)
+        and avatar.startswith("upload:")
+        and type(revision) is int
+    ):
+        return revision
+    return None
+
+
+def avatar_url():
+    revision = uploaded_avatar_revision()
+    if revision is None:
+        return static(DEFAULT_AVATAR)
+    return reverse("core:ask_ember_avatar", query={"v": revision})
+
+
+@never_cache
+@require_safe
+def avatar(request):
+    if not (request.user.is_authenticated and is_configured()):
+        raise Http404
+    if uploaded_avatar_revision() is not None:
+        try:
+            image = (settings.ASK_EMBER_ORCA_BOT_DIR / "avatar.png").open("rb")
+        except OSError:
+            pass
+        else:
+            return FileResponse(image, content_type="image/png")
+    return redirect(static(DEFAULT_AVATAR))
 
 
 @never_cache
