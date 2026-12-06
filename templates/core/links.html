@@ -14,7 +14,7 @@
       </div>
       <h1 class="text-3xl font-extrabold tracking-tight">Help &amp; Resources</h1>
     </div>
-    <p class="text-base-content/60 text-sm">Everything you need to keep the print room running — order supplies, and get repairs.</p>
+    <p class="text-base-content/60 text-sm">Everything you need to keep the print room running — order supplies, fix a job that says it has no paper, run the cutter, and get repairs.</p>
   </div>
 
   {# ── Ordering ── #}
@@ -98,6 +98,92 @@
         </svg>
       </a>
 
+    </div>
+  </section>
+
+  {# ── Cutter barcode reader ── #}
+  <section id="barcode-reader" class="mb-8">
+    <h2 class="text-xs font-semibold uppercase tracking-wider text-base-content/40 mb-3">Duplo DC-646</h2>
+    <div class="rounded-xl border border-base-300 bg-base-100 overflow-hidden">
+      <div class="px-4 py-4 border-b border-base-300">
+        <p class="font-semibold text-sm text-base-content">Turn the barcode reader on or off</p>
+        <p class="text-xs text-base-content/60 mt-1">
+          There are two ways. Use the PC when Duplo DC-646 PC Controller is connected to the cutter.
+          Use the cutter’s own buttons only after that app is disconnected. While the app is connected, the cutter will not take the change.
+        </p>
+      </div>
+
+      <div class="px-4 py-4 border-b border-base-300">
+        <h3 class="font-semibold text-sm mb-2">From the PC, while the controller is connected</h3>
+        <p class="text-xs text-base-content/60 mb-3">Connect stays checked. The numbers on the pictures match these steps.</p>
+        <ol class="list-decimal pl-5 space-y-1.5 text-sm">
+          <li>Open <strong>SETTING 2</strong>.</li>
+          <li>Set <strong>Read Barcode</strong>. <strong>First sheet only</strong> leaves reading on, so the cutter reads the barcode on the first sheet and picks that job. <strong>Off</strong> turns reading off, and the job has to be chosen on the cutter.</li>
+          <li>Click <strong>OK</strong>.</li>
+          <li>Choose <strong>Yes</strong> when it asks “Download these settings on DC-646?” <strong>No</strong> leaves the cutter as it was.</li>
+        </ol>
+        <figure class="mt-4">
+          <img src="{% static 'help/dc646-setting2.jpg' %}" alt="Duplo PC Controller with SETTING 2, the Read Barcode menu, and OK marked" class="w-full rounded-lg border border-base-300">
+        </figure>
+        <figure class="mt-3 max-w-sm">
+          <img src="{% static 'help/dc646-download.jpg' %}" alt="Dialog asking to download these settings on the DC-646, with Yes marked" class="w-full rounded-lg border border-base-300">
+        </figure>
+      </div>
+
+      <div class="px-4 py-4">
+        <h3 class="font-semibold text-sm mb-2">From the cutter, with the controller disconnected</h3>
+        <p class="text-xs text-base-content/60 mb-3">Uncheck Connect, or close Duplo DC-646 PC Controller, before you start.</p>
+        <ol class="list-decimal pl-5 space-y-1.5 text-sm">
+          <li>Press <kbd class="kbd kbd-sm">F</kbd> to open the Select Menu.</li>
+          <li>Use <kbd class="kbd kbd-sm">↑</kbd> / <kbd class="kbd kbd-sm">↓</kbd> to highlight <strong>Settings2</strong>, then press <kbd class="kbd kbd-sm">SET</kbd>.</li>
+          <li>Use <kbd class="kbd kbd-sm">←</kbd> / <kbd class="kbd kbd-sm">→</kbd> to set <strong>Read Barcode</strong> to <span class="badge badge-success badge-sm">ON</span> or <span class="badge badge-error badge-sm">OFF</span>.</li>
+          <li>Press <kbd class="kbd kbd-sm">↓</kbd> to move to the next setting.</li>
+          <li>Press <kbd class="kbd kbd-sm">SET</kbd> to save. <span class="text-warning font-medium">The change is lost if you leave without pressing SET.</span></li>
+        </ol>
+
+        <div class="mt-4 rounded-lg bg-base-200 px-3 py-3 text-sm space-y-2">
+          <p><span class="badge badge-success badge-sm">ON</span> The cutter reads the barcode and selects the matching job.</p>
+          <p><span class="badge badge-error badge-sm">OFF</span> Choose the job on the control panel.</p>
+          <p><strong>BC</strong> shows on the standby screen when reading is on.</p>
+          <p class="text-xs text-base-content/70 pt-1 border-t border-base-300">The barcode has to be CODE-39, 3–20 mm from the lead edge and 25–60 mm from the right edge.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  {# ── Fiery paper ── #}
+  <section id="fiery-paper" class="mb-8">
+    <h2 class="text-xs font-semibold uppercase tracking-wider text-base-content/40 mb-3">Fiery</h2>
+    <div class="rounded-xl border border-base-300 bg-base-100 overflow-hidden">
+      <div class="px-4 py-4 border-b border-base-300">
+        <p class="font-semibold text-sm text-base-content">When Fiery says there is no paper</p>
+        <p class="text-xs text-base-content/60 mt-1">
+          The tray can be full. Fiery still stops the job when the job is asking for a different paper than the one in the tray.
+          The numbers on the pictures match these steps.
+        </p>
+      </div>
+
+      <div class="px-4 py-4">
+        <ol class="list-decimal pl-5 space-y-1.5 text-sm">
+          <li>Select the job in Command WorkStation. On the right, under <strong>Summary</strong>, read <strong>Media</strong>. That line is the paper the job is asking for. <strong>Auto select</strong>, or any name that is not loaded in a tray, is what causes the stop.</li>
+          <li>Right-click the job and choose <strong>Properties</strong>. The Properties button on the toolbar opens the same window.</li>
+          <li>Open <strong>MEDIA</strong>. <strong>Paper Catalog</strong> shows the paper the job will use. <strong>Not defined</strong> means none is chosen.</li>
+          <li>Under <strong>In Tray</strong>, choose the entry that matches the paper you loaded. Those entries are the trays. Names below the next dotted line are in the catalog and are not in a tray. The blue row in the picture is only where the pointer was. This job asks for 8.5x11S, Plain, so the match is <strong>8.5x11_086gsm_Text_065#_Plain</strong>, not the cover above it.</li>
+          <li>Click <strong>OK</strong>, then print the job. The stop comes back if that catalog entry still does not match the tray.</li>
+        </ol>
+        <figure class="mt-4 max-w-sm">
+          <img src="{% static 'help/fiery-media.jpg' %}" alt="Fiery job summary with the Media line marked. It reads 8.5x11S, Plain, Auto select" class="w-full rounded-lg border border-base-300">
+        </figure>
+        <figure class="mt-3 max-w-xs">
+          <img src="{% static 'help/fiery-properties.jpg' %}" alt="Right-click menu with Properties marked" class="w-full rounded-lg border border-base-300">
+        </figure>
+        <figure class="mt-3">
+          <img src="{% static 'help/fiery-catalog.jpg' %}" alt="Job Properties on MEDIA, with the In Tray papers in Paper Catalog marked" class="w-full rounded-lg border border-base-300">
+        </figure>
+        <figure class="mt-3 max-w-sm">
+          <img src="{% static 'help/fiery-ok.jpg' %}" alt="Job Properties buttons with OK marked" class="w-full rounded-lg border border-base-300">
+        </figure>
+      </div>
     </div>
   </section>
 
