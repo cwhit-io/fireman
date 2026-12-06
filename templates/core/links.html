@@ -1,213 +1,200 @@
 {% extends "base.html" %}
 {% load static %}
-{% block title %}Help &amp; Resources — Ember{% endblock %}
+{% block title %}Help — Ember{% endblock %}
 
 {% block content %}
+<style>
+  details.help-topic > summary { list-style: none; }
+  details.help-topic > summary::-webkit-details-marker { display: none; }
+  details.help-topic[open] .help-chevron { transform: rotate(90deg); }
+  .help-chevron { transition: transform 150ms ease; }
+  #help-shot img { display: block; max-height: 75vh; max-width: 100%; width: auto; margin-inline: auto; }
+</style>
+
 <div class="max-w-3xl mx-auto px-4 py-8">
 
-  <div class="mb-8">
-    <div class="flex items-center gap-3 mb-2">
-      <div class="flex items-center justify-center w-10 h-10 rounded-xl bg-primary/10 text-primary shrink-0">
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
-        </svg>
-      </div>
-      <h1 class="text-3xl font-extrabold tracking-tight">Help &amp; Resources</h1>
-    </div>
-    <p class="text-base-content/60 text-sm">Everything you need to keep the print room running — order supplies, fix a job that says it has no paper, run the cutter, and get repairs.</p>
+  <div class="mb-6">
+    <h1 class="text-2xl font-bold tracking-tight">Help</h1>
+    <p class="text-sm text-base-content/60 mt-1">Open the topic you need.</p>
   </div>
 
-  {# ── Ordering ── #}
-  <section class="mb-8">
-    <h2 class="text-xs font-semibold uppercase tracking-wider text-base-content/40 mb-3">Need to order something?</h2>
-    <div class="flex flex-col gap-2">
+  <div class="flex flex-col gap-2">
 
-      <a href="https://perryprotech.com/supply-request/"
-         target="_blank" rel="noopener noreferrer"
-         class="flex items-center gap-4 px-4 py-3 rounded-xl border border-base-300 bg-base-100 hover:border-primary/40 hover:bg-base-200 transition-all group">
-        <div class="flex items-center justify-center w-9 h-9 rounded-lg bg-primary/10 text-primary shrink-0">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M20 7H4a2 2 0 00-2 2v6a2 2 0 002 2h16a2 2 0 002-2V9a2 2 0 00-2-2zm-9 5H7m4 0h2"/>
-          </svg>
-        </div>
-        <div class="min-w-0 flex-1">
-          <p class="font-semibold text-sm text-base-content">Supply Ordering</p>
-          <p class="text-xs text-base-content/50 truncate">Request toner, staples, and other print room supplies</p>
-        </div>
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-base-content/30 group-hover:text-primary transition-colors shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/>
-        </svg>
-      </a>
-
-      <a href="http://www.cmpaper.com/"
-         target="_blank" rel="noopener noreferrer"
-         class="flex items-center gap-4 px-4 py-3 rounded-xl border border-base-300 bg-base-100 hover:border-primary/40 hover:bg-base-200 transition-all group">
-        <div class="flex items-center justify-center w-9 h-9 rounded-lg bg-primary/10 text-primary shrink-0">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 4H7a2 2 0 01-2-2V6a2 2 0 012-2h7l5 5v11a2 2 0 01-2 2z"/>
-          </svg>
-        </div>
-        <div class="min-w-0 flex-1">
-          <p class="font-semibold text-sm text-base-content">Paper Ordering</p>
-          <p class="text-xs text-base-content/50 truncate">Order paper stock and specialty media</p>
-        </div>
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-base-content/30 group-hover:text-primary transition-colors shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/>
-        </svg>
-      </a>
-
-    </div>
-  </section>
-
-  {# ── Repair ── #}
-  <section class="mb-8">
-    <h2 class="text-xs font-semibold uppercase tracking-wider text-base-content/40 mb-3">Something broken?</h2>
-    <div class="flex flex-col gap-2">
-
-      <a href="https://perryprotech.com/service-request/"
-         target="_blank" rel="noopener noreferrer"
-         class="flex items-center gap-4 px-4 py-3 rounded-xl border border-base-300 bg-base-100 hover:border-primary/40 hover:bg-base-200 transition-all group">
-        <div class="flex items-center justify-center w-9 h-9 rounded-lg bg-warning/10 text-warning shrink-0">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
-          </svg>
-        </div>
-        <div class="min-w-0 flex-1">
-          <p class="font-semibold text-sm text-base-content">Printer Repair</p>
-          <p class="text-xs text-base-content/50 truncate">Submit a service request for the Konica Minolta</p>
-        </div>
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-base-content/30 group-hover:text-warning transition-colors shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/>
-        </svg>
-      </a>
-
-      <a href="https://mbgraphic.com/"
-         target="_blank" rel="noopener noreferrer"
-         class="flex items-center gap-4 px-4 py-3 rounded-xl border border-base-300 bg-base-100 hover:border-primary/40 hover:bg-base-200 transition-all group">
-        <div class="flex items-center justify-center w-9 h-9 rounded-lg bg-warning/10 text-warning shrink-0">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
-          </svg>
-        </div>
-        <div class="min-w-0 flex-1">
-          <p class="font-semibold text-sm text-base-content">Cutter Repair</p>
-          <p class="text-xs text-base-content/50 truncate">Submit a service request for the Duplo cutter</p>
-        </div>
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-base-content/30 group-hover:text-warning transition-colors shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/>
-        </svg>
-      </a>
-
-    </div>
-  </section>
-
-  {# ── Cutter barcode reader ── #}
-  <section id="barcode-reader" class="mb-8">
-    <h2 class="text-xs font-semibold uppercase tracking-wider text-base-content/40 mb-3">Duplo DC-646</h2>
-    <div class="rounded-xl border border-base-300 bg-base-100 overflow-hidden">
-      <div class="px-4 py-4 border-b border-base-300">
-        <p class="font-semibold text-sm text-base-content">Turn the barcode reader on or off</p>
-        <p class="text-xs text-base-content/60 mt-1">
-          There are two ways. Use the PC when Duplo DC-646 PC Controller is connected to the cutter.
-          Use the cutter’s own buttons only after that app is disconnected. While the app is connected, the cutter will not take the change.
-        </p>
-      </div>
-
-      <div class="px-4 py-4 border-b border-base-300">
-        <h3 class="font-semibold text-sm mb-2">From the PC, while the controller is connected</h3>
-        <p class="text-xs text-base-content/60 mb-3">Connect stays checked. The numbers on the pictures match these steps.</p>
-        <ol class="list-decimal pl-5 space-y-1.5 text-sm">
-          <li>Open <strong>SETTING 2</strong>.</li>
-          <li>Set <strong>Read Barcode</strong>. <strong>First sheet only</strong> leaves reading on, so the cutter reads the barcode on the first sheet and picks that job. <strong>Off</strong> turns reading off, and the job has to be chosen on the cutter.</li>
-          <li>Click <strong>OK</strong>.</li>
-          <li>Choose <strong>Yes</strong> when it asks “Download these settings on DC-646?” <strong>No</strong> leaves the cutter as it was.</li>
+    <details id="fiery-paper" name="help" class="help-topic rounded-xl border border-base-300 bg-base-100">
+      <summary class="flex items-center gap-4 px-4 py-3 cursor-pointer">
+        <span class="flex items-center justify-center w-9 h-9 rounded-lg bg-primary/10 text-primary shrink-0" aria-hidden="true">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 4H7a2 2 0 01-2-2V6a2 2 0 012-2h7l5 5v11a2 2 0 01-2 2z"/></svg>
+        </span>
+        <span class="min-w-0 flex-1">
+          <span class="block font-semibold text-sm">When Fiery says there is no paper</span>
+          <span class="block text-xs text-base-content/50">The tray can be full. The job is asking for a different paper.</span>
+        </span>
+        <svg class="help-chevron h-4 w-4 text-base-content/30 shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+      </summary>
+      <div class="px-5 pt-5 pb-6 border-t border-base-300">
+        <ol class="list-decimal pl-6 space-y-3 text-sm">
+          <li>
+            Select the job. Under <strong>Summary</strong>, read <strong>Media</strong>.
+            <span class="block text-xs text-base-content/60 mt-0.5">That line is the paper the job is asking for. <strong>Auto select</strong>, or any name that is not loaded in a tray, is what causes the stop. This job reads 8.5x11S, Plain, Auto select.</span>
+          </li>
+          <li>
+            Right-click the job and choose <strong>Properties</strong>.
+            <span class="block text-xs text-base-content/60 mt-0.5">The Properties button on the toolbar opens the same window.</span>
+          </li>
+          <li>
+            Open <strong>MEDIA</strong>.
+            <span class="block text-xs text-base-content/60 mt-0.5"><strong>Paper Catalog</strong> is the paper the job will use. <strong>Not defined</strong> means none is chosen.</span>
+          </li>
+          <li>
+            Under <strong>In Tray</strong>, choose the paper you loaded.
+            <span class="block text-xs text-base-content/60 mt-0.5">Those entries are the trays. Names below the next dotted line are in the catalog and are not in a tray. The blue row is only the pointer. This job asks for 8.5x11S, Plain, so the match is <strong>8.5x11_086gsm_Text_065#_Plain</strong>.</span>
+          </li>
+          <li>
+            Click <strong>OK</strong>, then print the job.
+            <span class="block text-xs text-base-content/60 mt-0.5">The stop comes back if that catalog entry still does not match the tray.</span>
+          </li>
         </ol>
-        <figure class="mt-4">
-          <img src="{% static 'help/dc646-setting2.jpg' %}" alt="Duplo PC Controller with SETTING 2, the Read Barcode menu, and OK marked" class="w-full rounded-lg border border-base-300">
-        </figure>
-        <figure class="mt-3 max-w-sm">
-          <img src="{% static 'help/dc646-download.jpg' %}" alt="Dialog asking to download these settings on the DC-646, with Yes marked" class="w-full rounded-lg border border-base-300">
-        </figure>
+        <div class="flex flex-wrap gap-2 mt-4">
+          {% include "core/_help_shot.html" with src="help/fiery-media.jpg" alt="Step 1. Job summary. Media reads 8.5x11S, Plain, Auto select." %}
+          {% include "core/_help_shot.html" with src="help/fiery-properties.jpg" alt="Step 2. Right-click menu with Properties marked." %}
+          {% include "core/_help_shot.html" with src="help/fiery-catalog.jpg" alt="Steps 3 and 4. MEDIA, with the In Tray papers marked." %}
+          {% include "core/_help_shot.html" with src="help/fiery-ok.jpg" alt="Step 5. OK is marked." %}
+        </div>
       </div>
+    </details>
 
-      <div class="px-4 py-4">
-        <h3 class="font-semibold text-sm mb-2">From the cutter, with the controller disconnected</h3>
-        <p class="text-xs text-base-content/60 mb-3">Uncheck Connect, or close Duplo DC-646 PC Controller, before you start.</p>
-        <ol class="list-decimal pl-5 space-y-1.5 text-sm">
+    <details id="fiery-tray" name="help" class="help-topic rounded-xl border border-base-300 bg-base-100">
+      <summary class="flex items-center gap-4 px-4 py-3 cursor-pointer">
+        <span class="flex items-center justify-center w-9 h-9 rounded-lg bg-primary/10 text-primary shrink-0" aria-hidden="true">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h10"/></svg>
+        </span>
+        <span class="min-w-0 flex-1">
+          <span class="block font-semibold text-sm">When you change the paper in a tray</span>
+          <span class="block text-xs text-base-content/50">Fiery keeps the old name until you tell it what you loaded.</span>
+        </span>
+        <svg class="help-chevron h-4 w-4 text-base-content/30 shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+      </summary>
+      <div class="px-5 pt-5 pb-6 border-t border-base-300">
+        <ol class="list-decimal pl-6 space-y-3 text-sm">
+          <li>In the tray list along the left side of Command WorkStation, right-click the tray you refilled and choose <strong>Assign</strong>.</li>
+          <li>
+            Choose the catalog name for the paper you just put in that tray.
+            <span class="block text-xs text-base-content/60 mt-0.5">The check mark is the paper already assigned. The gray row is only the pointer. In this picture the tray is still <strong>8.5x11_086gsm_Text_065#_Plain</strong>. A full tray still stops the job if that name does not match the paper.</span>
+          </li>
+        </ol>
+        <div class="flex flex-wrap gap-2 mt-4">
+          {% include "core/_help_shot.html" with src="help/fiery-tray.jpg" alt="Steps 1 and 2. Assign is open. The check mark is on 8.5x11 plain." %}
+        </div>
+      </div>
+    </details>
+
+    <details id="barcode-reader" name="help" class="help-topic rounded-xl border border-base-300 bg-base-100">
+      <summary class="flex items-center gap-4 px-4 py-3 cursor-pointer">
+        <span class="flex items-center justify-center w-9 h-9 rounded-lg bg-primary/10 text-primary shrink-0" aria-hidden="true">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7h2m3 0h2m3 0h2m3 0h1M4 12h1m3 0h2m3 0h2m3 0h2M4 17h2m3 0h1m3 0h2m3 0h2"/></svg>
+        </span>
+        <span class="min-w-0 flex-1">
+          <span class="block font-semibold text-sm">Turn the barcode reader on or off</span>
+          <span class="block text-xs text-base-content/50">Duplo DC-646. Use the PC, or the cutter after the app is disconnected.</span>
+        </span>
+        <svg class="help-chevron h-4 w-4 text-base-content/30 shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+      </summary>
+      <div class="px-5 pt-5 pb-6 border-t border-base-300">
+        <h2 class="text-sm font-semibold">From the PC</h2>
+        <p class="text-xs text-base-content/60 mt-1 mb-3">Duplo DC-646 PC Controller is connected. Leave Connect checked. The cutter will not take a change from its own buttons while the app is connected.</p>
+        <ol class="list-decimal pl-6 space-y-3 text-sm">
+          <li>Open <strong>SETTING 2</strong>.</li>
+          <li>
+            Set <strong>Read Barcode</strong>.
+            <span class="block text-xs text-base-content/60 mt-0.5"><strong>First sheet only</strong> leaves reading on, so the cutter reads the barcode on the first sheet and picks that job. <strong>Off</strong> turns reading off, and the job has to be chosen on the cutter.</span>
+          </li>
+          <li>Click <strong>OK</strong>.</li>
+          <li>
+            Choose <strong>Yes</strong> when it asks “Download these settings on DC-646?”
+            <span class="block text-xs text-base-content/60 mt-0.5"><strong>No</strong> leaves the cutter as it was.</span>
+          </li>
+        </ol>
+        <div class="flex flex-wrap gap-2 mt-4">
+          {% include "core/_help_shot.html" with src="help/dc646-setting2.jpg" alt="Steps 1 to 3. SETTING 2, Read Barcode, and OK." %}
+          {% include "core/_help_shot.html" with src="help/dc646-download.jpg" alt="Step 4. Download these settings on DC-646, with Yes marked." %}
+        </div>
+
+        <h2 class="text-sm font-semibold mt-6">From the cutter</h2>
+        <p class="text-xs text-base-content/60 mt-1 mb-3">Uncheck Connect, or close Duplo DC-646 PC Controller, before you start.</p>
+        <ol class="list-decimal pl-6 space-y-3 text-sm">
           <li>Press <kbd class="kbd kbd-sm">F</kbd> to open the Select Menu.</li>
           <li>Use <kbd class="kbd kbd-sm">↑</kbd> / <kbd class="kbd kbd-sm">↓</kbd> to highlight <strong>Settings2</strong>, then press <kbd class="kbd kbd-sm">SET</kbd>.</li>
-          <li>Use <kbd class="kbd kbd-sm">←</kbd> / <kbd class="kbd kbd-sm">→</kbd> to set <strong>Read Barcode</strong> to <span class="badge badge-success badge-sm">ON</span> or <span class="badge badge-error badge-sm">OFF</span>.</li>
+          <li>Use <kbd class="kbd kbd-sm">←</kbd> / <kbd class="kbd kbd-sm">→</kbd> to set <strong>Read Barcode</strong> to ON or OFF.</li>
           <li>Press <kbd class="kbd kbd-sm">↓</kbd> to move to the next setting.</li>
-          <li>Press <kbd class="kbd kbd-sm">SET</kbd> to save. <span class="text-warning font-medium">The change is lost if you leave without pressing SET.</span></li>
+          <li>
+            Press <kbd class="kbd kbd-sm">SET</kbd> to save.
+            <span class="block text-xs text-warning mt-0.5">The change is lost if you leave without pressing SET.</span>
+          </li>
         </ol>
-
-        <div class="mt-4 rounded-lg bg-base-200 px-3 py-3 text-sm space-y-2">
-          <p><span class="badge badge-success badge-sm">ON</span> The cutter reads the barcode and selects the matching job.</p>
-          <p><span class="badge badge-error badge-sm">OFF</span> Choose the job on the control panel.</p>
-          <p><strong>BC</strong> shows on the standby screen when reading is on.</p>
-          <p class="text-xs text-base-content/70 pt-1 border-t border-base-300">The barcode has to be CODE-39, 3–20 mm from the lead edge and 25–60 mm from the right edge.</p>
-        </div>
+        <p class="text-xs text-base-content/60 mt-4">ON: the cutter reads the barcode and selects the matching job. OFF: choose the job on the control panel. <strong>BC</strong> shows on the standby screen when reading is on. The barcode has to be CODE-39, 3–20 mm from the lead edge and 25–60 mm from the right edge.</p>
       </div>
-    </div>
-  </section>
+    </details>
 
-  {# ── Fiery paper ── #}
-  <section id="fiery-paper" class="mb-8">
-    <h2 class="text-xs font-semibold uppercase tracking-wider text-base-content/40 mb-3">Fiery</h2>
-    <div class="rounded-xl border border-base-300 bg-base-100 overflow-hidden">
-      <div class="px-4 py-4 border-b border-base-300">
-        <p class="font-semibold text-sm text-base-content">When Fiery says there is no paper</p>
-        <p class="text-xs text-base-content/60 mt-1">
-          The tray can be full. Fiery still stops the job when the job is asking for a different paper than the one in the tray.
-          The numbers on the pictures match these steps.
-        </p>
-      </div>
+    <a href="https://perryprotech.com/supply-request/" target="_blank" rel="noopener noreferrer"
+       class="flex items-center gap-4 px-4 py-3 rounded-xl border border-base-300 bg-base-100 hover:border-primary/40 hover:bg-base-200 transition-all group">
+      <span class="flex items-center justify-center w-9 h-9 rounded-lg bg-primary/10 text-primary shrink-0" aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M20 7H4a2 2 0 00-2 2v6a2 2 0 002 2h16a2 2 0 002-2V9a2 2 0 00-2-2zm-9 5H7m4 0h2"/></svg>
+      </span>
+      <span class="min-w-0 flex-1">
+        <span class="block font-semibold text-sm">Supply ordering</span>
+        <span class="block text-xs text-base-content/50 truncate">Request toner, staples, and other print room supplies</span>
+      </span>
+      <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-base-content/30 group-hover:text-primary shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
+    </a>
 
-      <div class="px-4 py-4">
-        <ol class="list-decimal pl-5 space-y-1.5 text-sm">
-          <li>Select the job in Command WorkStation. On the right, under <strong>Summary</strong>, read <strong>Media</strong>. That line is the paper the job is asking for. <strong>Auto select</strong>, or any name that is not loaded in a tray, is what causes the stop.</li>
-          <li>Right-click the job and choose <strong>Properties</strong>. The Properties button on the toolbar opens the same window.</li>
-          <li>Open <strong>MEDIA</strong>. <strong>Paper Catalog</strong> shows the paper the job will use. <strong>Not defined</strong> means none is chosen.</li>
-          <li>Under <strong>In Tray</strong>, choose the entry that matches the paper you loaded. Those entries are the trays. Names below the next dotted line are in the catalog and are not in a tray. The blue row in the picture is only where the pointer was. This job asks for 8.5x11S, Plain, so the match is <strong>8.5x11_086gsm_Text_065#_Plain</strong>, not the cover above it.</li>
-          <li>Click <strong>OK</strong>, then print the job. The stop comes back if that catalog entry still does not match the tray.</li>
-        </ol>
-        <figure class="mt-4 max-w-sm">
-          <img src="{% static 'help/fiery-media.jpg' %}" alt="Fiery job summary with the Media line marked. It reads 8.5x11S, Plain, Auto select" class="w-full rounded-lg border border-base-300">
-        </figure>
-        <figure class="mt-3 max-w-xs">
-          <img src="{% static 'help/fiery-properties.jpg' %}" alt="Right-click menu with Properties marked" class="w-full rounded-lg border border-base-300">
-        </figure>
-        <figure class="mt-3">
-          <img src="{% static 'help/fiery-catalog.jpg' %}" alt="Job Properties on MEDIA, with the In Tray papers in Paper Catalog marked" class="w-full rounded-lg border border-base-300">
-        </figure>
-        <figure class="mt-3 max-w-sm">
-          <img src="{% static 'help/fiery-ok.jpg' %}" alt="Job Properties buttons with OK marked" class="w-full rounded-lg border border-base-300">
-        </figure>
-      </div>
-    </div>
-  </section>
+    <a href="http://www.cmpaper.com/" target="_blank" rel="noopener noreferrer"
+       class="flex items-center gap-4 px-4 py-3 rounded-xl border border-base-300 bg-base-100 hover:border-primary/40 hover:bg-base-200 transition-all group">
+      <span class="flex items-center justify-center w-9 h-9 rounded-lg bg-primary/10 text-primary shrink-0" aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 4H7a2 2 0 01-2-2V6a2 2 0 012-2h7l5 5v11a2 2 0 01-2 2z"/></svg>
+      </span>
+      <span class="min-w-0 flex-1">
+        <span class="block font-semibold text-sm">Paper ordering</span>
+        <span class="block text-xs text-base-content/50 truncate">Order paper stock and specialty media</span>
+      </span>
+      <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-base-content/30 group-hover:text-primary shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
+    </a>
 
-  {# ── MCP server ── #}
-  <section class="mb-8">
-    <h2 class="text-xs font-semibold uppercase tracking-wider text-base-content/40 mb-3">Using an AI assistant?</h2>
-    <div class="rounded-xl border border-base-300 bg-base-100 overflow-hidden">
+    <a href="https://perryprotech.com/service-request/" target="_blank" rel="noopener noreferrer"
+       class="flex items-center gap-4 px-4 py-3 rounded-xl border border-base-300 bg-base-100 hover:border-primary/40 hover:bg-base-200 transition-all group">
+      <span class="flex items-center justify-center w-9 h-9 rounded-lg bg-warning/10 text-warning shrink-0" aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+      </span>
+      <span class="min-w-0 flex-1">
+        <span class="block font-semibold text-sm">Printer repair</span>
+        <span class="block text-xs text-base-content/50 truncate">Submit a service request for the Konica Minolta</span>
+      </span>
+      <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-base-content/30 group-hover:text-warning shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
+    </a>
 
-      <div class="flex items-start gap-4 px-4 py-3 border-b border-base-300">
-        <div class="flex items-center justify-center w-9 h-9 rounded-lg bg-accent/10 text-accent shrink-0">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/>
-          </svg>
-        </div>
-        <div class="min-w-0 flex-1">
-          <p class="font-semibold text-sm text-base-content">Fireman PrintOps MCP server</p>
-          <p class="text-xs text-base-content/60 mt-0.5">
-            Connect an AI assistant such as Claude to Ember and it can read the job list,
-            check the printer, and send a job — using your own Ember login.
-          </p>
-        </div>
-      </div>
+    <a href="https://mbgraphic.com/" target="_blank" rel="noopener noreferrer"
+       class="flex items-center gap-4 px-4 py-3 rounded-xl border border-base-300 bg-base-100 hover:border-primary/40 hover:bg-base-200 transition-all group">
+      <span class="flex items-center justify-center w-9 h-9 rounded-lg bg-warning/10 text-warning shrink-0" aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+      </span>
+      <span class="min-w-0 flex-1">
+        <span class="block font-semibold text-sm">Cutter repair</span>
+        <span class="block text-xs text-base-content/50 truncate">Submit a service request for the Duplo cutter</span>
+      </span>
+      <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-base-content/30 group-hover:text-warning shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
+    </a>
 
-      <div class="px-4 py-3">
+    <details id="mcp" name="help" class="help-topic rounded-xl border border-base-300 bg-base-100">
+      <summary class="flex items-center gap-4 px-4 py-3 cursor-pointer">
+        <span class="flex items-center justify-center w-9 h-9 rounded-lg bg-primary/10 text-primary shrink-0" aria-hidden="true">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
+        </span>
+        <span class="min-w-0 flex-1">
+          <span class="block font-semibold text-sm">Connect an AI assistant</span>
+          <span class="block text-xs text-base-content/50">It can read the job list and send a job with your Ember login.</span>
+        </span>
+        <svg class="help-chevron h-4 w-4 text-base-content/30 shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+      </summary>
+      <div class="px-5 pt-5 pb-6 border-t border-base-300">
         <p class="text-xs font-semibold uppercase tracking-wider text-base-content/40 mb-2">Server address</p>
         <div class="flex items-center gap-2">
           <code id="mcp-url" class="flex-1 min-w-0 text-xs bg-base-200 rounded-lg px-3 py-2 font-mono break-all">https://ember.bhm.li/mcp</code>
@@ -215,51 +202,81 @@
                   class="btn btn-sm btn-ghost shrink-0 border border-base-300"
                   data-copied="Copied">Copy</button>
         </div>
-
-        <p class="text-xs text-base-content/60 mt-3">
-          Add it as a custom connector in your assistant, then sign in with the same
-          username and password you use for Ember. Nothing extra to install.
-        </p>
-
-        <details class="mt-3">
-          <summary class="text-xs font-semibold text-primary cursor-pointer select-none">Command-line setup</summary>
-          <div class="mt-2 flex items-center gap-2">
-            <code id="mcp-cli" class="flex-1 min-w-0 text-xs bg-base-200 rounded-lg px-3 py-2 font-mono break-all">claude mcp add --transport http ember https://ember.bhm.li/mcp</code>
-            <button type="button" id="mcp-cli-copy" aria-label="Copy command-line setup command"
-                    class="btn btn-sm btn-ghost shrink-0 border border-base-300"
-                    data-copied="Copied">Copy</button>
-          </div>
-          <p class="text-xs text-base-content/50 mt-2">
-            Your browser opens so you can sign in; the assistant stores the token it gets back.
-            Access is limited to what your Ember account can already do, and jobs sent this way
-            still wait in the printer's hold queue until someone releases them.
-          </p>
-        </details>
+        <p class="text-xs text-base-content/60 mt-3">Add it as a custom connector, then sign in with the same username and password you use for Ember.</p>
+        <h2 class="text-sm font-semibold mt-4">Command line</h2>
+        <div class="flex items-center gap-2 mt-2">
+          <code id="mcp-cli" class="flex-1 min-w-0 text-xs bg-base-200 rounded-lg px-3 py-2 font-mono break-all">claude mcp add --transport http ember https://ember.bhm.li/mcp</code>
+          <button type="button" id="mcp-cli-copy" aria-label="Copy command-line setup command"
+                  class="btn btn-sm btn-ghost shrink-0 border border-base-300"
+                  data-copied="Copied">Copy</button>
+        </div>
+        <p class="text-xs text-base-content/60 mt-2">Your browser opens so you can sign in. Jobs sent this way still wait in the printer’s hold queue until someone releases them.</p>
       </div>
+    </details>
 
-    </div>
-  </section>
-
+  </div>
 </div>
+
+<dialog id="help-shot" class="modal">
+  <div class="modal-box max-w-4xl">
+    <form method="dialog" class="flex justify-end mb-2">
+      <button class="btn btn-sm btn-ghost">Close</button>
+    </form>
+    <img id="help-shot-img" alt="" class="rounded-lg border border-base-300">
+  </div>
+  <form method="dialog" class="modal-backdrop">
+    <button type="submit">Close</button>
+  </form>
+</dialog>
 
 <script>
   (function () {
+    function openFromHash() {
+      var id = location.hash.replace(/^#/, '');
+      if (!id) return;
+      var el = document.getElementById(id);
+      if (!el) return;
+      var topic = el.tagName === 'DETAILS' ? el : el.closest('details');
+      if (topic) topic.open = true;
+    }
+
+    document.querySelectorAll('details[name="help"]').forEach(function (item) {
+      item.addEventListener('toggle', function () {
+        if (!item.open) return;
+        document.querySelectorAll('details[name="help"]').forEach(function (other) {
+          if (other !== item) other.open = false;
+        });
+      });
+    });
+
+    openFromHash();
+    window.addEventListener('hashchange', openFromHash);
+
+    var dialog = document.getElementById('help-shot');
+    var shot = document.getElementById('help-shot-img');
+    document.querySelectorAll('[data-help-full]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        shot.src = button.getAttribute('data-help-full');
+        shot.alt = button.getAttribute('data-help-alt') || '';
+        dialog.showModal();
+      });
+    });
+
     function wireCopy(buttonId, sourceId) {
-      const button = document.getElementById(buttonId);
-      const source = document.getElementById(sourceId);
+      var button = document.getElementById(buttonId);
+      var source = document.getElementById(sourceId);
       if (!button || !source) return;
       button.addEventListener('click', function () {
-        // Fallback covers non-secure contexts where the clipboard API is absent.
-        const write = navigator.clipboard
+        var write = navigator.clipboard
           ? navigator.clipboard.writeText(source.textContent.trim())
           : Promise.reject();
         write.then(function () {
           button.textContent = button.dataset.copied;
           setTimeout(function () { button.textContent = 'Copy'; }, 1500);
         }).catch(function () {
-          const range = document.createRange();
+          var range = document.createRange();
           range.selectNodeContents(source);
-          const selection = window.getSelection();
+          var selection = window.getSelection();
           selection.removeAllRanges();
           selection.addRange(range);
         });

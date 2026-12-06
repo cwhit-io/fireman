@@ -1,0 +1,8 @@
+{% load static %}
+<button type="button"
+        class="rounded-lg border border-base-300 overflow-hidden cursor-pointer"
+        data-help-full="{% static src %}"
+        data-help-alt="{{ alt }}"
+        aria-label="Larger view. {{ alt }}">
+  <img src="{% static src %}" alt="" class="h-16 w-auto">
+</button>
