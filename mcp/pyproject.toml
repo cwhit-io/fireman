@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fireman-mcp"
+version = "0.1.0"
+description = "MCP server that wraps the live Fireman (PrintOps) HTTP API for upload and print."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "httpx>=0.27.0",
+    "fastmcp>=2.12,<5",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+fireman-mcp = "fireman_mcp.server:main"
+
+[tool.setuptools.packages.find]
+include = ["fireman_mcp*"]
+
+[tool.setuptools]
+package-dir = {"" = "."}
+
+[tool.ruff]
+# Lint with the Fireman repo settings; this subfolder is its own package.
+extend = "../pyproject.toml"
+
+[tool.ruff.lint.isort]
+known-first-party = ["fireman_mcp"]
+known-third-party = ["mcp", "fastmcp"]

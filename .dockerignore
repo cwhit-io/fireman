@@ -34,3 +34,4 @@ htmlcov/
 *.tmp
 .idea/
 .vscode/
+mcp/
