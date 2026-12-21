@@ -26,6 +26,7 @@ celerybeat-schedule*
 celerybeat.pid
 .pytest_cache/
 .coverage
+crates/ember-engine/target/
 crates/*/target/
 target/
 htmlcov/
