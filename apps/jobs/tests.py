@@ -577,6 +577,218 @@ class TestPreflight:
         assert "R1_CENTER" in job.preflight_rules_triggered
         assert any("centred" in m.lower() for m in job.preflight_messages)
 
+    def _make_raster_pdf_bytes(
+        self,
+        width_pt: float,
+        height_pt: float,
+        img_w_px: int,
+        img_h_px: int,
+        *,
+        pages: int = 1,
+        trim_box: tuple[float, float, float, float] | None = None,
+        bleed_box: tuple[float, float, float, float] | None = None,
+        mode: str = "CMYK",
+    ) -> bytes:
+        """Build a synthetic PDF with a full-bleed raster image and optional boxes."""
+        import io
+
+        from PIL import Image
+        from pypdf import PdfReader, PdfWriter
+        from pypdf.generic import NameObject, RectangleObject
+        from reportlab.lib.utils import ImageReader
+        from reportlab.pdfgen import canvas
+
+        fill = (10, 20, 30, 0) if mode == "CMYK" else (120, 80, 40)
+        img = Image.new(mode, (img_w_px, img_h_px), color=fill)
+        img_reader = ImageReader(img)
+
+        raw_buf = io.BytesIO()
+        c = canvas.Canvas(raw_buf, pagesize=(width_pt, height_pt), pageCompression=1)
+        for _ in range(pages):
+            c.drawImage(img_reader, 0, 0, width=width_pt, height=height_pt)
+            c.showPage()
+        c.save()
+
+        if trim_box is None and bleed_box is None:
+            return raw_buf.getvalue()
+
+        reader = PdfReader(io.BytesIO(raw_buf.getvalue()))
+        writer = PdfWriter()
+        for page in reader.pages:
+            out_page = writer.add_page(page)
+            if trim_box is not None:
+                out_page[NameObject("/TrimBox")] = RectangleObject(list(trim_box))
+            if bleed_box is not None:
+                out_page[NameObject("/BleedBox")] = RectangleObject(list(bleed_box))
+        out_buf = io.BytesIO()
+        writer.write(out_buf)
+        return out_buf.getvalue()
+
+    def test_rotate_pdf_pages_does_not_mutate_shared_reader(self):
+        """Passing a shared PdfReader to _rotate_pdf_pages leaves its pages intact."""
+        import io
+
+        from pypdf import PdfReader
+
+        from apps.jobs.preflight import _rotate_pdf_pages
+
+        w_pt, h_pt = 1536.048, 1024.056  # 21.334 × 14.223 in landscape
+        pdf_bytes = self._make_raster_pdf_bytes(
+            w_pt,
+            h_pt,
+            300,
+            200,
+            pages=2,
+            trim_box=(0.0, 0.0, w_pt, h_pt),
+            bleed_box=(0.0, 0.0, w_pt, h_pt),
+        )
+
+        # Simulate prior DPI/safe-zone reads on a shared reader
+        shared_reader = PdfReader(io.BytesIO(pdf_bytes), strict=False)
+        page0 = shared_reader.pages[0]
+        _ = page0.get_contents().operations
+        _ = page0.extract_text()
+
+        rotated_shared = _rotate_pdf_pages(pdf_bytes, 90, reader=shared_reader)
+        rotated_fresh = _rotate_pdf_pages(pdf_bytes, 90)
+
+        assert rotated_shared is not None
+        assert rotated_shared == rotated_fresh
+
+        # Caller-owned reader must keep its original boxes and mediabox
+        assert page0.get("/TrimBox") is not None
+        assert page0.get("/BleedBox") is not None
+        assert float(page0.mediabox.width) == pytest.approx(w_pt)
+        assert float(page0.mediabox.height) == pytest.approx(h_pt)
+
+        # Output PDF must have swapped mediabox and stripped pre-rotation boxes
+        out_reader = PdfReader(io.BytesIO(rotated_shared), strict=False)
+        assert len(out_reader.pages) == 2
+        for rotated_page in out_reader.pages:
+            assert float(rotated_page.mediabox.width) == pytest.approx(h_pt)
+            assert float(rotated_page.mediabox.height) == pytest.approx(w_pt)
+            assert rotated_page.get("/TrimBox") is None
+            assert rotated_page.get("/BleedBox") is None
+
+    def test_oversized_rotated_pdf_with_boxes_does_not_trigger_r4(self):
+        """Oversized landscape PDF with TrimBox/BleedBox rotated to portrait does not falsely add R4."""
+        from apps.jobs.preflight import run_preflight
+
+        # 21.334 × 14.223 in landscape (~3.556x of 6×4") against 4×6" portrait trim
+        w_pt, h_pt = 21.334 * 72.0, 14.223 * 72.0
+        trim_w_pt, trim_h_pt = 4.0 * 72.0, 6.0 * 72.0
+        pdf_bytes = self._make_raster_pdf_bytes(
+            w_pt,
+            h_pt,
+            2731,
+            1821,
+            pages=2,
+            trim_box=(0.0, 0.0, w_pt, h_pt),
+            bleed_box=(0.0, 0.0, w_pt, h_pt),
+            mode="RGB",
+        )
+
+        result = run_preflight(pdf_bytes, trim_w_pt, trim_h_pt)
+        assert "R5_ROTATED" in result.rules_triggered
+        assert "R8" in result.rules_triggered
+        assert "R4" not in result.rules_triggered
+        assert "R9_CRITICAL" not in result.rules_triggered
+        assert "R9_MARGINAL" not in result.rules_triggered
+        assert result.corrected_bytes is not None
+
+    def test_rotated_pdf_preserves_r7_thin_bleedbox_check(self):
+        """Thin BleedBox on a rotated PDF still triggers R7 instead of losing its boxes."""
+        from apps.jobs.preflight import run_preflight
+
+        # 6.125 × 4.125 in landscape with 4.5pt (< 7pt) BleedBox margin vs 4×6" portrait trim
+        w_pt, h_pt = 441.0, 297.0
+        pdf_bytes = self._make_raster_pdf_bytes(
+            w_pt,
+            h_pt,
+            1800,
+            1200,
+            trim_box=(4.5, 4.5, w_pt - 4.5, h_pt - 4.5),
+            bleed_box=(0.0, 0.0, w_pt, h_pt),
+        )
+
+        result = run_preflight(pdf_bytes, 288.0, 432.0)
+        assert "R5_ROTATED" in result.rules_triggered
+        assert "R7" in result.rules_triggered
+
+    def test_proportionally_oversized_artboard_uses_post_scale_dpi(self):
+        """Proportionally oversized artboard (~3.556x of 6×4\") evaluates DPI at printed trim size."""
+        from apps.jobs.preflight import run_preflight
+
+        # 21.334 × 14.223 in artboard with 2731 × 1821 px image:
+        # ~128 DPI unscaled at artboard size, ~455 DPI once R5 scales to 6×4" trim.
+        w_pt, h_pt = 21.334 * 72.0, 14.223 * 72.0
+        trim_w_pt, trim_h_pt = 6.0 * 72.0, 4.0 * 72.0
+        pdf_bytes = self._make_raster_pdf_bytes(w_pt, h_pt, 2731, 1821)
+
+        result = run_preflight(pdf_bytes, trim_w_pt, trim_h_pt)
+        assert "R5" in result.rules_triggered
+        assert "R9_CRITICAL" not in result.rules_triggered
+        assert "R9_MARGINAL" not in result.rules_triggered
+
+    def test_proportionally_oversized_artboard_marginal_printed_dpi_triggers_r9_marginal(
+        self,
+    ):
+        """Proportionally oversized artboard with ~200 printed DPI triggers R9_MARGINAL, not R9_CRITICAL."""
+        from apps.jobs.preflight import run_preflight
+
+        # 21.334 × 14.223 in artboard with 1200 × 800 px image:
+        # ~56 DPI unscaled, 200 DPI once R5 scales to 6×4" trim.
+        w_pt, h_pt = 21.334 * 72.0, 14.223 * 72.0
+        trim_w_pt, trim_h_pt = 6.0 * 72.0, 4.0 * 72.0
+        pdf_bytes = self._make_raster_pdf_bytes(w_pt, h_pt, 1200, 800)
+
+        result = run_preflight(pdf_bytes, trim_w_pt, trim_h_pt)
+        assert "R5" in result.rules_triggered
+        assert "R9_MARGINAL" in result.rules_triggered
+        assert "R9_CRITICAL" not in result.rules_triggered
+
+    def test_genuinely_low_dpi_at_trim_size_still_triggers_r9_critical(self):
+        """A genuinely low-DPI image at actual 6×4\" trim size still triggers R9_CRITICAL."""
+        from apps.jobs.preflight import run_preflight
+
+        trim_w_pt, trim_h_pt = 6.0 * 72.0, 4.0 * 72.0
+        # 600 × 400 px at 6×4" = 100 DPI (< 150)
+        pdf_bytes = self._make_raster_pdf_bytes(trim_w_pt, trim_h_pt, 600, 400)
+
+        result = run_preflight(pdf_bytes, trim_w_pt, trim_h_pt)
+        assert "R9_CRITICAL" in result.rules_triggered
+
+    def test_oversized_artboard_with_low_printed_dpi_still_triggers_r9_critical(self):
+        """An oversized artboard whose post-scale printed DPI is still <150 fires R9_CRITICAL."""
+        from apps.jobs.preflight import run_preflight
+
+        # 21.334 × 14.223 in artboard with 600 × 400 px image:
+        # ~28 DPI unscaled, still only 100 DPI printed at 6×4" (and 4×6" rotated).
+        w_pt, h_pt = 21.334 * 72.0, 14.223 * 72.0
+        pdf_bytes = self._make_raster_pdf_bytes(w_pt, h_pt, 600, 400)
+
+        same_orient = run_preflight(pdf_bytes, 6.0 * 72.0, 4.0 * 72.0)
+        assert "R5" in same_orient.rules_triggered
+        assert "R9_CRITICAL" in same_orient.rules_triggered
+        assert any("99" in note or "100" in note for note in same_orient.notes)
+
+        rotated = run_preflight(pdf_bytes, 4.0 * 72.0, 6.0 * 72.0)
+        assert "R5_ROTATED" in rotated.rules_triggered
+        assert "R9_CRITICAL" in rotated.rules_triggered
+        assert any("99" in note or "100" in note for note in rotated.notes)
+
+    def test_non_proportional_oversized_pdf_still_triggers_r9_critical(self):
+        """A non-scaled (R6 AR mismatch) low-DPI PDF does not get R5 DPI scaling."""
+        from apps.jobs.preflight import run_preflight
+
+        # 11 × 8.5 in landscape letter (AR 1.29) against 3.5 × 2 in card (AR 1.75) → R6
+        # 800 × 600 px on 11 × 8.5 in = ~70 DPI unscaled (< 150)
+        pdf_bytes = self._make_raster_pdf_bytes(792.0, 612.0, 800, 600)
+
+        result = run_preflight(pdf_bytes, 252.0, 144.0)
+        assert "R6" in result.rules_triggered
+        assert "R9_CRITICAL" in result.rules_triggered
+
 
 class TestJobApplyTemplateView:
     """Tests for the Change-Template flow, including fit-mode selection."""
