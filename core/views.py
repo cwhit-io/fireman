@@ -12,6 +12,7 @@ import qrcode
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.cache import cache
 from django.http import HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -22,6 +23,7 @@ from reportlab.pdfgen import canvas
 logger = logging.getLogger(__name__)
 
 MAX_QR_DATA_LEN = 2000
+ZIPLINE_LINKS_CACHE_TTL = 60
 _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 _FINDER_BORDER = 4
 _BODY_SHAPES = {"square", "circle", "rounded", "diamond", "vertical", "horizontal"}
@@ -84,9 +86,11 @@ def short_links(request):
     from .forms import ShortLinkForm
     from .models import ShortLink
     from .zipline import (
+        ZIPLINE_LINKS_CACHE_KEY,
         ZiplineError,
         configured,
         create_short_link,
+        invalidate_short_links_cache,
         list_short_links,
         public_short_url,
     )
@@ -112,17 +116,26 @@ def short_links(request):
                 views=int(created.get("views") or 0),
                 created_by=request.user,
             )
+            invalidate_short_links_cache()
             messages.success(request, "Link created.")
             return redirect(f"{reverse('short_links')}?new={link.pk}")
 
     links = list(ShortLink.objects.select_related("created_by"))
     refresh_error = ""
     if links and configured():
-        try:
-            remote = {item["id"]: item for item in list_short_links() if item.get("id")}
-        except ZiplineError:
-            refresh_error = "unavailable"
-        else:
+        force_refresh = _validate_bool(request.GET.get("refresh"), default=False)
+        remote = None if force_refresh else cache.get(ZIPLINE_LINKS_CACHE_KEY)
+        if remote is None:
+            try:
+                remote = {
+                    item["id"]: item for item in list_short_links() if item.get("id")
+                }
+            except ZiplineError:
+                refresh_error = "unavailable"
+            else:
+                cache.set(ZIPLINE_LINKS_CACHE_KEY, remote, ZIPLINE_LINKS_CACHE_TTL)
+
+        if remote is not None:
             changed = []
             for link in links:
                 item = remote.get(link.zipline_id)

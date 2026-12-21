@@ -2,6 +2,7 @@
 Base Django settings shared by all environments.
 """
 
+import sys
 from pathlib import Path
 
 import environ
@@ -109,6 +110,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "core.context_processors.AskEmberJobMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     # Wagtail middleware removed
@@ -303,8 +305,25 @@ CHANNEL_LAYERS = {
     }
 }
 
-# Celery
-REDIS_URL = env("REDIS_URL")
+# Cache & Celery
+REDIS_URL = env("REDIS_URL").strip()
+_RUNNING_TESTS = "pytest" in sys.modules or "test" in sys.argv
+if env("REDIS_URL", default="").strip() and not DEBUG and not _RUNNING_TESTS:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": REDIS_URL,
+            "KEY_PREFIX": "ember",
+        }
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "ember-local",
+        }
+    }
+
 CELERY_BROKER_URL = REDIS_URL
 CELERY_RESULT_BACKEND = REDIS_URL
 CELERY_ACCEPT_CONTENT = ["json"]

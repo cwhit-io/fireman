@@ -615,6 +615,14 @@ class TestJobStatusConsumer:
 class TestShortLinks:
     """Staff short links backed by Zipline. The HTTP client is mocked."""
 
+    @pytest.fixture(autouse=True)
+    def clear_cache(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        yield
+        cache.clear()
+
     def test_anonymous_links_require_login(self, client: Client):
         response = client.get(reverse("short_links"))
         assert response.status_code == 302
@@ -812,6 +820,93 @@ class TestShortLinks:
 
         assert ShortLink.objects.count() == 0
 
+    def test_list_short_links_is_cached_and_refresh_bypasses_cache(
+        self, client: Client, user, settings, monkeypatch
+    ):
+        settings.ZIPLINE_URL = "https://links.example"
+        settings.ZIPLINE_TOKEN = "test-token"
+        from core.models import ShortLink
+
+        link = ShortLink.objects.create(
+            zipline_id="zid-cache",
+            code="Cache",
+            destination="https://example.com/cache",
+            short_url="https://links.example/go/Cache",
+            views=1,
+            created_by=user,
+        )
+        calls = {"n": 0}
+
+        def fake_list():
+            calls["n"] += 1
+            return [{"id": "zid-cache", "views": 10 * calls["n"]}]
+
+        monkeypatch.setattr("core.zipline.list_short_links", fake_list)
+        client.force_login(user)
+
+        # First GET populates the cache.
+        assert client.get(reverse("short_links")).status_code == 200
+        assert calls["n"] == 1
+        link.refresh_from_db()
+        assert link.views == 10
+
+        # Second GET serves from cache without calling Zipline again.
+        assert client.get(reverse("short_links")).status_code == 200
+        assert calls["n"] == 1
+
+        # ?refresh=1 bypasses the cache and refreshes counts.
+        assert client.get(f"{reverse('short_links')}?refresh=1").status_code == 200
+        assert calls["n"] == 2
+        link.refresh_from_db()
+        assert link.views == 20
+
+    def test_creating_short_link_invalidates_cache(
+        self, client: Client, user, settings, monkeypatch
+    ):
+        settings.ZIPLINE_URL = "https://links.example"
+        settings.ZIPLINE_TOKEN = "test-token"
+        from core.models import ShortLink
+
+        ShortLink.objects.create(
+            zipline_id="zid-old",
+            code="Old",
+            destination="https://example.com/old",
+            short_url="https://links.example/go/Old",
+            views=2,
+            created_by=user,
+        )
+        calls = {"n": 0}
+
+        def fake_list():
+            calls["n"] += 1
+            return [{"id": "zid-old", "views": 2 + calls["n"]}]
+
+        def fake_create(destination, vanity=""):
+            return {
+                "id": "zid-fresh",
+                "code": "Fresh",
+                "vanity": vanity,
+                "url": "https://links.example/go/Fresh",
+                "views": 0,
+            }
+
+        monkeypatch.setattr("core.zipline.list_short_links", fake_list)
+        monkeypatch.setattr("core.zipline.create_short_link", fake_create)
+        client.force_login(user)
+
+        # Warm the cache.
+        assert client.get(reverse("short_links")).status_code == 200
+        assert calls["n"] == 1
+
+        # Creating a short link invalidates the cached list.
+        resp = client.post(
+            reverse("short_links"),
+            {"destination": "https://example.com/fresh", "vanity": "", "note": ""},
+        )
+        assert resp.status_code == 302
+        assert client.get(resp.url).status_code == 200
+        assert calls["n"] == 2
+
 
 class TestZiplineClient:
     def test_list_accepts_a_bare_list_and_sends_the_raw_token(
@@ -821,67 +916,105 @@ class TestZiplineClient:
         settings.ZIPLINE_TOKEN = "test-token"
         seen = {}
 
-        class Resp:
-            def read(self):
-                return b'[{"id": "a", "views": 2}]'
+        class FakeResponse:
+            status_code = 200
+            content = b'[{"id": "a", "views": 2}]'
 
-            def __enter__(self):
-                return self
+            def json(self):
+                return [{"id": "a", "views": 2}]
 
-            def __exit__(self, *args):
-                return False
+        class FakeSession:
+            headers = {
+                "Accept": "application/json",
+                "User-Agent": "Chrome/128.0.0.0",
+            }
 
-        def urlopen(request, timeout=0):
-            seen["auth"] = request.get_header("Authorization")
-            seen["ua"] = request.get_header("User-agent")
-            return Resp()
+            def request(self, method, url, json=None, headers=None, timeout=0):
+                seen["method"] = method
+                seen["url"] = url
+                seen["auth"] = (headers or {}).get("Authorization")
+                seen["ua"] = self.headers.get("User-Agent")
+                return FakeResponse()
 
-        monkeypatch.setattr("core.zipline.urllib.request.urlopen", urlopen)
+        fake_session = FakeSession()
+        monkeypatch.setattr("core.zipline._get_session", lambda: fake_session)
         from core.zipline import list_short_links
 
         assert list_short_links() == [{"id": "a", "views": 2}]
+        assert seen["method"] == "GET"
+        assert seen["url"] == "https://links.example/api/user/urls"
         assert seen["auth"] == "test-token"
         assert "Chrome" in seen["ua"]
+
+    def test_get_session_reuses_keep_alive_session_with_browser_ua(self):
+        from core.zipline import _get_session
+
+        s1 = _get_session()
+        s2 = _get_session()
+        assert s1 is s2
+        assert "Chrome" in s1.headers["User-Agent"]
 
     def test_list_accepts_a_page_object(self, settings, monkeypatch):
         settings.ZIPLINE_URL = "https://links.example"
         settings.ZIPLINE_TOKEN = "test-token"
 
-        class Resp:
-            def read(self):
-                return b'{"page": [{"id": "b", "views": 1}]}'
+        class FakeResponse:
+            status_code = 200
+            content = b'{"page": [{"id": "b", "views": 1}]}'
 
-            def __enter__(self):
-                return self
+            def json(self):
+                return {"page": [{"id": "b", "views": 1}]}
 
-            def __exit__(self, *args):
-                return False
+        class FakeSession:
+            def request(self, *args, **kwargs):
+                return FakeResponse()
 
-        monkeypatch.setattr(
-            "core.zipline.urllib.request.urlopen", lambda *args, **kwargs: Resp()
-        )
+        monkeypatch.setattr("core.zipline._get_session", lambda: FakeSession())
         from core.zipline import list_short_links
 
         assert list_short_links() == [{"id": "b", "views": 1}]
 
     def test_http_error_uses_zipline_message(self, settings, monkeypatch):
-        import urllib.error
-        from io import BytesIO
-
         settings.ZIPLINE_URL = "https://links.example"
         settings.ZIPLINE_TOKEN = "test-token"
-        error = urllib.error.HTTPError(
-            "https://links.example/api/user/urls",
-            400,
-            "bad",
-            hdrs=None,
-            fp=BytesIO(b'{"message": "Vanity taken"}'),
-        )
-        monkeypatch.setattr(
-            "core.zipline.urllib.request.urlopen",
-            lambda *args, **kwargs: (_ for _ in ()).throw(error),
-        )
+
+        class FakeErrorResponse:
+            status_code = 400
+            content = b'{"message": "Vanity taken"}'
+
+            def json(self):
+                return {"message": "Vanity taken"}
+
+        class FakeSession:
+            def request(self, *args, **kwargs):
+                return FakeErrorResponse()
+
+        monkeypatch.setattr("core.zipline._get_session", lambda: FakeSession())
         from core.zipline import ZiplineError, create_short_link
 
         with pytest.raises(ZiplineError, match="Vanity taken"):
             create_short_link("https://example.com/page", "taken")
+
+
+def test_detail_response_reuses_job_for_ask_ember(rf, django_assert_num_queries):
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from django.template.response import TemplateResponse
+    from django.urls import resolve
+
+    from core.context_processors import (
+        AskEmberJobMiddleware,
+        _ask_ember_file_for_request,
+    )
+
+    job = SimpleNamespace(pk=uuid4(), name="Bulletin", owner_id=42)
+    request = rf.get(reverse("jobs:detail", kwargs={"pk": job.pk}))
+    request.user = SimpleNamespace(pk=42, is_staff=False)
+    request.resolver_match = resolve(request.path)
+    response = TemplateResponse(request, "jobs/job_detail.html", {"job": job})
+    with django_assert_num_queries(0):
+        AskEmberJobMiddleware(lambda req: response).process_template_response(
+            request, response
+        )
+        assert _ask_ember_file_for_request(request, request.resolver_match) == job.name

@@ -12,11 +12,16 @@ MAILBOX = "term_fireman"
 
 @pytest.fixture(autouse=True)
 def configure_ember(settings, monkeypatch, tmp_path):
+    from .ask_ember import clear_avatar_cache
+
     settings.ASK_EMBER_ORCA_BOT_ID = "ember"
     settings.ASK_EMBER_ORCA_CLI = "/opt/orca/bin/orca"
     settings.ASK_EMBER_ORCA_MAILBOX = MAILBOX
     settings.ASK_EMBER_ORCA_BOT_DIR = tmp_path
+    clear_avatar_cache()
     monkeypatch.setattr("core.ask_ember.ensure_mailbox", lambda: MAILBOX)
+    yield
+    clear_avatar_cache()
 
 
 def test_requires_login(client):
@@ -433,3 +438,84 @@ def test_new_chat_clears_the_transcript_and_the_orca_thread(client, user):
 
 def test_new_chat_requires_login(client):
     assert client.post(reverse("core:ask_ember"), {"new_chat": "1"}).status_code == 401
+
+
+@pytest.mark.django_db
+def test_avatar_metadata_is_cached_until_file_changes(client, user, tmp_path):
+    from pathlib import Path
+
+    bot_json = tmp_path / "bot.json"
+    image_file = tmp_path / "avatar.png"
+    bot_json.write_text(
+        json.dumps({"avatar": "upload:abc", "avatarRevision": 11}),
+        encoding="utf-8",
+    )
+    image_file.write_bytes(b"png-bytes")
+
+    client.force_login(user)
+    page_url = reverse("jobs:list")
+    reads = {"count": 0}
+    orig_read_text = Path.read_text
+
+    def counting_read_text(self, *args, **kwargs):
+        if self == bot_json:
+            reads["count"] += 1
+        return orig_read_text(self, *args, **kwargs)
+
+    with patch.object(Path, "read_text", counting_read_text):
+        r1 = client.get(page_url)
+        r2 = client.get(page_url)
+        assert r1.context["ask_ember_avatar_url"].endswith("?v=11")
+        assert r2.context["ask_ember_avatar_url"].endswith("?v=11")
+        assert reads["count"] == 1
+
+        # Changing bot.json invalidates the mtime-keyed cache immediately.
+        bot_json.write_text(
+            json.dumps({"avatar": "upload:abc", "avatarRevision": 120}),
+            encoding="utf-8",
+        )
+        r3 = client.get(page_url)
+        assert r3.context["ask_ember_avatar_url"].endswith("?v=120")
+        assert reads["count"] == 2
+
+
+@pytest.mark.django_db
+def test_context_processor_avoids_requerying_printjob_when_preloaded(
+    rf, user, django_assert_num_queries
+):
+    from django.urls import resolve
+
+    from apps.jobs.models import PrintJob
+
+    from .context_processors import ask_ember
+
+    job = PrintJob.objects.create(name="Sunday Bulletin.pdf", owner=user)
+    detail_path = reverse("jobs:detail", args=[job.pk])
+
+    # Preloaded on request -> zero DB queries.
+    request = rf.get(detail_path)
+    request.user = user
+    request.resolver_match = resolve(detail_path)
+    request._ask_ember_job = job
+    with django_assert_num_queries(0):
+        ctx = ask_ember(request)
+    assert ctx["ask_ember_file"] == "Sunday Bulletin.pdf"
+
+    # Without preloaded job -> 1 lightweight query, memoized across repeated calls.
+    request2 = rf.get(detail_path)
+    request2.user = user
+    request2.resolver_match = resolve(detail_path)
+    with django_assert_num_queries(1):
+        ctx1 = ask_ember(request2)
+        ctx2 = ask_ember(request2)
+    assert ctx1["ask_ember_file"] == "Sunday Bulletin.pdf"
+    assert ctx2["ask_ember_file"] == "Sunday Bulletin.pdf"
+
+    # Non-detail route -> zero DB queries.
+    list_path = reverse("jobs:list")
+    request3 = rf.get(list_path)
+    request3.user = user
+    request3.resolver_match = resolve(list_path)
+    with django_assert_num_queries(0):
+        ctx3 = ask_ember(request3)
+    assert ctx3["ask_ember_file"] == ""
