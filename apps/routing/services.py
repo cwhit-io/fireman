@@ -1,5 +1,5 @@
 """
-Send PDFs to Fiery via LPD (lpr) or IPP (lp).
+Send PDFs to Fiery via LPD (lpr), IPP (lp), or Fiery REST API v5.
 """
 
 from __future__ import annotations
@@ -256,14 +256,229 @@ def send_to_fiery_ipp(
     return result
 
 
-def test_printer_connection(preset) -> dict:
-    """
-    Check that the printer queue named in *preset* is reachable.
+def get_fiery_transport() -> str:
+    """Return the active Fiery routing transport ('cups' or 'api')."""
+    from django.conf import settings
 
-    Returns a dict with:
-      ``ok``      – True if the queue responded, False otherwise
-      ``message`` – Human-readable result string
+    transport = (
+        str(getattr(settings, "FIERY_TRANSPORT", "cups") or "cups").strip().lower()
+    )
+    if transport not in {"cups", "api"}:
+        raise ValueError(
+            f"Unsupported FIERY_TRANSPORT={transport!r}; expected 'cups' or 'api'."
+        )
+    return transport
+
+
+def send_to_fiery_api(
+    pdf_path: str,
+    preset,
+    *,
+    dry_run: bool = False,
+    title: str = "",
+    duplex_override: str | None = None,
+    sheet_size_pt: tuple[float, float] | None = None,
+    copies: int | None = None,
+    extra_attributes: dict[str, str] | None = None,
+    client=None,
+) -> dict:
+    """Send *pdf_path* to the Fiery Hold queue via the Fiery REST API v5.
+
+    Returns a dict containing ``transport``, ``fiery_job_id``, ``status``,
+    ``queue``, ``elapsed_ms``, and ``warnings``.
     """
+    from apps.routing.fiery_api import (
+        FieryClient,
+        map_preset_to_fiery_attributes,
+    )
+
+    effective_copies = copies if copies is not None else getattr(preset, "copies", 1)
+
+    if dry_run:
+        attributes, warnings = map_preset_to_fiery_attributes(
+            preset,
+            pdf_path=pdf_path,
+            sheet_size_pt=sheet_size_pt,
+            copies=effective_copies,
+            duplex_override=duplex_override,
+        )
+        for warning in warnings:
+            logger.warning("Fiery API preset mapping warning: %s", warning)
+        logger.info(
+            "Dry-run sending to Fiery API (Hold): title=%r attributes=%s",
+            title,
+            sorted(attributes.keys()),
+        )
+        return {
+            "transport": "api",
+            "dry_run": True,
+            "fiery_job_id": None,
+            "status": "dry_run",
+            "queue": "hold",
+            "elapsed_ms": 0.0,
+            "warnings": warnings,
+        }
+
+    if client is not None:
+        result = client.submit_pdf_to_hold(
+            pdf_path,
+            title=title,
+            preset=preset,
+            sheet_size_pt=sheet_size_pt,
+            copies=effective_copies,
+            duplex_override=duplex_override,
+            extra_attributes=extra_attributes,
+        )
+    else:
+        with FieryClient.from_settings() as fiery:
+            result = fiery.submit_pdf_to_hold(
+                pdf_path,
+                title=title,
+                preset=preset,
+                sheet_size_pt=sheet_size_pt,
+                copies=effective_copies,
+                duplex_override=duplex_override,
+                extra_attributes=extra_attributes,
+            )
+
+    for warning in result.warnings:
+        logger.warning(
+            "Fiery API submit warning (fiery_job_id=%s): %s",
+            result.job_id,
+            warning,
+        )
+
+    logger.info(
+        "Sent to Fiery API (Hold): fiery_job_id=%s queue=%s status=%s elapsed_ms=%.2f",
+        result.job_id,
+        result.queue,
+        result.status,
+        result.elapsed_ms,
+    )
+    return {
+        "transport": "api",
+        "fiery_job_id": result.job_id,
+        "status": result.status,
+        "queue": result.queue,
+        "elapsed_ms": result.elapsed_ms,
+        "warnings": result.warnings,
+    }
+
+
+def send_to_fiery(
+    pdf_path: str,
+    preset,
+    *,
+    dry_run: bool = False,
+    title: str = "",
+    duplex_override: str | None = None,
+    print_user: str | None = None,
+    sheet_size_pt: tuple[float, float] | None = None,
+    via: str = "ipp",
+) -> dict | subprocess.CompletedProcess | None:
+    """Dispatch PDF routing according to ``settings.FIERY_TRANSPORT``.
+
+    - ``"cups"`` (default): preserves the existing ``lp`` (IPP) / ``lpr`` (LPD) path.
+    - ``"api"``: sends to the Fiery Hold queue via Fiery REST API v5 and returns
+      a dict including ``fiery_job_id``.
+    """
+    transport = get_fiery_transport()
+    if transport == "api":
+        return send_to_fiery_api(
+            pdf_path,
+            preset,
+            dry_run=dry_run,
+            title=title,
+            duplex_override=duplex_override,
+            sheet_size_pt=sheet_size_pt,
+        )
+
+    if via == "lpr":
+        return send_to_fiery_lpr(
+            pdf_path,
+            preset,
+            dry_run=dry_run,
+            title=title,
+            duplex_override=duplex_override,
+            print_user=print_user,
+        )
+
+    return send_to_fiery_ipp(
+        pdf_path,
+        preset.printer_queue,
+        preset,
+        dry_run=dry_run,
+        title=title,
+        print_user=print_user,
+        duplex_override=duplex_override,
+        sheet_size_pt=sheet_size_pt,
+    )
+
+
+def check_fiery_health(preset=None) -> dict:
+    """Check Fiery reachability for the configured ``FIERY_TRANSPORT``.
+
+    When ``FIERY_TRANSPORT == "api"``, performs an unauthenticated
+    ``GET /live/api/v5/status`` check (healthy when ``data.item.fiery == "running"``).
+    When ``FIERY_TRANSPORT == "cups"``, delegates to CUPS queue checks.
+    """
+    transport = get_fiery_transport()
+    if transport == "api":
+        from apps.routing.fiery_api import FieryApiError, FieryClient
+
+        client = FieryClient.from_settings()
+        try:
+            payload = client.status()
+        except FieryApiError as exc:
+            return {
+                "ok": False,
+                "transport": "api",
+                "message": str(exc),
+            }
+        finally:
+            client.close()
+
+        item = (
+            payload.get("data", {}).get("item", {})
+            if isinstance(payload, dict) and isinstance(payload.get("data"), dict)
+            else {}
+        )
+        fiery_state = str(item.get("fiery") or "").strip()
+        ok = fiery_state.lower() == "running"
+        return {
+            "ok": ok,
+            "transport": "api",
+            "fiery": fiery_state,
+            "message": f"Fiery API status: {fiery_state or 'unknown'}.",
+            "data": item,
+        }
+
+    if preset is not None:
+        result = _test_cups_printer_connection(preset)
+        return {**result, "transport": "cups"}
+
+    if shutil.which("lpstat"):
+        try:
+            proc = subprocess.run(
+                ["lpstat", "-r"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            msg = (proc.stdout or proc.stderr).strip() or "CUPS status checked."
+            return {"ok": proc.returncode == 0, "transport": "cups", "message": msg}
+        except Exception as exc:
+            return {"ok": False, "transport": "cups", "message": str(exc)}
+
+    return {
+        "ok": False,
+        "transport": "cups",
+        "message": "lpstat is not available on this system.",
+    }
+
+
+def _test_cups_printer_connection(preset) -> dict:
+    """Check CUPS queue reachability via lpstat/lp."""
     queue = preset.printer_queue.strip()
     if not queue:
         return {"ok": False, "message": "No printer queue configured."}
@@ -324,3 +539,20 @@ def test_printer_connection(preset) -> dict:
         "ok": False,
         "message": "Neither lpstat nor lp is available on this system.",
     }
+
+
+def test_printer_connection(preset) -> dict:
+    """
+    Check that the printer queue named in *preset* is reachable.
+
+    When ``FIERY_TRANSPORT == "api"``, checks Fiery health via
+    ``GET /live/api/v5/status``. Otherwise queries the CUPS queue via
+    ``lpstat``/``lp``.
+
+    Returns a dict with:
+      ``ok``      – True if the target responded cleanly, False otherwise
+      ``message`` – Human-readable result string
+    """
+    if get_fiery_transport() == "api":
+        return check_fiery_health(preset)
+    return _test_cups_printer_connection(preset)
