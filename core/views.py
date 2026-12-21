@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import uuid
+from pathlib import Path
 from urllib.parse import unquote as urlunquote
 
 import qrcode
@@ -1034,8 +1035,16 @@ def printer_driver_download(request, platform):
 
         raise Http404
 
-    file_path = settings.ASSETS_DIR / "printer" / filename
-    if not file_path.exists():
+    file_path = None
+    for base in (
+        getattr(settings, "PRINTER_ASSETS_DIR", settings.ASSETS_DIR / "printer"),
+        settings.ASSETS_DIR / "printer",
+    ):
+        candidate = Path(base) / filename
+        if candidate.exists():
+            file_path = candidate
+            break
+    if file_path is None:
         from django.http import Http404
 
         raise Http404

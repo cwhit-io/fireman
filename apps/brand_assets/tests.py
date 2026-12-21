@@ -34,6 +34,16 @@ class TestPublicAccess:
         assert response.status_code == 200
         assert response["Content-Type"] == "image/svg+xml"
 
+    def test_preview_svg_is_public_without_debug_media(self, client, settings):
+        settings.DEBUG = False
+        asset = _make_asset()
+        url = reverse("brand_assets:preview", args=[asset.pk])
+        response = client.get(url)
+        assert response.status_code == 200
+        assert response["Content-Type"] == "image/svg+xml"
+        assert "Content-Disposition" not in response
+        assert b"<svg" in response.content
+
 
 class TestBrandAssetsJson:
     def test_returns_json_index(self, client):
@@ -51,7 +61,9 @@ class TestBrandAssetsJson:
         assert payload["name"] == "Ember Brand Assets"
         assert payload["assets"][0]["name"] == asset.name
         assert payload["assets"][0]["category"] == "Logos"
-        assert payload["assets"][0]["svg"].startswith("http://testserver/media/")
+        assert payload["assets"][0]["svg"] == (
+            f"http://testserver{reverse('brand_assets:preview', args=[asset.pk])}"
+        )
         assert payload["assets"][0]["downloads"]["svg"]["color"].startswith("http://")
         assert payload["colors"][0]["hex"] == "#FF0000"
         assert payload["colors"][0]["cmyk"] == "C:0 M:100 Y:100 K:0"
