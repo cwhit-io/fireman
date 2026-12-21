@@ -994,3 +994,27 @@ class TestZiplineClient:
 
         with pytest.raises(ZiplineError, match="Vanity taken"):
             create_short_link("https://example.com/page", "taken")
+
+
+def test_detail_response_reuses_job_for_ask_ember(rf, django_assert_num_queries):
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from django.template.response import TemplateResponse
+    from django.urls import resolve
+
+    from core.context_processors import (
+        AskEmberJobMiddleware,
+        _ask_ember_file_for_request,
+    )
+
+    job = SimpleNamespace(pk=uuid4(), name="Bulletin", owner_id=42)
+    request = rf.get(reverse("jobs:detail", kwargs={"pk": job.pk}))
+    request.user = SimpleNamespace(pk=42, is_staff=False)
+    request.resolver_match = resolve(request.path)
+    response = TemplateResponse(request, "jobs/job_detail.html", {"job": job})
+    with django_assert_num_queries(0):
+        AskEmberJobMiddleware(lambda req: response).process_template_response(
+            request, response
+        )
+        assert _ask_ember_file_for_request(request, request.resolver_match) == job.name

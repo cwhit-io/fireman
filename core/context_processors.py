@@ -2,6 +2,7 @@ import shutil
 import time
 
 from django.conf import settings
+from django.utils.deprecation import MiddlewareMixin
 
 from .ask_ember import (
     avatar_url,
@@ -104,3 +105,13 @@ def disk_usage(request):
         return data
     except OSError:
         return {}
+
+
+class AskEmberJobMiddleware(MiddlewareMixin):
+    """Expose the detail view's job before Django runs context processors."""
+
+    def process_template_response(self, request, response):
+        match = request.resolver_match
+        if match and match.view_name == "jobs:detail" and response.context_data:
+            request._ask_ember_job = response.context_data.get("job")
+        return response
