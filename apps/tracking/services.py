@@ -20,74 +20,11 @@ import logging
 from datetime import UTC, datetime
 from decimal import Decimal
 
-import requests
-from django.conf import settings
+from apps.routing.fiery_api import FieryApiError, get_pooled_fiery_client
 
 from .models import CostRate, PrintLog
 
 logger = logging.getLogger(__name__)
-
-
-def _fiery_settings() -> dict:
-    """Read Fiery connection settings at call time so .env changes take effect without restart."""
-    ip = (
-        getattr(settings, "FIERY_IP", "")
-        or getattr(settings, "FIERY_HOST", "")
-        or "10.10.96.103"
-    )
-    return {
-        "ip": ip,
-        # IC-419 is Fiery FS400 platform → API v4
-        # v5 is FS500+/FS600+. Try v4 first; fall back to v5 if needed.
-        "base": f"https://{ip}/live/api/v4",
-        "user": getattr(settings, "FIERY_API_USER", "admin"),
-        "password": getattr(settings, "FIERY_API_PASS", ""),
-        # accessrights must be a key registered in Fiery Configure → Security → APIs
-        "accessrights": getattr(settings, "FIERY_API_KEY", ""),
-        "verify": getattr(settings, "FIERY_VERIFY_SSL", False),
-    }
-
-
-def _login(session: requests.Session, cfg: dict) -> str | None:
-    """
-    Authenticate against the Fiery REST API over HTTPS only.
-    Returns None on success, or an error string on failure.
-    """
-    # Try HTTPS v4, then HTTPS v5 in sequence (never fall back to plaintext HTTP).
-    candidates = [
-        cfg["base"],
-        cfg["base"].replace("/v4", "/v5"),
-    ]
-    last_exc: Exception | None = None
-    for base in candidates:
-        try:
-            resp = session.post(
-                f"{base}/login",
-                json={
-                    "username": cfg["user"],
-                    "password": cfg["password"],
-                    "accessrights": cfg["accessrights"],
-                },
-                verify=cfg["verify"],
-                timeout=10,
-            )
-            resp.raise_for_status()
-            # Store the working base on the session for later calls
-            session._fiery_base = base
-            logger.info("Fiery login succeeded at %s", base)
-            return None
-        except requests.RequestException as exc:
-            logger.warning("Fiery login attempt failed at %s: %s", base, exc)
-            last_exc = exc
-    return str(last_exc)
-
-
-def _logout(session: requests.Session, cfg: dict) -> None:
-    base = getattr(session, "_fiery_base", cfg["base"])
-    try:
-        session.delete(f"{base}/login", verify=cfg["verify"], timeout=5)
-    except requests.RequestException:
-        pass
 
 
 def _parse_fiery_dt(value: str | None) -> datetime | None:
@@ -110,21 +47,6 @@ def _color_mode(raw: str) -> str:
     if raw in ("grayscale", "bw", "black and white", "black&white", "monochrome"):
         return PrintLog.ColorMode.BW
     return PrintLog.ColorMode.MIXED
-
-
-def _extract_jobs_list(payload) -> list[dict]:
-    """Unwrap Fiery v4/v5 job list responses (including ``data.items`` envelopes)."""
-    if isinstance(payload, list):
-        return payload
-    if isinstance(payload, dict):
-        data = payload.get("data")
-        if isinstance(data, dict) and isinstance(data.get("items"), list):
-            return data["items"]
-        if isinstance(payload.get("jobs"), list):
-            return payload["jobs"]
-        if isinstance(data, list):
-            return data
-    return []
 
 
 def _build_print_log(entry: dict, rate: CostRate | None) -> tuple[PrintLog | None, str]:
@@ -190,34 +112,18 @@ def sync_fiery_logs(limit: int = 500) -> dict:
     Pull the latest *limit* completed jobs from the Fiery and import new ones.
     Returns a summary dict: {"created": N, "skipped": N, "errors": N}.
     """
-    cfg = _fiery_settings()
+
     rate = CostRate.objects.filter(active=True).order_by("-updated_at").first()
     summary = {"created": 0, "skipped": 0, "errors": 0}
 
-    with requests.Session() as session:
-        session.headers.update(
-            {"Accept": "application/json", "Content-Type": "application/json"}
+    try:
+        jobs = get_pooled_fiery_client().list_jobs(
+            params={"jobstatus": "printed", "limit": limit}
         )
-
-        login_error = _login(session, cfg)
-        if login_error:
-            return {"error": f"Could not authenticate with Fiery — {login_error}"}
-
-        base = session._fiery_base
-        try:
-            resp = session.get(
-                f"{base}/jobs",
-                params={"jobstatus": "printed", "limit": limit},
-                verify=cfg["verify"],
-                timeout=30,
-            )
-            resp.raise_for_status()
-            jobs = _extract_jobs_list(resp.json())
-        except requests.RequestException as exc:
-            logger.error("Failed to fetch Fiery job log: %s", exc)
-            return {"error": str(exc)}
-        finally:
-            _logout(session, cfg)
+        if not isinstance(jobs, list):
+            return {"error": "Unexpected Fiery jobs response"}
+    except FieryApiError:
+        return {"error": "Could not fetch Fiery jobs"}
 
     candidate_ids = {
         str(entry.get("id") or "")

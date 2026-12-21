@@ -307,10 +307,10 @@ def send_to_fiery_api(
     ``queue``, ``elapsed_ms``, and ``warnings``.
     """
     from apps.routing.fiery_api import (
-        FieryClient,
         FieryValidationError,
         _is_hold_override,
         _unwrap_attr_key,
+        get_pooled_fiery_client,
         map_preset_to_fiery_attributes,
     )
 
@@ -368,16 +368,15 @@ def send_to_fiery_api(
             extra_attributes=extra_attributes,
         )
     else:
-        with FieryClient.from_settings() as fiery:
-            result = fiery.submit_pdf_to_hold(
-                pdf_path,
-                title=title,
-                preset=preset,
-                sheet_size_pt=sheet_size_pt,
-                copies=effective_copies,
-                duplex_override=duplex_override,
-                extra_attributes=extra_attributes,
-            )
+        result = get_pooled_fiery_client().submit_pdf_to_hold(
+            pdf_path,
+            title=title,
+            preset=preset,
+            sheet_size_pt=sheet_size_pt,
+            copies=effective_copies,
+            duplex_override=duplex_override,
+            extra_attributes=extra_attributes,
+        )
 
     for warning in result.warnings:
         logger.warning(
@@ -469,9 +468,9 @@ def check_fiery_health(preset=None) -> dict:
     """
     transport = get_fiery_transport()
     if transport == "api":
-        from apps.routing.fiery_api import FieryApiError, FieryClient
+        from apps.routing.fiery_api import FieryApiError, get_pooled_fiery_client
 
-        client = FieryClient.from_settings()
+        client = get_pooled_fiery_client()
         try:
             payload = client.status()
         except FieryApiError as exc:
@@ -480,8 +479,6 @@ def check_fiery_health(preset=None) -> dict:
                 "transport": "api",
                 "message": str(exc),
             }
-        finally:
-            client.close()
 
         item = (
             payload.get("data", {}).get("item", {})

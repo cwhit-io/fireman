@@ -1312,6 +1312,9 @@ class TestJobThumbnail:
         client.force_login(user)
         job = PrintJob.objects.create(name="view.pdf", owner=user)
         job.file.save("view.pdf", ContentFile(self._pdf_bytes()), save=True)
+        from apps.jobs.tasks import generate_job_thumbnail_task
+
+        generate_job_thumbnail_task("jobs", str(job.pk))
         response = client.get(reverse("jobs:thumbnail", kwargs={"pk": job.pk}))
         assert response.status_code == 200
         assert response["Content-Type"] == "image/jpeg"

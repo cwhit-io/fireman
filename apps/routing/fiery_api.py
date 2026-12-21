@@ -25,9 +25,12 @@ Safety guardrails:
 
 from __future__ import annotations
 
+import atexit
 import logging
+import os
 import re
 import shlex
+import threading
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -483,6 +486,8 @@ class FieryClient:
         self.upload_timeout = upload_timeout
         self.allow_v4_login_fallback = allow_v4_login_fallback
 
+        self._lock = threading.RLock()
+        self._pooled = False
         self._owns_session = session is None
         self._session = session if session is not None else requests.Session()
         self._authenticated = False
@@ -547,7 +552,25 @@ class FieryClient:
             path = f"/{path}"
         return f"{self.base_origin}{path}"
 
-    def _request(
+    def _request(self, method, path, **kwargs):
+        with self._lock:
+            if path.endswith("/login"):
+                return self._send(method, path, **kwargs)
+            if self._pooled and not self._authenticated:
+                self.login()
+            try:
+                return self._send(method, path, **kwargs)
+            except FieryApiError as exc:
+                if exc.status_code != 401:
+                    raise
+            self._authenticated = False
+            self.login()
+            if "files" in kwargs:
+                fh = kwargs["files"]["file"][1]
+                fh.seek(0)
+            return self._send(method, path, **kwargs)
+
+    def _send(
         self,
         method: str,
         path: str,
@@ -660,6 +683,10 @@ class FieryClient:
 
     def status(self) -> dict[str, Any]:
         """Unauthenticated health check via ``GET /live/api/v5/status``."""
+        with self._lock:
+            return self._status()
+
+    def _status(self):
         url = self._url("/live/api/v5/status")
         try:
             resp = self._session.request(
@@ -863,6 +890,16 @@ class FieryClient:
         )
         return True
 
+    def list_jobs(self, params=None):
+        rows = _extract_list_or_data(
+            self._request("GET", "/live/api/v5/jobs", params=params)
+        )
+        if isinstance(rows, dict):
+            rows = rows.get("jobs")
+        if not isinstance(rows, list):
+            raise FieryApiError("Unexpected jobs response")
+        return rows
+
     def list_queues(self) -> Any:
         """List Fiery queues via ``GET /live/api/v5/queues``."""
         return _extract_list_or_data(self._request("GET", "/live/api/v5/queues"))
@@ -887,3 +924,23 @@ class FieryClient:
         returns HTTP 200 with all 375 properties and allowed values/constraints.
         """
         return _extract_list_or_data(self._request("GET", "/live/api/v4/properties"))
+
+
+_pool_lock = threading.Lock()
+_pool_pid = None
+_pool_client = None
+
+
+def get_pooled_fiery_client() -> FieryClient:
+    global _pool_client, _pool_pid
+    with _pool_lock:
+        if _pool_client is None or _pool_pid != os.getpid():
+            client = FieryClient.from_settings()
+            client._pooled = True
+            client._session.mount(
+                "https://",
+                requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=4),
+            )
+            atexit.register(client._session.close)
+            _pool_client, _pool_pid = client, os.getpid()
+        return _pool_client

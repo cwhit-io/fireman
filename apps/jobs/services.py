@@ -76,14 +76,17 @@ def run_preflight_for_job(job, pdf_bytes: bytes | None = None) -> None:
         logger.exception("Preflight failed for job %s: %s", job.pk, exc)
         return
 
+    metadata_fields = []
+    if result.page_count:
+        job.page_count = result.page_count
+        job.page_width, job.page_height = result.original_size
+        metadata_fields = ["page_count", "page_width", "page_height"]
+
     # If preflight corrected the orientation, write and persist the rotated
     # source file first, then remove the old path so I/O errors cannot lose it.
     if result.corrected_bytes is not None:
         try:
-            from io import BytesIO
-
             from django.core.files.base import ContentFile
-            from pypdf import PdfReader
 
             old_name = job.file.name if job.file else ""
             storage = job.file.storage
@@ -91,22 +94,9 @@ def run_preflight_for_job(job, pdf_bytes: bytes | None = None) -> None:
             job.file.save(fname, ContentFile(result.corrected_bytes), save=False)
             new_name = job.file.name
 
-            update_fields = ["file"]
-            try:
-                rot_reader = PdfReader(BytesIO(result.corrected_bytes), strict=False)
-                if rot_reader.pages:
-                    mb = rot_reader.pages[0].mediabox
-                    job.page_width = float(mb.width)
-                    job.page_height = float(mb.height)
-                    update_fields.extend(["page_width", "page_height"])
-            except Exception as dim_exc:
-                logger.warning(
-                    "Could not read post-rotation dimensions for job %s: %s",
-                    job.pk,
-                    dim_exc,
-                )
-
-            job.save(update_fields=update_fields)
+            # Preflight only rewrites the source for a quarter turn.
+            job.page_width, job.page_height = job.page_height, job.page_width
+            job.save(update_fields=["file", *metadata_fields])
             if old_name and old_name != new_name:
                 try:
                     storage.delete(old_name)
@@ -131,6 +121,7 @@ def run_preflight_for_job(job, pdf_bytes: bytes | None = None) -> None:
     job.preflight_acknowledged = False
     job.save(
         update_fields=[
+            *metadata_fields,
             "preflight_status",
             "preflight_rules_triggered",
             "preflight_messages",

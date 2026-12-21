@@ -17,7 +17,6 @@ from apps.impose.image_utils import image_to_contentfile
 
 from .models import MailMergeJob
 from .services import (
-    generate_mailmerge_thumbnail,
     inspect_artwork_pdf,
     interleave_blank_pages,
 )
@@ -69,8 +68,10 @@ class MailMergeThumbnailView(MailMergeAccessMixin, View):
             job.thumbnail.name
         )
         if missing:
-            generate_mailmerge_thumbnail(job)
-            job.refresh_from_db()
+            from apps.jobs.tasks import queue_thumbnail
+
+            queue_thumbnail("mailmerge", str(job.pk))
+            raise Http404("Thumbnail pending")
         if not job.thumbnail:
             raise Http404("No thumbnail available for this job.")
         try:

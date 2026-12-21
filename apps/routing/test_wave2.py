@@ -1,0 +1,189 @@
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import pytest
+from django.utils import timezone
+from ninja.errors import HttpError
+
+from apps.jobs.models import PrintJob
+from apps.jobs.tasks import queue_thumbnail
+from apps.tracking.admin import PrintLogAdmin
+
+from . import api, discovery, fiery_api, reconcile
+from .test_fiery_api import _mock_response, _sample_pdf
+
+
+def test_pool_retry_and_rewind(monkeypatch, tmp_path):
+    monkeypatch.setattr(fiery_api, "_pool_client", None)
+    session = Mock()
+    client = fiery_api.FieryClient("example.invalid", session=session)
+    bodies = []
+
+    def request(method, url, **kwargs):
+        if url.endswith("/login"):
+            return _mock_response(200, {})
+        if method == "GET":
+            return _mock_response(200, {"data": {"items": [{"id": "abc"}]}})
+        bodies.append(kwargs["files"]["file"][1].read())
+        if len(bodies) == 1:
+            return _mock_response(401, {})
+        return _mock_response(200, {"data": {"item": {"id": "abc"}}})
+
+    session.request.side_effect = request
+    with patch.object(
+        fiery_api.FieryClient, "from_settings", return_value=client
+    ) as factory:
+        assert (
+            fiery_api.get_pooled_fiery_client() is fiery_api.get_pooled_fiery_client()
+        )
+        factory.assert_called_once()
+        assert (
+            client.submit_pdf_to_hold(_sample_pdf(tmp_path), title="abc").job_id
+            == "abc"
+        )
+        assert bodies[0] and bodies == [bodies[0]] * 2
+        assert client.list_jobs() == [{"id": "abc"}]
+        assert session.request.call_count == 5
+        session.close.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("count", [1, 16])
+def test_exact_reconciliation(count):
+    for i in range(count):
+        PrintJob.objects.create(
+            status="sent",
+            sent_at=timezone.now(),
+            fiery_job_id=str(i),
+            printer_job_name="same",
+        )
+    with (
+        patch.object(reconcile, "get_printer_jobs") as ipp,
+        patch.object(fiery_api, "get_pooled_fiery_client") as pool,
+    ):
+        pool.return_value.get_job.return_value = {"id": "0", "jobStatus": "printed"}
+        pool.return_value.list_jobs.return_value = [{"id": "0", "jobStatus": "printed"}]
+        result = reconcile.reconcile_sent_jobs()
+        assert result["printed"] == 1 and result["unmatched"] == count - 1
+        ipp.assert_not_called()
+        if count == 1:
+            pool.return_value.get_job.assert_called_once_with("0")
+        else:
+            pool.return_value.list_jobs.assert_called_once()
+        PrintJob.objects.create(
+            status="sent", sent_at=timezone.now(), printer_job_name="legacy"
+        )
+        ipp.return_value = []
+        reconcile.reconcile_sent_jobs()
+        ipp.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_held_operations(settings, django_user_model):
+    settings.FIERY_TRANSPORT = "api"
+    user = django_user_model.objects.create(username="operator")
+    req = SimpleNamespace(user=user)
+    job = PrintJob.objects.create(status="sent", fiery_job_id="abc")
+    with patch.object(api, "get_pooled_fiery_client") as pool:
+        with pytest.raises(HttpError) as error:
+            api.delete_job(req, job.pk)
+        assert error.value.status_code == 403
+        pool.assert_not_called()
+        job.owner = user
+        job.save()
+        client = pool.return_value
+        client.get_job.return_value = {"id": "abc", "jobStatus": "printing"}
+        data = api.AttributesIn(attributes={"copies": 2})
+        with pytest.raises(HttpError):
+            api.edit_attributes(req, job.pk, data)
+        client.update_job_attributes.assert_not_called()
+        client.get_job.return_value = {"id": "abc", "jobStatus": "held"}
+        api.edit_attributes(req, job.pk, data)
+        client.update_job_attributes.assert_called_once_with("abc", {"copies": 2})
+        api.delete_job(req, job.pk)
+        client.delete_job.assert_called_once_with("abc")
+        job.refresh_from_db()
+        assert not job.fiery_job_id
+        with pytest.raises(HttpError):
+            api.delete_job(req, job.pk)
+
+
+@pytest.mark.parametrize(
+    "name,method,ttl",
+    [
+        ("paper_catalog", "list_paper_catalog", 600),
+        ("presets", "list_presets", 600),
+        ("properties", "list_properties", 3600),
+        ("status", "status", 30),
+        ("consumables", "list_consumables", 30),
+    ],
+)
+def test_discovery(settings, name, method, ttl):
+    fetch = getattr(discovery, "get_" + name)
+    key = "fiery:discovery:" + method
+    discovery.cache.delete(key)
+    with (
+        patch.object(discovery, "get_pooled_fiery_client") as pool,
+        patch.object(discovery.cache, "set", wraps=discovery.cache.set) as save,
+    ):
+        settings.FIERY_TRANSPORT = "cups"
+        assert not fetch()["ok"]
+        pool.assert_not_called()
+        settings.FIERY_TRANSPORT = "api"
+        call = getattr(pool.return_value, method)
+        call.side_effect = [fiery_api.FieryApiError("offline"), [1]]
+        assert not fetch()["ok"]
+        assert fetch() == fetch() == {"ok": True, "items": [1]}
+        save.assert_called_once_with(key, {"ok": True, "items": [1]}, ttl)
+        discovery.cache.delete(key)
+
+
+def test_thumbnail_lock(settings):
+    settings.CELERY_TASK_ALWAYS_EAGER = False
+    with patch("apps.jobs.tasks.generate_job_thumbnail_task.apply_async") as submit:
+        for kind in ("jobs", "mailmerge"):
+            queue_thumbnail(kind, "sample")
+            queue_thumbnail(kind, "sample")
+        assert submit.call_count == 2
+
+
+@pytest.mark.parametrize("offline", [True, False])
+def test_sync_admin(offline):
+    admin = Mock()
+    with patch("apps.tracking.admin.sync_fiery_logs_task.delay") as delay:
+        if offline:
+            delay.side_effect = ConnectionError
+        assert PrintLogAdmin.sync_view(admin, Mock()).status_code == 302
+        delay.assert_called_once()
+        assert (
+            "unavailable" if offline else "queued"
+        ) in admin.message_user.call_args.args[1]
+
+
+@pytest.mark.django_db
+def test_resend_replaces_old_ids(client, django_user_model):
+    from django.core.files.base import ContentFile
+    from django.urls import reverse
+
+    from .models import RoutingPreset
+
+    user = django_user_model.objects.create(username="owner")
+    client.force_login(user)
+    job = PrintJob.objects.create(
+        owner=user,
+        routing_preset=RoutingPreset.objects.create(name="test"),
+        fiery_job_id="old",
+        printer_job_id=123,
+        status="sent",
+    )
+    job.imposed_file.save("sample.pdf", ContentFile(b"sample"))
+
+    def submit(*args, **kwargs):
+        job.refresh_from_db()
+        assert not job.fiery_job_id and job.printer_job_id is None
+        return {"fiery_job_id": "new"}
+
+    with patch("apps.routing.services.send_to_fiery", side_effect=submit):
+        client.post(reverse("jobs:resend", kwargs={"pk": job.pk}))
+    job.refresh_from_db()
+    assert job.status == "sent" and job.fiery_job_id == "new"
