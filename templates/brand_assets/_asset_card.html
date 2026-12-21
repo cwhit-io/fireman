@@ -8,7 +8,7 @@
        data-variant="color"
        style="transition: background-color 0.15s;">
     <img id="ba-img-{{ asset.pk }}"
-         src="{{ asset.svg_file.url }}"
+         src="{% url 'brand_assets:preview' asset.pk %}"
          alt="{{ asset.name }}"
          class="max-h-28 w-auto object-contain"
          loading="lazy"

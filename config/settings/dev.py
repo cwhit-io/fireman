@@ -22,7 +22,7 @@ STORAGES = {
 # EMAIL_BACKEND already set to console in base.py
 
 # Run Celery tasks synchronously (inline) when a broker is unavailable.
-# This ensures jobs are processed immediately in development without needing
-# a running Redis + Celery worker.
-CELERY_TASK_ALWAYS_EAGER = True
-CELERY_TASK_EAGER_PROPAGATES = True
+# Set CELERY_TASK_ALWAYS_EAGER=False (e.g. in Docker dev) to exercise the real
+# Redis + Celery worker stack.
+CELERY_TASK_ALWAYS_EAGER = env.bool("CELERY_TASK_ALWAYS_EAGER", default=True)  # noqa: F405
+CELERY_TASK_EAGER_PROPAGATES = CELERY_TASK_ALWAYS_EAGER

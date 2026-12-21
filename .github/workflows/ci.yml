@@ -31,7 +31,7 @@ jobs:
           cache: pip
 
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils libcairo2
 
       - name: Install Python dependencies
         run: pip install -r requirements.txt
