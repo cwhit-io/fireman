@@ -177,7 +177,7 @@ STORAGES = {
 MEDIA_URL = "/media/"
 # Assets directory root (can be overridden via env in deployment)
 ASSETS_DIR = BASE_DIR / "assets"
-# Runtime printer assets (USPS fonts, Windows driver archive, etc.).
+# Runtime printer assets such as USPS fonts.
 # Defaults to assets/printer inside the repo, and can point to a read-only
 # bind mount in Docker for large/gitignored runtime files.
 PRINTER_ASSETS_DIR = Path(
