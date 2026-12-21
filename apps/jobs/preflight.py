@@ -180,10 +180,13 @@ def _rotate_pdf_pages(pdf_bytes: bytes, angle: int, reader=None) -> bytes | None
     transforms the content stream so that the mediabox dimensions reflect the
     new orientation — required for imposition (which reads mediabox directly)
     and pdf.js preview.
+
+    Clones pages into the writer before transforming so a shared ``reader``
+    is never mutated in place.
     """
     try:
         from pypdf import PdfReader, PdfWriter, Transformation
-        from pypdf.generic import NameObject, RectangleObject
+        from pypdf.generic import RectangleObject
 
         src_reader = (
             reader
@@ -192,30 +195,32 @@ def _rotate_pdf_pages(pdf_bytes: bytes, angle: int, reader=None) -> bytes | None
         )
         writer = PdfWriter()
         for page in src_reader.pages:
-            w = float(page.mediabox.width)
-            h = float(page.mediabox.height)
-
-            if angle == 90:
-                # 90° CW content transform: (x,y) → (y, w−x)
-                # CTM = (a,b,c,d,e,f) where x'=ax+cy+e, y'=bx+dy+f
-                # → a=0, b=−1, c=1, d=0, e=0, f=w
-                # New page dimensions: h wide × w tall
-                page.add_transformation(Transformation(ctm=(0, -1, 1, 0, 0, w)))
-                page.mediabox = RectangleObject([0, 0, h, w])
-            else:
+            if angle != 90:
                 writer.add_page(page)
                 continue
 
-            # Remove box overrides so detect_source_trim re-infers from the
-            # new mediabox rather than stale pre-rotation coordinates.
-            for key in ("/TrimBox", "/BleedBox", "/CropBox", "/ArtBox"):
-                if NameObject(key) in page:
-                    del page[NameObject(key)]
-            # Clear any /Rotate flag to avoid double-rotation in viewers.
-            if NameObject("/Rotate") in page:
-                del page[NameObject("/Rotate")]
+            w = float(page.mediabox.width)
+            h = float(page.mediabox.height)
 
-            writer.add_page(page)
+            # Clone into writer first and exclude stale pre-rotation box and
+            # /Rotate overrides so detect_source_trim re-infers from the new
+            # mediabox, viewers do not double-rotate, and src_reader stays intact.
+            new_page = writer.add_page(
+                page,
+                excluded_keys=(
+                    "/TrimBox",
+                    "/BleedBox",
+                    "/CropBox",
+                    "/ArtBox",
+                    "/Rotate",
+                ),
+            )
+            # 90° CW content transform: (x,y) → (y, w−x)
+            # CTM = (a,b,c,d,e,f) where x'=ax+cy+e, y'=bx+dy+f
+            # → a=0, b=−1, c=1, d=0, e=0, f=w
+            # New page dimensions: h wide × w tall
+            new_page.add_transformation(Transformation(ctm=(0, -1, 1, 0, 0, w)))
+            new_page.mediabox = RectangleObject([0, 0, h, w])
 
         buf = BytesIO()
         writer.write(buf)
@@ -223,6 +228,66 @@ def _rotate_pdf_pages(pdf_bytes: bytes, angle: int, reader=None) -> bytes | None
     except Exception as exc:
         logger.warning("PDF rotation failed: %s", exc)
         return None
+
+
+def _in_expected_trim_range(
+    file_w: float,
+    file_h: float,
+    trim_w_pt: float,
+    trim_h_pt: float,
+    size_tol_pt: float,
+) -> bool:
+    """Return True if dimensions match trim + uniform bleed (1:1, no scaling)."""
+    excess_w = file_w - trim_w_pt
+    excess_h = file_h - trim_h_pt
+    not_too_small = excess_w >= -size_tol_pt and excess_h >= -size_tol_pt
+    bleed_uniformity = abs(excess_w / 2.0 - excess_h / 2.0) <= size_tol_pt * 4
+    return not_too_small and bleed_uniformity
+
+
+def _proportional_trim_scale(
+    file_w: float,
+    file_h: float,
+    trim_w_pt: float,
+    trim_h_pt: float,
+    size_tol_pt: float,
+    ar_tol_pct: float,
+    fit_mode: str = "cover",
+) -> float:
+    """Return the effective page scale factor when proportional trim scaling applies.
+
+    Returns ``1.0`` when the page is already in the expected 1:1 trim+bleed
+    range or when its aspect ratio does not match trim (even after a 90°
+    orientation flip). When R5 (or R5_ROTATED on a proportionally scaled
+    artboard) will scale the page to trim, returns the uniform scale factor so
+    image DPI is evaluated at printed size instead of unscaled artboard size.
+    """
+    if file_w <= 0 or file_h <= 0 or trim_w_pt <= 0 or trim_h_pt <= 0:
+        return 1.0
+
+    if _in_expected_trim_range(file_w, file_h, trim_w_pt, trim_h_pt, size_tol_pt):
+        return 1.0
+
+    eff_w, eff_h = file_w, file_h
+    if _ar_delta_pct(eff_w, eff_h, trim_w_pt, trim_h_pt) > ar_tol_pct:
+        if (
+            file_h != file_w
+            and trim_h_pt != trim_w_pt
+            and (file_h > file_w) != (trim_h_pt > trim_w_pt)
+        ):
+            eff_w, eff_h = file_h, file_w
+            if _in_expected_trim_range(eff_w, eff_h, trim_w_pt, trim_h_pt, size_tol_pt):
+                return 1.0
+            if _ar_delta_pct(eff_w, eff_h, trim_w_pt, trim_h_pt) > ar_tol_pct:
+                return 1.0
+        else:
+            return 1.0
+
+    scale_x = trim_w_pt / eff_w
+    scale_y = trim_h_pt / eff_h
+    if fit_mode == "center":
+        return min(scale_x, scale_y, 1.0)
+    return max(scale_x, scale_y)
 
 
 def _ar_delta_pct(w1: float, h1: float, w2: float, h2: float) -> float:
@@ -272,15 +337,24 @@ def _detect_rgb_colorspace(page) -> bool:
 
 
 def _check_image_dpi(
-    page, trim_w_pt: float, trim_h_pt: float
+    page,
+    trim_w_pt: float,
+    trim_h_pt: float,
+    page_scale: float = 1.0,
 ) -> tuple[int | None, int | None]:
     """
     Return (min_dpi, critical_dpi_below_minimum) for raster images on the page.
+
+    ``page_scale`` is the uniform scale factor applied when the page is
+    proportionally scaled to trim (e.g. ``< 1.0`` when shrinking an oversized
+    artboard down to trim).
 
     Returns (None, None) if no raster images are found (pure vector).
     """
     min_dpi_found: int | None = None
     critical_dpi: int | None = None
+    if page_scale <= 0:
+        page_scale = 1.0
 
     try:
         # Prefer computing rendered size from the page content stream CTM
@@ -379,6 +453,9 @@ def _check_image_dpi(
                             if rendered_w_pts <= 0 or rendered_h_pts <= 0:
                                 rendered_w_pts = trim_w_pt
                                 rendered_h_pts = trim_h_pt
+                            else:
+                                rendered_w_pts *= page_scale
+                                rendered_h_pts *= page_scale
                             dpi_x = int(pix_w * 72.0 / rendered_w_pts)
                             dpi_y = int(pix_h * 72.0 / rendered_h_pts)
                             dpi = min(dpi_x, dpi_y)
@@ -402,6 +479,9 @@ def _check_image_dpi(
                             if rendered_w_pts <= 0 or rendered_h_pts <= 0:
                                 rendered_w_pts = trim_w_pt
                                 rendered_h_pts = trim_h_pt
+                            else:
+                                rendered_w_pts *= page_scale
+                                rendered_h_pts *= page_scale
                             dpi_x = int(pix_w * 72.0 / rendered_w_pts)
                             dpi_y = int(pix_h * 72.0 / rendered_h_pts)
                             dpi = min(dpi_x, dpi_y)
@@ -595,7 +675,18 @@ def run_preflight(
             result.add("R8", status="warn", note="RGB colorspace detected on page 1.")
 
     # ── 2. DPI (Rule 9) ──────────────────────────────────────────────────
-    min_dpi, critical_dpi = _check_image_dpi(page, trim_w_pt, trim_h_pt)
+    dpi_scale = _proportional_trim_scale(
+        file_w,
+        file_h,
+        trim_w_pt,
+        trim_h_pt,
+        size_tol_pt,
+        ar_tol_pct,
+        fit_mode=fit_mode,
+    )
+    min_dpi, critical_dpi = _check_image_dpi(
+        page, trim_w_pt, trim_h_pt, page_scale=dpi_scale
+    )
     if min_dpi is not None:
         if critical_dpi is not None:
             result.add(
@@ -625,9 +716,9 @@ def run_preflight(
     # "Product size match": file dimensions are consistent with trim + uniform bleed.
     # Criteria: neither dimension is smaller than trim (±tol), and any overage
     # is approximately equal on both axes (i.e. uniform bleed was added).
-    not_too_small = excess_w >= -size_tol_pt and excess_h >= -size_tol_pt
-    bleed_uniformity = abs(excess_w / 2.0 - excess_h / 2.0) <= size_tol_pt * 4
-    in_expected_range = not_too_small and bleed_uniformity
+    in_expected_range = _in_expected_trim_range(
+        file_w, file_h, trim_w_pt, trim_h_pt, size_tol_pt
+    )
 
     if not in_expected_range:
         ar_delta = _ar_delta_pct(file_w, file_h, trim_w_pt, trim_h_pt)
