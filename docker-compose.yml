@@ -96,11 +96,25 @@ services:
     image: ${APP_IMAGE:-ghcr.io/cwhit-io/fireman:latest}
     build: *app-build
     restart: unless-stopped
-    command: ["celery", "-A", "config", "worker", "-l", "info"]
+    command:
+      [
+        "celery",
+        "-A",
+        "config",
+        "worker",
+        "-l",
+        "info",
+        "--concurrency=2",
+        "--prefetch-multiplier=1",
+        "--max-tasks-per-child=30",
+        "--max-memory-per-child=512000",
+      ]
     env_file:
       - path: ${ENV_FILE:-.env}
         required: false
-    environment: *app-env
+    environment:
+      <<: *app-env
+      MALLOC_ARENA_MAX: "2"
     volumes: *app-volumes
     healthcheck:
       test: ["CMD-SHELL", "celery -A config inspect ping -d celery@$$HOSTNAME --timeout 5"]
@@ -176,8 +190,26 @@ services:
       web:
         condition: service_healthy
 
+  proxy:
+    image: caddy:2-alpine
+    profiles: ["proxy"]
+    restart: unless-stopped
+    ports:
+      - "${PROXY_BIND_ADDR:-127.0.0.1}:${PROXY_PORT:-8080}:80"
+    environment:
+      CADDY_SITE_ADDRESS: ${CADDY_SITE_ADDRESS:-:80}
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+
 volumes:
   postgres_data:
   celery_beat_state:
   cups_spool:
   mcp_data:
+  caddy_data:
+  caddy_config:

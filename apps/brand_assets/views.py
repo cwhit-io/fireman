@@ -1,12 +1,12 @@
 import os
 import re
 
-import cairosvg
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET
 
+from .engine import render_svg_to_pdf, render_svg_to_png
 from .models import BrandAsset, BrandAssetCategory, BrandColor
 
 # Resolution multiplier used for PNG export (2× = ~192 dpi at 96 dpi base → 300+ dpi effective)
@@ -245,7 +245,7 @@ def download_asset(request, pk):
         return response
 
     if fmt == "pdf":
-        pdf_bytes = cairosvg.svg2pdf(bytestring=svg_bytes)
+        pdf_bytes = render_svg_to_pdf(svg_bytes)
         response = HttpResponse(pdf_bytes, content_type="application/pdf")
         response["Content-Disposition"] = (
             f'attachment; filename="{stem}{variant_suffix}.pdf"'
@@ -253,7 +253,7 @@ def download_asset(request, pk):
         return response
 
     # PNG — high resolution (300 dpi)
-    png_bytes = cairosvg.svg2png(bytestring=svg_bytes, scale=PNG_SCALE)
+    png_bytes = render_svg_to_png(svg_bytes, scale=PNG_SCALE)
     response = HttpResponse(png_bytes, content_type="image/png")
     response["Content-Disposition"] = (
         f'attachment; filename="{stem}{variant_suffix}.png"'

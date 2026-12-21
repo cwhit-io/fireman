@@ -35,11 +35,15 @@ def _open_buffer(src: InputType) -> io.BytesIO:
     return buf
 
 
+# Cap decoded image size to protect Daphne/worker RSS against decompression bombs.
+Image.MAX_IMAGE_PIXELS = 40_000_000
+
+
 def image_to_pdf_bytes(
     src: InputType,
     dpi: int = 300,
-    max_width: int = 10000,
-    max_height: int = 10000,
+    max_width: int = 6000,
+    max_height: int = 6000,
     background_color: tuple[int, int, int] = (255, 255, 255),
 ) -> bytes:
     """
@@ -71,9 +75,9 @@ def image_to_pdf_bytes(
             if img.mode in ("RGBA", "LA") or (
                 img.mode == "P" and "transparency" in img.info
             ):
-                alpha = img.convert("RGBA").split()[-1]
-                background = Image.new("RGB", img.size, background_color)
-                background.paste(img.convert("RGBA"), mask=alpha)
+                rgba = img.convert("RGBA")
+                background = Image.new("RGB", rgba.size, background_color)
+                background.paste(rgba, mask=rgba.split()[-1])
                 img = background
             else:
                 img = img.convert("RGB")
@@ -91,8 +95,8 @@ def image_to_contentfile(
     src: InputType,
     name: str = "converted.pdf",
     dpi: int = 300,
-    max_width: int = 10000,
-    max_height: int = 10000,
+    max_width: int = 6000,
+    max_height: int = 6000,
 ):
     """
     Convert and return a Django ContentFile if Django is available.

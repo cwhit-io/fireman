@@ -1,4 +1,3 @@
-import io
 import json
 import logging
 import os
@@ -105,8 +104,12 @@ class MailMergeArtworkInspectView(MailMergeAccessMixin, View):
 
     def post(self, request):
         artwork = request.FILES.get("artwork_file")
+        if not artwork:
+            return JsonResponse({"error": "No file uploaded."}, status=400)
+        if artwork.size > settings.MAX_PDF_UPLOAD_BYTES:
+            return JsonResponse({"error": "File is too large."}, status=400)
         # Accept image uploads (JPG/PNG) and convert to single-page PDF
-        if artwork and not artwork.name.lower().endswith(".pdf"):
+        if not artwork.name.lower().endswith(".pdf"):
             content_type = getattr(artwork, "content_type", "").lower()
             if content_type in (
                 "image/jpeg",
@@ -118,14 +121,11 @@ class MailMergeArtworkInspectView(MailMergeAccessMixin, View):
                         artwork, name=artwork.name.rsplit(".", 1)[0] + ".pdf"
                     )
                 except Exception:
-                    # fallback: keep original file and let validation report an error
                     pass
-        if not artwork:
-            return JsonResponse({"error": "No file uploaded."}, status=400)
         if not artwork.name.lower().endswith(".pdf"):
             return JsonResponse({"error": "File must be a PDF."}, status=400)
 
-        data = inspect_artwork_pdf(io.BytesIO(artwork.read()))
+        data = inspect_artwork_pdf(artwork)
         return JsonResponse(data)
 
 
@@ -171,9 +171,8 @@ class MailMergeJobUploadView(MailMergeAccessMixin, View):
             ctx = self._get_context()
             return render(request, self.template_name, ctx, status=400)
 
-        # Inspect the artwork to capture page count and dimensions
-        artwork.seek(0)
-        pdf_info = inspect_artwork_pdf(io.BytesIO(artwork.read()))
+        # Inspect the artwork to capture page count and dimensions without copying
+        pdf_info = inspect_artwork_pdf(artwork)
         artwork.seek(0)
 
         page_count = pdf_info.get("page_count", 1)
@@ -234,7 +233,7 @@ class MailMergeJobUploadView(MailMergeAccessMixin, View):
             impose_template=impose_template,
             owner=request.user if request.user.is_authenticated else None,
         )
-        generate_mailmerge_thumbnail(job)
+        # Thumbnail generation runs inside process_mail_merge_task.
         process_mail_merge_task.delay(str(job.pk))
         messages.success(request, "Mail-merge job submitted.")
         return redirect("mailmerge:detail", pk=job.pk)
@@ -435,28 +434,24 @@ class MailMergeJobArtworkServeView(MailMergeAccessMixin, View):
         if not job.artwork_file:
             raise Http404("No artwork file.")
         try:
-            with job.artwork_file.open("rb") as fh:
-                content = fh.read()
+            fh = job.artwork_file.open("rb")
         except Exception as exc:
             raise Http404("Artwork file could not be read.") from exc
-        response = HttpResponse(content, content_type="application/pdf")
-        response["Content-Disposition"] = "inline"
-        return response
+        return FileResponse(fh, as_attachment=False, content_type="application/pdf")
 
 
-def _serve_job_file(job_file_field, fallback_name: str) -> HttpResponse:
-    """Read a FileField and return an HttpResponse, raising Http404 on failure."""
+def _serve_job_file(job_file_field, fallback_name: str) -> FileResponse:
+    """Stream a FileField via FileResponse, raising Http404 on failure."""
     if not job_file_field:
         raise Http404("File not yet available.")
     try:
-        with job_file_field.open("rb") as fh:
-            content = fh.read()
+        fh = job_file_field.open("rb")
     except Exception as exc:
         raise Http404("File could not be read.") from exc
     fname = job_file_field.name.split("/")[-1] or fallback_name
-    response = HttpResponse(content, content_type="application/pdf")
-    response["Content-Disposition"] = f'attachment; filename="{fname}"'
-    return response
+    return FileResponse(
+        fh, as_attachment=True, filename=fname, content_type="application/pdf"
+    )
 
 
 class MailMergeJobDownloadView(MailMergeAccessMixin, View):
@@ -465,17 +460,7 @@ class MailMergeJobDownloadView(MailMergeAccessMixin, View):
             job = get_object_or_404(MailMergeJob, pk=pk)
         else:
             job = get_object_or_404(MailMergeJob, pk=pk, owner=request.user)
-        if not job.output_file:
-            raise Http404("Output file not yet available.")
-        try:
-            with job.output_file.open("rb") as fh:
-                content = fh.read()
-        except Exception as exc:
-            raise Http404("Output file could not be read.") from exc
-        fname = job.output_file.name.split("/")[-1]
-        response = HttpResponse(content, content_type="application/pdf")
-        response["Content-Disposition"] = f'attachment; filename="{fname}"'
-        return response
+        return _serve_job_file(job.output_file, "merged.pdf")
 
 
 class MailMergeJobDownloadGangupView(MailMergeAccessMixin, View):
@@ -526,17 +511,16 @@ class MailMergeJobDownloadAddressesPrintPreviewView(MailMergeAccessMixin, View):
                         writer.add_blank_page(width=w, height=h)
                         writer.add_page(page)
 
-                import io as _io
+                tmp_out = tempfile.TemporaryFile(suffix=".pdf")
+                writer.write(tmp_out)
+                tmp_out.seek(0)
 
-                buf = _io.BytesIO()
-                writer.write(buf)
-                address_bytes = buf.getvalue()
-
-            response = HttpResponse(address_bytes, content_type="application/pdf")
-            response["Content-Disposition"] = (
-                'attachment; filename="addresses_print_preview.pdf"'
+            return FileResponse(
+                tmp_out,
+                as_attachment=True,
+                filename="addresses_print_preview.pdf",
+                content_type="application/pdf",
             )
-            return response
         except Exception as exc:
             raise Http404(f"Failed to build print-preview PDF: {exc}") from exc
 
@@ -629,10 +613,19 @@ class MailMergeJobSendGangupToFieryView(MailMergeAccessMixin, View):
         try:
             from apps.routing.services import send_to_fiery_lpr
 
-            with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
-                with job.gangup_file.open("rb") as f:
-                    shutil.copyfileobj(f, tmp)
-                tmp_path = tmp.name
+            try:
+                local_path = job.gangup_file.path
+            except (NotImplementedError, AttributeError, ValueError):
+                local_path = None
+
+            if local_path and os.path.isfile(local_path):
+                send_path = local_path
+            else:
+                with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
+                    with job.gangup_file.open("rb") as f:
+                        shutil.copyfileobj(f, tmp)
+                    tmp_path = tmp.name
+                send_path = tmp_path
 
             title = f"{job.name or str(job.pk)}_master"
             # Send with a temporary preset override to create a master in slot 1
@@ -654,7 +647,7 @@ class MailMergeJobSendGangupToFieryView(MailMergeAccessMixin, View):
             )
 
             send_to_fiery_lpr(
-                tmp_path,
+                send_path,
                 tmp_preset,
                 title=title,
                 print_user=f"Ember - {request.user.username}",
@@ -724,14 +717,8 @@ class MailMergeJobSendAddressesToFieryView(LoginRequiredMixin, View):
                         writer.add_blank_page(width=w, height=h)
                         writer.add_page(page)
 
-                import io as _io
-
-                buf = _io.BytesIO()
-                writer.write(buf)
-                address_bytes = buf.getvalue()
-
             with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
-                tmp.write(address_bytes)
+                writer.write(tmp)
                 tmp_path = tmp.name
 
             title = f"{job.name or str(job.pk)}_addresses"

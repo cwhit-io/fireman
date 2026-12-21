@@ -692,12 +692,11 @@ def _render_png_qr(
         body_fill = _build_gradient_fill_image(
             size, fg_color, gradient_color, gradient_direction
         )
+        transparent = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        img.alpha_composite(Image.composite(body_fill, transparent, body_mask))
     else:
-        body_fill = Image.new("RGBA", (size, size), _hex_to_rgb(fg_color) + (255,))
-    eye_fill = Image.new("RGBA", (size, size), _hex_to_rgb(eye_color) + (255,))
-    transparent = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    img.alpha_composite(Image.composite(body_fill, transparent, body_mask))
-    img.alpha_composite(Image.composite(eye_fill, transparent, eye_mask))
+        img.paste(_hex_to_rgb(fg_color) + (255,), (0, 0, size, size), mask=body_mask)
+    img.paste(_hex_to_rgb(eye_color) + (255,), (0, 0, size, size), mask=eye_mask)
 
     return img
 
@@ -992,9 +991,13 @@ def upload_logo(request):
         if logo_file.content_type == "image/svg+xml":
             return JsonResponse({"error": "SVG files are not allowed"}, status=400)
 
-        # Validate Content-Type header
+        # Validate Content-Type header and file size before reading into memory
         if not logo_file.content_type.startswith("image/"):
             return JsonResponse({"error": "Invalid file type"}, status=400)
+        if logo_file.size > 10 * 1024 * 1024:
+            return JsonResponse(
+                {"error": "Logo file is too large (max 10 MB)"}, status=400
+            )
 
         # Read file content into memory and verify it's a real image via PIL
         file_bytes = logo_file.read()

@@ -52,7 +52,7 @@ def generate_mailmerge_thumbnail(job) -> bool:
     """Create or replace ``job.thumbnail`` from the artwork PDF. Returns True on success."""
     from django.core.files.base import ContentFile
 
-    from apps.jobs.services import render_pdf_first_page_jpeg
+    from apps.jobs.services import render_file_field_first_page_jpeg
 
     source = job.artwork_file
     if not source or not getattr(source, "name", None):
@@ -60,13 +60,11 @@ def generate_mailmerge_thumbnail(job) -> bool:
     try:
         if not source.storage.exists(source.name):
             return False
-        with source.open("rb") as fh:
-            pdf_bytes = fh.read()
     except Exception as exc:
-        logger.warning("Could not read artwork for thumbnail (job %s): %s", job.pk, exc)
+        logger.warning("Could not stat artwork for thumbnail (job %s): %s", job.pk, exc)
         return False
 
-    jpeg = render_pdf_first_page_jpeg(pdf_bytes)
+    jpeg = render_file_field_first_page_jpeg(source)
     if not jpeg:
         return False
 
@@ -120,25 +118,21 @@ def _template_to_slot_lines(
     template: str,
     record: dict[str, str],
     tray_separate: bool = False,
+    template_ast=None,
 ) -> tuple[list[tuple[int, str]], str | None, str | None]:
     """Parse an address template string against *record*.
 
     Delegates to :func:`apps.impose.utils.parse_imposition_template` and
     :func:`apps.impose.utils.render_imposition_lines` for all template
     parsing.  Do not add inline parsing here.
-
-    Returns
-    -------
-    slot_lines : list[tuple[int, str]]
-        ``(slot_idx, text)`` pairs where ``slot_idx`` 0 is the *bottom* of the
-        address block (``y = addr_y + slot_idx * line_height``).  The list is
-        ordered so that the topmost template line receives the largest slot.
-    barcode_val : str | None
-    tray_val : str | None
     """
     from apps.impose.utils import parse_imposition_template, render_imposition_lines
 
-    ast = parse_imposition_template(template)
+    ast = (
+        template_ast
+        if template_ast is not None
+        else parse_imposition_template(template)
+    )
 
     # Extract special values (barcode / tray) that are rendered at their own
     # positions rather than as part of the text flow.
@@ -225,12 +219,10 @@ def inspect_artwork_pdf(artwork_pdf: IO[bytes]) -> dict:
     """
     from pypdf import PdfReader
 
-    artwork_bytes = artwork_pdf.read()
-    if not artwork_bytes:
-        return {"page_count": 0, "pages": []}
-
     try:
-        reader = PdfReader(io.BytesIO(artwork_bytes))
+        if hasattr(artwork_pdf, "seek"):
+            artwork_pdf.seek(0)
+        reader = PdfReader(artwork_pdf)
     except Exception:
         return {"page_count": 0, "pages": []}
 
@@ -246,6 +238,11 @@ def inspect_artwork_pdf(artwork_pdf: IO[bytes]) -> dict:
                 "height_in": round(h / _PT_PER_IN, 4),
             }
         )
+    if hasattr(artwork_pdf, "seek"):
+        try:
+            artwork_pdf.seek(0)
+        except Exception:
+            pass
     return {"page_count": len(pages), "pages": pages}
 
 
@@ -301,6 +298,8 @@ def _make_barcode_overlay(
         return None
 
     effective_font_path = font_path or _BARCODE_FONT_PATH
+    if not effective_font_path:
+        return None
     effective_font_size = font_size if font_size is not None else _BARCODE_FONT_SIZE
     font_alias = "USPSIMBStandard"
 
@@ -341,38 +340,19 @@ def _address_text_stream(
     tray_y: float | None = None,
     tray_font_size: float | None = None,
     address_template: str | None = None,
+    template_ast=None,
+    font_resource_name: bytes | None = None,
 ) -> bytes:
     """Return a PDF content-stream fragment that draws the address block.
 
-    The stream uses only a built-in Type1 font (/F1), which requires no font
-    embedding.  The font resource must be declared on the page that receives
-    this stream (see ``_make_address_overlay_page``).
-
-    Parameters
-    ----------
-    addr_x:
-        X coordinate (points from left) of the address block left edge.
-        Defaults to ``card_w - 4.5 * 72``.
-    addr_y:
-        Y coordinate (points from bottom) of the address block baseline.
-        Defaults to ``2.5 * 72``.
-    font_name:
-        PDF Base font name (e.g. ``"Helvetica-Bold"``). Defaults to Helvetica.
-    font_size:
-        Font size in points. Defaults to ``_FONT_SIZE``.
-    line_height:
-        Baseline-to-baseline spacing in points. Defaults to ``_LINE_HEIGHT``.
-    fields:
-        Ordered list of CSV keys to render (bottom → top). Defaults to
-        ``_DEFAULT_FIELDS``.
-    tray_x, tray_y:
-        Absolute position (points) for the ``presorttrayid`` field independent
-        of the address block.  When set, the tray field is removed from the
-        slot-based flow and rendered at this fixed position instead.
-    tray_font_size:
-        Font size (points) for the tray ID.  Defaults to *font_size*.
+    The stream uses only a built-in Type1 font (defaults to ``/F1`` or
+    *font_resource_name*), which requires no font embedding.
     """
-    effective_font_name = f"/{font_name}".encode() if font_name else _FONT_NAME
+    effective_font_name = (
+        font_resource_name
+        if font_resource_name is not None
+        else (f"/{font_name}".encode() if font_name else _FONT_NAME)
+    )
     effective_font_size = font_size if font_size is not None else _FONT_SIZE
     effective_line_height = line_height if line_height is not None else _LINE_HEIGHT
     effective_fields = fields if fields else _DEFAULT_FIELDS
@@ -383,7 +363,10 @@ def _address_text_stream(
     # ── Build address lines ────────────────────────────────────────────────
     if address_template:
         text_slot_lines, _bval, _tray = _template_to_slot_lines(
-            address_template, record, tray_separate=tray_separate
+            address_template,
+            record,
+            tray_separate=tray_separate,
+            template_ast=template_ast,
         )
         if tray_separate:
             # Always pull tray directly from record when a separate position is
@@ -542,46 +525,70 @@ def build_artwork_gangup(
     sheet_h_pt: float,
     output_pdf: IO[bytes],
 ) -> None:
-    """Produce an N-up gang-up press sheet from the artwork PDF.
+    """Produce an N-up gang-up press sheet from the artwork PDF using shared Form XObjects.
 
     Single-page artwork: tile the one design *cols × rows* times per sheet.
     Two-page artwork: produce two sheets — sheet 1 has *cols × rows* copies of
     page 1 (front) and sheet 2 has *cols × rows* copies of page 2 (address side).
-    This layout can be duplexed on a press so fronts and backs align.
     """
-    from pypdf import PdfReader, PdfWriter
+    from pypdf import PageObject, PdfReader, PdfWriter
+    from pypdf.generic import NameObject
 
-    artwork_bytes = artwork_pdf.read()
-    reader = PdfReader(io.BytesIO(artwork_bytes))
+    from apps.impose.services import _finalize_sheet, _page_to_form_xobject
+
+    reader = PdfReader(artwork_pdf)
     if not reader.pages:
         return
 
     per_sheet = cols * rows
-    final_writer = PdfWriter()
+    cell_w = sheet_w_pt / cols
+    cell_h = sheet_h_pt / rows
+    writer = PdfWriter()
 
-    for src_page in reader.pages:
-        # Build a temporary PDF with per_sheet copies of this page.
-        tmp_buf = io.BytesIO()
-        tmp_w = PdfWriter()
-        for _ in range(per_sheet):
-            tmp_w.add_page(src_page)
-        tmp_w.write(tmp_buf)
-        tmp_buf.seek(0)
+    for src_idx, src in enumerate(reader.pages):
+        src_w = float(src.mediabox.width)
+        src_h = float(src.mediabox.height)
+        src_left = float(src.mediabox.left)
+        src_bottom = float(src.mediabox.bottom)
 
-        sheet_buf = io.BytesIO()
-        _impose_nup_simple(
-            tmp_buf,
-            sheet_buf,
-            cols,
-            rows,
-            sheet_w_pt,
-            sheet_h_pt,
-        )
-        sheet_buf.seek(0)
-        for page in PdfReader(sheet_buf).pages:
-            final_writer.add_page(page)
+        fx_ref = _page_to_form_xobject(writer, src, src_left, src_bottom, src_w, src_h)
+        fx_name = NameObject(f"/Fm{src_idx}")
 
-    final_writer.write(output_pdf)
+        scale_n = min(cell_w / src_w, cell_h / src_h) if src_w and src_h else 1.0
+        scale_r = min(cell_w / src_h, cell_h / src_w) if src_w and src_h else 1.0
+        rotated = scale_r > scale_n
+        scale = scale_r if rotated else scale_n
+
+        sheet = PageObject.create_blank_page(width=sheet_w_pt, height=sheet_h_pt)
+        stream_parts: list[bytes] = []
+
+        for idx in range(per_sheet):
+            col = idx % cols
+            row = idx // cols
+            cell_left = col * cell_w
+            cell_bottom = sheet_h_pt - (row + 1) * cell_h
+
+            if rotated:
+                placed_w = src_h * scale
+                placed_h = src_w * scale
+                tx = cell_left + (cell_w - placed_w) / 2 - scale * src_bottom
+                ty = cell_bottom + (cell_h - placed_h) / 2 + scale * (src_left + src_w)
+                stream_parts.append(
+                    f"q\n0 {-scale:.6f} {scale:.6f} 0 {tx:.4f} {ty:.4f} cm\n{fx_name} Do\nQ".encode()
+                )
+            else:
+                placed_w = src_w * scale
+                placed_h = src_h * scale
+                tx = cell_left + (cell_w - placed_w) / 2 - scale * src_left
+                ty = cell_bottom + (cell_h - placed_h) / 2 - scale * src_bottom
+                stream_parts.append(
+                    f"q\n{scale:.6f} 0 0 {scale:.6f} {tx:.4f} {ty:.4f} cm\n{fx_name} Do\nQ".encode()
+                )
+
+        _finalize_sheet(sheet, {fx_name: fx_ref}, stream_parts)
+        writer.add_page(sheet)
+
+    writer.write(output_pdf)
 
 
 def _impose_nup_simple(
@@ -665,6 +672,175 @@ def _impose_nup_simple(
     writer.write(output_pdf)
 
 
+def _build_cell_transforms(
+    *,
+    card_w: float,
+    card_h: float,
+    cols: int,
+    rows: int,
+    sheet_w: float,
+    sheet_h: float,
+    addr_x: float,
+    addr_y: float,
+    barcode_x: float | None,
+    barcode_y: float | None,
+    tray_x: float | None,
+    tray_y: float | None,
+    font_size: float | None,
+    effective_barcode_font_size: float,
+    margin_left: float,
+    margin_right: float,
+    margin_top: float,
+    margin_bottom: float,
+    bleed: float,
+) -> list[tuple[float, float, float, float, float, float]]:
+    """Precompute ``(addr_x, addr_y, bc_x, bc_y, tray_x, tray_y)`` per cell."""
+    from apps.impose.services import compute_artwork_placement, infer_trim_from_mediabox
+
+    tray_independent = tray_x is not None and tray_y is not None
+    cell_w = (sheet_w - margin_left - margin_right) / cols
+    cell_h = (sheet_h - margin_top - margin_bottom) / rows
+    cell_trim_w = cell_w - 2 * bleed
+    cell_trim_h = cell_h - 2 * bleed
+    _bx = barcode_x if barcode_x is not None else addr_x
+    _by = barcode_y if barcode_y is not None else addr_y
+
+    if bleed > 0:
+        src_trim_w, src_trim_h, src_trim_left, src_trim_bottom = (
+            infer_trim_from_mediabox(card_w, card_h)
+        )
+
+    transforms: list[tuple[float, float, float, float, float, float]] = []
+    for idx in range(cols * rows):
+        col = idx % cols
+        row = idx // cols
+        cell_trim_left = margin_left + col * cell_w + bleed
+        cell_trim_bottom = sheet_h - margin_top - (row + 1) * cell_h + bleed
+
+        if bleed > 0:
+            placement = compute_artwork_placement(
+                src_trim_w=src_trim_w,
+                src_trim_h=src_trim_h,
+                src_trim_left=src_trim_left,
+                src_trim_bottom=src_trim_bottom,
+                src_media_w=card_w,
+                src_media_h=card_h,
+                src_media_left=0.0,
+                src_media_bottom=0.0,
+                cell_w=cell_w,
+                cell_h=cell_h,
+                cell_trim_left=cell_trim_left,
+                cell_trim_bottom=cell_trim_bottom,
+                bleed=bleed,
+            )
+            sx, sy = placement.map_point(addr_x, addr_y)
+            sbx, sby = placement.map_point(_bx, _by)
+            if tray_independent:
+                stx, sty = placement.map_point(tray_x, tray_y)
+            else:
+                stx = sty = 0.0
+        else:
+            _tw = cell_trim_w if cell_trim_w > 0 else cell_w
+            _th = cell_trim_h if cell_trim_h > 0 else cell_h
+            scale_n = min(_tw / card_w, _th / card_h) if card_w and card_h else 1.0
+            scale_r = min(_tw / card_h, _th / card_w) if card_w and card_h else 1.0
+            rotated = scale_r > scale_n
+            scale = scale_r if rotated else scale_n
+
+            if rotated:
+                placed_h = card_w * scale
+                center_y = (
+                    (cell_trim_h - placed_h) / 2
+                    if cell_trim_h > 0
+                    else (cell_h - placed_h) / 2
+                )
+                target_bottom = cell_trim_bottom + center_y
+                placed_w = card_h * scale
+                center_x = (
+                    (cell_trim_w - placed_w) / 2
+                    if cell_trim_w > 0
+                    else (cell_w - placed_w) / 2
+                )
+                target_left = cell_trim_left + center_x
+                sx = target_left + addr_y * scale
+                sy = (
+                    target_bottom
+                    + (card_w - addr_x - (font_size or _FONT_SIZE)) * scale
+                )
+                sbx = target_left + _by * scale
+                sby = (
+                    target_bottom + (card_w - _bx - effective_barcode_font_size) * scale
+                )
+                stx = (target_left + tray_y * scale) if tray_independent else 0.0
+                sty = (
+                    (
+                        target_bottom
+                        + (card_w - tray_x - (font_size or _FONT_SIZE)) * scale
+                    )
+                    if tray_independent
+                    else 0.0
+                )
+            else:
+                placed_w = card_w * scale
+                placed_h = card_h * scale
+                center_x = (
+                    (cell_trim_w - placed_w) / 2
+                    if cell_trim_w > 0
+                    else (cell_w - placed_w) / 2
+                )
+                center_y = (
+                    (cell_trim_h - placed_h) / 2
+                    if cell_trim_h > 0
+                    else (cell_h - placed_h) / 2
+                )
+                target_left = cell_trim_left + center_x
+                target_bottom = cell_trim_bottom + center_y
+                sx = target_left + addr_x * scale
+                sy = target_bottom + addr_y * scale
+                sbx = target_left + _bx * scale
+                sby = target_bottom + _by * scale
+                stx = (target_left + tray_x * scale) if tray_independent else 0.0
+                sty = (target_bottom + tray_y * scale) if tray_independent else 0.0
+
+        transforms.append((sx, sy, sbx, sby, stx, sty))
+    return transforms
+
+
+def _get_record_address_lines(
+    record: dict[str, str],
+    *,
+    fields: list[str],
+    tray_separate: bool,
+    address_template: str | None,
+    template_ast,
+) -> tuple[list[tuple[int, str]], str]:
+    """Return ``(slot_lines, tray_val)`` for one record using a pre-parsed AST."""
+    tray_val = ""
+    if address_template:
+        slot_lines, _bval, _tray = _template_to_slot_lines(
+            address_template,
+            record,
+            tray_separate=tray_separate,
+            template_ast=template_ast,
+        )
+        if tray_separate:
+            tray_val = _tray or record.get(_TRAY_FIELD, "").strip()
+        return slot_lines, tray_val
+
+    slot_lines = []
+    slot = 0
+    for f in fields:
+        val = record.get(f, "").strip()
+        if not val or f == _BARCODE_FIELD:
+            continue
+        if f == _TRAY_FIELD and tray_separate:
+            tray_val = val
+            continue
+        slot_lines.append((slot, val))
+        slot += 1
+    return slot_lines, tray_val
+
+
 def build_address_steprepeat(
     records: list[dict[str, str]],
     card_w: float,
@@ -695,22 +871,22 @@ def build_address_steprepeat(
 ) -> int:
     r"""Produce a step-and-repeat PDF containing only address blocks (no artwork).
 
-    Each output sheet holds *cols × rows* address blocks placed in the same
-    grid positions as the corresponding artwork tiles in the gang-up sheet.
-    The first sheet contains records 1…(cols*rows), the second sheet has the
-    next batch, and so on.
-
-    The *margin_\** and *bleed* parameters must match those used when building
-    the artwork gang-up so that address blocks land on the correct cards.
-    When using an impose template pass the values from
-    :func:`apps.impose.services.get_template_effective_margins`.
-
-    Returns the number of records written.
+    Rendered directly in a single ReportLab ``Canvas`` (no per-sheet ``pypdf``
+    round-trips or repeated TrueType font subsetting).
     """
-    from pypdf import PageObject, PdfWriter
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from reportlab.pdfgen import canvas as rl_canvas
 
-    from apps.impose.services import compute_artwork_placement, infer_trim_from_mediabox
+    from apps.impose.utils import parse_imposition_template
 
+    effective_font_name = font_name or "Helvetica"
+    effective_font_size = font_size if font_size is not None else _FONT_SIZE
+    effective_line_height = line_height if line_height is not None else _LINE_HEIGHT
+    effective_tray_font_size = (
+        tray_font_size if tray_font_size is not None else effective_font_size
+    )
+    effective_fields = fields if fields else _DEFAULT_FIELDS
     effective_barcode_font_size = (
         barcode_font_size if barcode_font_size is not None else _BARCODE_FONT_SIZE
     )
@@ -721,24 +897,47 @@ def build_address_steprepeat(
         addr_y = _ADDR_BOTTOM_IN_DEFAULT * _PT_PER_IN
 
     tray_independent = tray_x is not None and tray_y is not None
-
     per_sheet = cols * rows
-    # Cell size must match the impose layout.  When margin / bleed values are
-    # supplied (from get_template_effective_margins) the cells are positioned
-    # identically to those in impose_from_template / impose_nup.
-    cell_w = (sheet_w - margin_left - margin_right) / cols
-    cell_h = (sheet_h - margin_top - margin_bottom) / rows
-    cell_trim_w = cell_w - 2 * bleed
-    cell_trim_h = cell_h - 2 * bleed
+    template_ast = (
+        parse_imposition_template(address_template) if address_template else None
+    )
+    cell_transforms = _build_cell_transforms(
+        card_w=card_w,
+        card_h=card_h,
+        cols=cols,
+        rows=rows,
+        sheet_w=sheet_w,
+        sheet_h=sheet_h,
+        addr_x=addr_x,
+        addr_y=addr_y,
+        barcode_x=barcode_x,
+        barcode_y=barcode_y,
+        tray_x=tray_x,
+        tray_y=tray_y,
+        font_size=effective_font_size,
+        effective_barcode_font_size=effective_barcode_font_size,
+        margin_left=margin_left,
+        margin_right=margin_right,
+        margin_top=margin_top,
+        margin_bottom=margin_bottom,
+        bleed=bleed,
+    )
 
-    writer = PdfWriter()
+    barcode_font_ready = False
+    if _BARCODE_FONT_PATH:
+        try:
+            if "USPSIMBStandard" not in _rl_registered_fonts:
+                pdfmetrics.registerFont(TTFont("USPSIMBStandard", _BARCODE_FONT_PATH))
+                _rl_registered_fonts.add("USPSIMBStandard")
+            barcode_font_ready = True
+        except Exception:
+            logger.exception("Barcode font registration failed")
+
+    c = rl_canvas.Canvas(output_pdf, pagesize=(sheet_w, sheet_h))
+    c.setPageCompression(1)
 
     for sheet_start in range(0, len(records), per_sheet):
-        sheet = PageObject.create_blank_page(width=sheet_w, height=sheet_h)
-
-        # All text blocks for this sheet accumulated into one combined stream.
-        combined_stream_parts: list[bytes] = []
-        # All barcode positions for this sheet (TrueType, rendered via reportlab).
+        c.setFont(effective_font_name, effective_font_size)
         sheet_barcodes: list[tuple[str, float, float]] = []
 
         for idx in range(per_sheet):
@@ -746,165 +945,39 @@ def build_address_steprepeat(
             if rec_idx >= len(records):
                 break
             record = records[rec_idx]
+            sx, sy, sbx, sby, stx, sty = cell_transforms[idx]
 
-            col = idx % cols
-            row = idx // cols
-
-            # ── Card-to-sheet coordinate transform ────────────────────────
-            cell_trim_left = margin_left + col * cell_w + bleed
-            cell_trim_bottom = sheet_h - margin_top - (row + 1) * cell_h + bleed
-
-            if bleed > 0:
-                # Same transform impose_nup applies to the artwork, so address
-                # coords (source MediaBox space) land on the printed card.
-                src_trim_w, src_trim_h, src_trim_left, src_trim_bottom = (
-                    infer_trim_from_mediabox(card_w, card_h)
-                )
-                placement = compute_artwork_placement(
-                    src_trim_w=src_trim_w,
-                    src_trim_h=src_trim_h,
-                    src_trim_left=src_trim_left,
-                    src_trim_bottom=src_trim_bottom,
-                    src_media_w=card_w,
-                    src_media_h=card_h,
-                    src_media_left=0.0,
-                    src_media_bottom=0.0,
-                    cell_w=cell_w,
-                    cell_h=cell_h,
-                    cell_trim_left=cell_trim_left,
-                    cell_trim_bottom=cell_trim_bottom,
-                    bleed=bleed,
-                )
-                sheet_addr_x, sheet_addr_y = placement.map_point(addr_x, addr_y)
-                _bx = barcode_x if barcode_x is not None else addr_x
-                _by = barcode_y if barcode_y is not None else addr_y
-                sheet_barcode_x, sheet_barcode_y = placement.map_point(_bx, _by)
-                if tray_independent:
-                    sheet_tray_x, sheet_tray_y = placement.map_point(tray_x, tray_y)
-                else:
-                    sheet_tray_x = sheet_tray_y = 0.0
-            else:
-                # No-template gang-up: fit (and maybe rotate) MediaBox into the cell.
-                _tw = cell_trim_w if cell_trim_w > 0 else cell_w
-                _th = cell_trim_h if cell_trim_h > 0 else cell_h
-                scale_n = min(_tw / card_w, _th / card_h) if card_w and card_h else 1.0
-                scale_r = min(_tw / card_h, _th / card_w) if card_w and card_h else 1.0
-                rotated = scale_r > scale_n
-                scale = scale_r if rotated else scale_n
-
-                if rotated:
-                    placed_h = card_w * scale
-                    center_y = (
-                        (cell_trim_h - placed_h) / 2
-                        if cell_trim_h > 0
-                        else (cell_h - placed_h) / 2
-                    )
-                    target_bottom = cell_trim_bottom + center_y
-                    placed_w = card_h * scale
-                    center_x = (
-                        (cell_trim_w - placed_w) / 2
-                        if cell_trim_w > 0
-                        else (cell_w - placed_w) / 2
-                    )
-                    target_left = cell_trim_left + center_x
-                    sheet_addr_x = target_left + addr_y * scale
-                    sheet_addr_y = (
-                        target_bottom
-                        + (card_w - addr_x - (font_size or _FONT_SIZE)) * scale
-                    )
-                    _bx = barcode_x if barcode_x is not None else addr_x
-                    _by = barcode_y if barcode_y is not None else addr_y
-                    sheet_barcode_x = target_left + _by * scale
-                    sheet_barcode_y = (
-                        target_bottom
-                        + (card_w - _bx - effective_barcode_font_size) * scale
-                    )
-                    sheet_tray_x = (
-                        (target_left + tray_y * scale) if tray_independent else 0.0
-                    )
-                    sheet_tray_y = (
-                        (
-                            target_bottom
-                            + (card_w - tray_x - (font_size or _FONT_SIZE)) * scale
-                        )
-                        if tray_independent
-                        else 0.0
-                    )
-                else:
-                    placed_w = card_w * scale
-                    placed_h = card_h * scale
-                    center_x = (
-                        (cell_trim_w - placed_w) / 2
-                        if cell_trim_w > 0
-                        else (cell_w - placed_w) / 2
-                    )
-                    center_y = (
-                        (cell_trim_h - placed_h) / 2
-                        if cell_trim_h > 0
-                        else (cell_h - placed_h) / 2
-                    )
-                    target_left = cell_trim_left + center_x
-                    target_bottom = cell_trim_bottom + center_y
-                    sheet_addr_x = target_left + addr_x * scale
-                    sheet_addr_y = target_bottom + addr_y * scale
-                    _bx = barcode_x if barcode_x is not None else addr_x
-                    _by = barcode_y if barcode_y is not None else addr_y
-                    sheet_barcode_x = target_left + _bx * scale
-                    sheet_barcode_y = target_bottom + _by * scale
-                    sheet_tray_x = (
-                        (target_left + tray_x * scale) if tray_independent else 0.0
-                    )
-                    sheet_tray_y = (
-                        (target_bottom + tray_y * scale) if tray_independent else 0.0
-                    )
-
-            # ── Address text stream ───────────────────────────────────────
-            # Delegate entirely to _address_text_stream with pre-transformed
-            # sheet coordinates — the same function used by merge_postcards.
-            # This is the single place address-line logic lives.
-            cell_stream = _address_text_stream(
+            slot_lines, tray_val = _get_record_address_lines(
                 record,
-                card_w=sheet_w,  # only used for addr default; we pass explicit coords
-                card_h=sheet_h,
-                addr_x=sheet_addr_x,
-                addr_y=sheet_addr_y,
-                font_name=font_name,
-                font_size=font_size,
-                line_height=line_height,
-                fields=fields,
-                tray_x=sheet_tray_x if tray_independent else None,
-                tray_y=sheet_tray_y if tray_independent else None,
-                tray_font_size=tray_font_size,
+                fields=effective_fields,
+                tray_separate=tray_independent,
                 address_template=address_template,
+                template_ast=template_ast,
             )
-            if cell_stream:
-                combined_stream_parts.append(cell_stream)
 
-            # ── Barcode ───────────────────────────────────────────────────
-            # Always render from record data — mirrors preview.js which draws
-            # encodedimbno unconditionally regardless of template/fields config.
-            btext = record.get(_BARCODE_FIELD, "").strip()
-            if btext:
-                sheet_barcodes.append((btext, sheet_barcode_x, sheet_barcode_y))
+            for slot_idx, line in slot_lines:
+                c.drawString(sx, sy + slot_idx * effective_line_height, line)
 
-        if combined_stream_parts:
-            _apply_text_stream_to_page(
-                sheet, b"\n".join(combined_stream_parts), font_name=font_name
-            )
+            if tray_independent and tray_val:
+                if effective_tray_font_size != effective_font_size:
+                    c.setFont(effective_font_name, effective_tray_font_size)
+                c.drawString(stx, sty, tray_val)
+                if effective_tray_font_size != effective_font_size:
+                    c.setFont(effective_font_name, effective_font_size)
+
+            if barcode_font_ready:
+                btext = record.get(_BARCODE_FIELD, "").strip()
+                if btext:
+                    sheet_barcodes.append((btext, sbx, sby))
 
         if sheet_barcodes:
-            barcode_overlay = _make_barcode_overlay(
-                sheet_w,
-                sheet_h,
-                sheet_barcodes,
-                font_size=barcode_font_size,
-            )
-            if barcode_overlay:
-                sheet.merge_page(barcode_overlay)
+            c.setFont("USPSIMBStandard", effective_barcode_font_size)
+            for btext, sbx, sby in sheet_barcodes:
+                c.drawString(sbx, sby, btext)
 
-        writer.add_page(sheet)
+        c.showPage()
 
-    writer.write(output_pdf)
+    c.save()
     return len(records)
 
 
@@ -993,13 +1066,25 @@ def merge_postcards(
     int
         Number of *records* processed (not total pages written).
     """
-    from pypdf import PdfReader, PdfWriter
+    from pypdf import PageObject, PdfReader, PdfWriter
+    from pypdf.generic import (
+        DecodedStreamObject,
+        DictionaryObject,
+        NameObject,
+    )
 
-    artwork_bytes = artwork_pdf.read()
-    if not artwork_bytes:
-        raise ValueError("Artwork PDF is empty.")
+    from apps.impose.services import _page_to_form_xobject
+    from apps.impose.utils import parse_imposition_template
 
-    artwork_reader = PdfReader(io.BytesIO(artwork_bytes))
+    if hasattr(artwork_pdf, "seek"):
+        try:
+            artwork_pdf.seek(0)
+        except Exception:
+            pass
+    try:
+        artwork_reader = PdfReader(artwork_pdf)
+    except Exception as exc:
+        raise ValueError("Artwork PDF is empty.") from exc
     if not artwork_reader.pages:
         raise ValueError("Artwork PDF contains no pages.")
 
@@ -1026,9 +1111,6 @@ def merge_postcards(
     )
     tray_x_pt = (card_w - tray_x_in * _PT_PER_IN) if tray_x_in is not None else None
 
-    writer = PdfWriter()
-    pages_written = 0
-
     # Pre-compute effective address anchor (needed for barcode fallback)
     eff_addr_x = (
         addr_x_pt
@@ -1039,11 +1121,82 @@ def merge_postcards(
         addr_y_pt if addr_y_pt is not None else (_ADDR_BOTTOM_IN_DEFAULT * _PT_PER_IN)
     )
 
-    for record in records:
+    writer = PdfWriter()
+    template_ast = (
+        parse_imposition_template(address_template) if address_template else None
+    )
+
+    # Embed each artwork page once as a Form XObject so embedded images/fonts
+    # are shared across all recipients instead of duplicated per record.
+    artwork_xobjs: list[tuple[NameObject, object, float, float]] = []
+    for p_idx, src_page in enumerate(artwork_reader.pages):
+        mb = src_page.mediabox
+        pw, ph = float(mb.width), float(mb.height)
+        fx_ref = _page_to_form_xobject(
+            writer, src_page, float(mb.left), float(mb.bottom), pw, ph
+        )
+        artwork_xobjs.append((NameObject(f"/Art{p_idx}"), fx_ref, pw, ph))
+
+    # Shared collision-free Type1 font resource for address text.
+    base_font = f"/{font_name}" if font_name else "/Helvetica"
+    addr_font_key = NameObject("/EmberAddrF1")
+    addr_font_ref = writer._add_object(
+        DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject(base_font),
+            }
+        )
+    )
+
+    # Pre-generate all USPS IMb barcodes in one batched ReportLab document
+    # (when the TrueType font is available) instead of once per record.
+    barcode_pages = None
+    if _BARCODE_FONT_PATH and records:
+        barcode_items: list[str] = [
+            rec.get(_BARCODE_FIELD, "").strip() for rec in records
+        ]
+        if any(barcode_items):
+            try:
+                from reportlab.pdfbase import pdfmetrics
+                from reportlab.pdfbase.ttfonts import TTFont
+                from reportlab.pdfgen import canvas as rl_canvas
+
+                if "USPSIMBStandard" not in _rl_registered_fonts:
+                    pdfmetrics.registerFont(
+                        TTFont("USPSIMBStandard", _BARCODE_FONT_PATH)
+                    )
+                    _rl_registered_fonts.add("USPSIMBStandard")
+                eff_bc_fs = (
+                    barcode_font_size
+                    if barcode_font_size is not None
+                    else _BARCODE_FONT_SIZE
+                )
+                b_x = barcode_x_pt if barcode_x_pt is not None else eff_addr_x
+                b_y = barcode_y_pt if barcode_y_pt is not None else eff_addr_y
+                bc_buf = io.BytesIO()
+                c = rl_canvas.Canvas(bc_buf, pagesize=(card_w, card_h))
+                for btext in barcode_items:
+                    if btext:
+                        c.setFont("USPSIMBStandard", eff_bc_fs)
+                        c.drawString(b_x, b_y, btext)
+                    c.showPage()
+                c.save()
+                bc_buf.seek(0)
+                barcode_pages = PdfReader(bc_buf).pages
+            except Exception:
+                logger.exception("Batched barcode overlay generation failed")
+                barcode_pages = None
+
+    pages_written = 0
+    for rec_idx, record in enumerate(records):
         for page_idx in range(num_artwork_pages):
-            # Re-read the artwork for each page/record to get a fresh copy
-            reader = PdfReader(io.BytesIO(artwork_bytes))
-            page = reader.pages[page_idx]
+            art_name, art_ref, pw, ph = artwork_xobjs[page_idx]
+            page = PageObject.create_blank_page(width=pw, height=ph)
+            xobj_dict = DictionaryObject({art_name: art_ref})
+            resources = DictionaryObject({NameObject("/XObject"): xobj_dict})
+            content_parts: list[bytes] = [f"q\n{art_name} Do\nQ".encode()]
 
             if page_idx == merge_page_idx:
                 stream = _address_text_stream(
@@ -1060,27 +1213,27 @@ def merge_postcards(
                     tray_y=tray_y_pt,
                     tray_font_size=tray_font_size,
                     address_template=address_template,
+                    template_ast=template_ast,
+                    font_resource_name=b"/EmberAddrF1",
                 )
                 if stream:
-                    overlay = _make_address_overlay_page(
-                        card_w, card_h, stream, font_name=font_name
+                    resources[NameObject("/Font")] = DictionaryObject(
+                        {addr_font_key: addr_font_ref}
                     )
-                    page.merge_page(overlay)
+                    # Isolate graphics state so artwork fill/CTM cannot bleed in.
+                    content_parts.append(b"q\n0 g\n" + stream + b"\nQ")
 
-                # Always render barcode from record data — mirrors preview.js
-                # which draws encodedimbno unconditionally.
-                btext = record.get(_BARCODE_FIELD, "").strip()
-                if btext:
-                    b_x = barcode_x_pt if barcode_x_pt is not None else eff_addr_x
-                    b_y = barcode_y_pt if barcode_y_pt is not None else eff_addr_y
-                    b_overlay = _make_barcode_overlay(
-                        card_w,
-                        card_h,
-                        [(btext, b_x, b_y)],
-                        font_size=barcode_font_size,
-                    )
-                    if b_overlay:
-                        page.merge_page(b_overlay)
+            page[NameObject("/Resources")] = resources
+            content_stream = DecodedStreamObject()
+            content_stream.set_data(b"\n".join(content_parts))
+            page[NameObject("/Contents")] = content_stream
+
+            if (
+                page_idx == merge_page_idx
+                and barcode_pages is not None
+                and record.get(_BARCODE_FIELD, "").strip()
+            ):
+                page.merge_page(barcode_pages[rec_idx])
 
             writer.add_page(page)
 

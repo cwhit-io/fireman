@@ -3,7 +3,11 @@
 import logging
 from pathlib import Path
 
-from core.pdf_utils import extract_pdf_metadata, validate_and_repair_pdf
+from core.pdf_utils import (
+    extract_pdf_metadata,
+    validate_and_repair_pdf,
+    validate_pdf_file,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -11,9 +15,11 @@ __all__ = [
     "compute_fiery_name",
     "extract_pdf_metadata",
     "generate_job_thumbnail",
+    "impose_job_to_storage",
     "purge_unsaved_jobs",
     "run_preflight_for_job",
     "validate_and_repair_pdf",
+    "validate_pdf_file",
 ]
 
 
@@ -106,27 +112,23 @@ def run_preflight_for_job(job, pdf_bytes: bytes | None = None) -> None:
 
 
 THUMBNAIL_MAX_PX = 192
-_PDFTOPPM_TIMEOUT = 30
+_PDFTOPPM_TIMEOUT = 15
 
 
-def render_pdf_first_page_jpeg(
-    pdf_bytes: bytes, max_px: int = THUMBNAIL_MAX_PX
+def _run_pdftoppm_on_path(
+    src_path: Path, max_px: int = THUMBNAIL_MAX_PX
 ) -> bytes | None:
-    """Rasterize page 1 of a PDF to a JPEG using pdftoppm. Returns None on failure."""
+    """Rasterize page 1 of *src_path* to JPEG bytes via pdftoppm."""
     import shutil
     import subprocess
     import tempfile
 
-    if not pdf_bytes:
-        return None
     pdftoppm = shutil.which("pdftoppm")
     if not pdftoppm:
         logger.warning("pdftoppm not found; cannot generate job thumbnails")
         return None
 
     with tempfile.TemporaryDirectory(prefix="ember-thumb-") as tmp:
-        src = Path(tmp) / "in.pdf"
-        src.write_bytes(pdf_bytes)
         prefix = Path(tmp) / "thumb"
         try:
             subprocess.run(
@@ -139,7 +141,7 @@ def render_pdf_first_page_jpeg(
                     "1",
                     "-scale-to",
                     str(max_px),
-                    str(src),
+                    str(src_path),
                     str(prefix),
                 ],
                 check=True,
@@ -162,6 +164,39 @@ def render_pdf_first_page_jpeg(
     return None
 
 
+def render_pdf_first_page_jpeg(
+    pdf_bytes: bytes, max_px: int = THUMBNAIL_MAX_PX
+) -> bytes | None:
+    """Rasterize page 1 of a PDF to a JPEG using pdftoppm. Returns None on failure."""
+    import tempfile
+
+    if not pdf_bytes:
+        return None
+    with tempfile.TemporaryDirectory(prefix="ember-thumb-src-") as tmp:
+        src = Path(tmp) / "in.pdf"
+        src.write_bytes(pdf_bytes)
+        return _run_pdftoppm_on_path(src, max_px=max_px)
+
+
+def render_file_field_first_page_jpeg(
+    file_field, max_px: int = THUMBNAIL_MAX_PX
+) -> bytes | None:
+    """Rasterize page 1 of a Django FileField without reading it into RAM when local."""
+    try:
+        local_path = Path(file_field.path)
+        if local_path.is_file():
+            return _run_pdftoppm_on_path(local_path, max_px=max_px)
+    except (NotImplementedError, AttributeError, ValueError):
+        pass
+
+    try:
+        with file_field.open("rb") as fh:
+            pdf_bytes = fh.read()
+    except Exception:
+        return None
+    return render_pdf_first_page_jpeg(pdf_bytes, max_px=max_px)
+
+
 def generate_job_thumbnail(job) -> bool:
     """Create or replace ``job.thumbnail`` from the original PDF. Returns True on success."""
     from django.core.files.base import ContentFile
@@ -177,14 +212,8 @@ def generate_job_thumbnail(job) -> bool:
         source = job.imposed_file
     if not source:
         return False
-    try:
-        with source.open("rb") as fh:
-            pdf_bytes = fh.read()
-    except Exception as exc:
-        logger.warning("Could not read PDF for thumbnail (job %s): %s", job.pk, exc)
-        return False
 
-    jpeg = render_pdf_first_page_jpeg(pdf_bytes)
+    jpeg = render_file_field_first_page_jpeg(source)
     if not jpeg:
         return False
 
@@ -195,6 +224,69 @@ def generate_job_thumbnail(job) -> bool:
             pass
     job.thumbnail.save(f"{job.pk}.jpg", ContentFile(jpeg), save=True)
     return True
+
+
+def impose_job_to_storage(job, tmpl=None) -> None:
+    """Stream *job.file* through imposition to a temp file and save ``job.imposed_file``.
+
+    Shared by ``process_job_task`` and ``impose_job_task`` so there is one
+    imposition pipeline. Deletes any previous ``imposed_file`` to avoid leaking
+    orphaned files on the media disk during re-imposition.
+    """
+    import os
+    import tempfile
+
+    from django.conf import settings
+    from django.core.files import File
+
+    from apps.impose.services import impose_from_template
+    from core.services import get_job_barcode_config
+
+    template = tmpl or job.imposition_template
+    if not template:
+        raise ValueError("No imposition template assigned.")
+
+    bc = get_job_barcode_config(job)
+    stem = Path(job.name).stem if job.name else f"job_{job.pk}"
+    barcode_suffix = f"_{bc['barcode_value']}" if bc["barcode_value"] else ""
+    imposed_name = f"{stem}{barcode_suffix}_imposed.pdf"
+
+    tmp_dir = str(settings.MEDIA_ROOT) if Path(settings.MEDIA_ROOT).is_dir() else None
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            suffix=".pdf", prefix="ember-impose-", dir=tmp_dir, delete=False
+        ) as tmp_out:
+            tmp_path = tmp_out.name
+            with job.file.open("rb") as fh_in:
+                impose_from_template(
+                    template,
+                    fh_in,
+                    tmp_out,
+                    pages_are_unique=job.pages_are_unique,
+                    is_double_sided=job.is_double_sided,
+                    barcode_value=bc["barcode_value"],
+                    barcode_x=bc["barcode_x"],
+                    barcode_y=bc["barcode_y"],
+                    barcode_width=bc["barcode_width"],
+                    barcode_height=bc["barcode_height"],
+                    fit_mode=job.fit_mode,
+                )
+
+        if job.imposed_file and job.imposed_file.name:
+            try:
+                job.imposed_file.delete(save=False)
+            except Exception:
+                pass
+
+        with open(tmp_path, "rb") as fh_save:
+            job.imposed_file.save(imposed_name, File(fh_save), save=False)
+    finally:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
 
 def purge_unsaved_jobs(*, days: int = 30, dry_run: bool = False) -> dict:

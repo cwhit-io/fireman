@@ -29,12 +29,29 @@ _SHEET_SIZE_PPD: list[tuple[int, int, str]] = [
 _PPD_SIZE_TOL = 3  # points
 
 
-def _page_size_ppd_name(pdf_path: str) -> str | None:
+def _ppd_name_for_dimensions(w: int, h: int) -> str:
+    """Return a CUPS/Fiery PPD PageSize name for integer point dimensions."""
+    for sw, sh, name in _SHEET_SIZE_PPD:
+        if (abs(w - sw) <= _PPD_SIZE_TOL and abs(h - sh) <= _PPD_SIZE_TOL) or (
+            abs(w - sh) <= _PPD_SIZE_TOL and abs(h - sw) <= _PPD_SIZE_TOL
+        ):
+            return name
+    return f"Custom.{w}x{h}"
+
+
+def _page_size_ppd_name(
+    pdf_path: str, sheet_size_pt: tuple[float, float] | None = None
+) -> str | None:
     """Return a CUPS/Fiery PPD PageSize string for the first page of *pdf_path*.
 
-    Tries well-known named sizes first; falls back to ``Custom.WxH`` (points).
-    Returns ``None`` if the PDF cannot be read.
+    When *sheet_size_pt* ``(width_pt, height_pt)`` is already known from the
+    job's imposition template, skips parsing the PDF header.
     """
+    if sheet_size_pt is not None:
+        w, h = round(float(sheet_size_pt[0])), round(float(sheet_size_pt[1]))
+        if w > 0 and h > 0:
+            return _ppd_name_for_dimensions(w, h)
+
     try:
         from pypdf import PdfReader
 
@@ -48,14 +65,7 @@ def _page_size_ppd_name(pdf_path: str) -> str | None:
         logger.warning("Could not read page dimensions from %r", pdf_path)
         return None
 
-    for sw, sh, name in _SHEET_SIZE_PPD:
-        if (abs(w - sw) <= _PPD_SIZE_TOL and abs(h - sh) <= _PPD_SIZE_TOL) or (
-            abs(w - sh) <= _PPD_SIZE_TOL and abs(h - sw) <= _PPD_SIZE_TOL
-        ):
-            return name
-
-    # Non-standard size — use CUPS custom page size syntax (points).
-    return f"Custom.{w}x{h}"
+    return _ppd_name_for_dimensions(w, h)
 
 
 def _page_size_already_set(fiery_options: dict, extra_lpr_options: str) -> bool:
@@ -98,6 +108,7 @@ def _build_lpr_command(
     title: str = "",
     duplex_override: str | None = None,
     print_user: str | None = None,
+    sheet_size_pt: tuple[float, float] | None = None,
 ) -> list[str]:
     """Build the lpr command list for the given preset."""
     from django.conf import settings
@@ -127,7 +138,7 @@ def _build_lpr_command(
     # Without this, the PPD default (usually Letter/8.5×11) overrides the
     # actual PDF dimensions before the job even reaches Fiery.
     if not _page_size_already_set(preset.fiery_options, preset.extra_lpr_options):
-        ps = _page_size_ppd_name(pdf_path)
+        ps = _page_size_ppd_name(pdf_path, sheet_size_pt=sheet_size_pt)
         if ps:
             cmd += ["-o", f"PageSize={ps}"]
 
@@ -190,6 +201,7 @@ def send_to_fiery_ipp(
     title: str = "",
     print_user: str | None = None,
     duplex_override: str | None = None,
+    sheet_size_pt: tuple[float, float] | None = None,
 ) -> subprocess.CompletedProcess | None:
     """
     Send *pdf_path* to Fiery via IPP using `lp`.
@@ -216,7 +228,7 @@ def send_to_fiery_ipp(
 
     # Tell CUPS the correct PageSize so it does not default to Letter.
     if not _page_size_already_set(preset.fiery_options, preset.extra_lpr_options):
-        ps = _page_size_ppd_name(pdf_path)
+        ps = _page_size_ppd_name(pdf_path, sheet_size_pt=sheet_size_pt)
         if ps:
             cmd += ["-o", f"PageSize={ps}"]
 

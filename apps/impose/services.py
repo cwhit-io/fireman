@@ -6,7 +6,10 @@ from __future__ import annotations
 
 import io
 import logging
+import os
+import zlib
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import IO
 
@@ -301,6 +304,58 @@ def _resolve_barcode_tif(barcode_value: str) -> str | None:
     return str(tif_path)
 
 
+@lru_cache(maxsize=64)
+def _load_barcode_flate(tif_path: str, mtime_ns: int) -> tuple[int, int, bytes] | None:
+    """Load *tif_path* as 8-bit grayscale and Flate-compress once per file mtime."""
+    del mtime_ns  # part of cache key only
+    try:
+        from PIL import Image
+    except ImportError:
+        logger.error("Pillow is required for TIF barcode embedding.")
+        return None
+
+    try:
+        with Image.open(tif_path) as img:
+            gray = img.convert("L")  # 8-bit grayscale; handles 1-bit / RGBA / CMYK
+            img_w, img_h = gray.size
+            compressed = zlib.compress(gray.tobytes(), level=6)
+        return img_w, img_h, compressed
+    except Exception:
+        logger.exception("Failed to open barcode TIF %r", tif_path)
+        return None
+
+
+def _build_barcode_image_xobject(writer, tif_path: str):
+    """Add the barcode TIF as a single Flate-compressed Image XObject in *writer*.
+
+    Returns an indirect object reference that can be shared across every sheet
+    in the PDF instead of duplicating inline image hex per page.
+    """
+    from pypdf.generic import EncodedStreamObject, NameObject, NumberObject
+
+    try:
+        mtime_ns = os.stat(tif_path).st_mtime_ns
+    except OSError:
+        logger.warning("Could not stat barcode TIF %r", tif_path)
+        return None
+
+    loaded = _load_barcode_flate(tif_path, mtime_ns)
+    if loaded is None:
+        return None
+
+    img_w, img_h, compressed = loaded
+    xobj = EncodedStreamObject()
+    xobj._data = compressed
+    xobj[NameObject("/Type")] = NameObject("/XObject")
+    xobj[NameObject("/Subtype")] = NameObject("/Image")
+    xobj[NameObject("/Width")] = NumberObject(img_w)
+    xobj[NameObject("/Height")] = NumberObject(img_h)
+    xobj[NameObject("/ColorSpace")] = NameObject("/DeviceGray")
+    xobj[NameObject("/BitsPerComponent")] = NumberObject(8)
+    xobj[NameObject("/Filter")] = NameObject("/FlateDecode")
+    return writer._add_object(xobj)
+
+
 def _barcode_tif_pdf_stream(
     tif_path: str,
     x: float,
@@ -310,11 +365,9 @@ def _barcode_tif_pdf_stream(
 ) -> bytes:
     """Return PDF content-stream bytes that place the barcode TIF at *(x, y)*.
 
-    The image is embedded as a PDF inline image using ASCIIHex encoding so
-    the bytes remain safe inside any content stream without risk of false
-    ``EI`` marker collisions.  No PDF XObject resource is needed, which
-    means the overlay can be combined with cut-mark streams and merged
-    reliably using ``_make_overlay_page`` + ``page.merge_page``.
+    Legacy inline-image helper kept for backwards compatibility. Prefer
+    :func:`_build_barcode_image_xobject` for multi-sheet imposition so the
+    image is Flate-compressed and embedded once per PDF.
     """
     try:
         from PIL import Image
@@ -323,10 +376,10 @@ def _barcode_tif_pdf_stream(
         return b""
 
     try:
-        img = Image.open(tif_path)
-        img = img.convert("L")  # 8-bit grayscale; handles 1-bit / CMYK TIFs
-        img_w, img_h = img.size
-        raw_bytes = img.tobytes()
+        with Image.open(tif_path) as img:
+            gray = img.convert("L")  # 8-bit grayscale; handles 1-bit / CMYK TIFs
+            img_w, img_h = gray.size
+            raw_bytes = gray.tobytes()
     except Exception:
         logger.exception("Failed to open barcode TIF %r", tif_path)
         return b""
@@ -473,6 +526,335 @@ def _clip_page_content_to_box(
     return PdfReader(buf).pages[0]
 
 
+def _get_page_resources(page):
+    """Return *page*'s effective ``/Resources`` dictionary (including inherited)."""
+    from pypdf.generic import DictionaryObject
+
+    res = page.get("/Resources")
+    if res is not None:
+        return res.get_object() if hasattr(res, "get_object") else res
+    parent = page.get("/Parent")
+    while parent is not None:
+        parent_obj = parent.get_object() if hasattr(parent, "get_object") else parent
+        res = parent_obj.get("/Resources")
+        if res is not None:
+            return res.get_object() if hasattr(res, "get_object") else res
+        parent = parent_obj.get("/Parent")
+    return DictionaryObject()
+
+
+def _page_to_form_xobject(
+    writer,
+    src_page,
+    clip_x: float,
+    clip_y: float,
+    clip_w: float,
+    clip_h: float,
+):
+    """Register *src_page* as a clipped PDF Form XObject inside *writer*.
+
+    Per the PDF specification, the Form XObject's ``/BBox`` natively clips all
+    graphics drawn inside it, so no content-stream rewriting or intermediate
+    ``PdfWriter``/``PdfReader`` round-trip is required.  Single-stream
+    ``/Contents`` preserve their original compression filter bytes directly.
+    """
+    from pypdf.generic import (
+        ArrayObject,
+        DictionaryObject,
+        EncodedStreamObject,
+        FloatObject,
+        NameObject,
+        NumberObject,
+    )
+
+    fx = EncodedStreamObject()
+    contents = src_page.get("/Contents")
+    if contents is not None:
+        contents_obj = (
+            contents.get_object() if hasattr(contents, "get_object") else contents
+        )
+        if isinstance(contents_obj, ArrayObject):
+            raw_joined = b"\n".join(
+                (item.get_object() if hasattr(item, "get_object") else item).get_data()
+                for item in contents_obj
+            )
+            fx._data = zlib.compress(raw_joined, level=6)
+            fx[NameObject("/Filter")] = NameObject("/FlateDecode")
+        elif hasattr(contents_obj, "_data") and "/Filter" in contents_obj:
+            fx._data = contents_obj._data
+            fx[NameObject("/Filter")] = contents_obj["/Filter"].clone(writer)
+            if "/DecodeParms" in contents_obj:
+                fx[NameObject("/DecodeParms")] = contents_obj["/DecodeParms"].clone(
+                    writer
+                )
+        elif hasattr(contents_obj, "get_data"):
+            fx._data = zlib.compress(contents_obj.get_data(), level=6)
+            fx[NameObject("/Filter")] = NameObject("/FlateDecode")
+        else:
+            fx._data = b""
+    else:
+        fx._data = b""
+
+    fx[NameObject("/Type")] = NameObject("/XObject")
+    fx[NameObject("/Subtype")] = NameObject("/Form")
+    fx[NameObject("/FormType")] = NumberObject(1)
+    fx[NameObject("/BBox")] = ArrayObject(
+        [
+            FloatObject(clip_x),
+            FloatObject(clip_y),
+            FloatObject(clip_x + clip_w),
+            FloatObject(clip_y + clip_h),
+        ]
+    )
+
+    resources = _get_page_resources(src_page)
+    cloned_resources = (
+        resources.clone(writer) if hasattr(resources, "clone") else DictionaryObject()
+    )
+    fx[NameObject("/Resources")] = cloned_resources
+    return writer._add_object(fx)
+
+
+def _compute_cell_margins(
+    sheet_width: float,
+    sheet_height: float,
+    columns: int,
+    rows: int,
+    margin_top: float,
+    margin_right: float,
+    margin_bottom: float,
+    margin_left: float,
+) -> tuple[float, float, float, float]:
+    """Return ``(cell_w, cell_h, eff_margin_left, eff_margin_top)``."""
+    cell_w = (sheet_width - margin_left - margin_right) / columns
+    cell_h = (sheet_height - margin_top - margin_bottom) / rows
+    if (
+        margin_top == 0
+        and margin_right == 0
+        and margin_bottom == 0
+        and margin_left == 0
+    ):
+        grid_w = columns * cell_w
+        grid_h = rows * cell_h
+        margin_left = (sheet_width - grid_w) / 2
+        margin_top = (sheet_height - grid_h) / 2
+    return cell_w, cell_h, margin_left, margin_top
+
+
+def _finalize_sheet(sheet, xobjects: dict, stream_parts: list[bytes]) -> None:
+    """Attach accumulated XObject resources and content stream to *sheet*."""
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    if xobjects:
+        sheet[NameObject("/Resources")] = DictionaryObject(
+            {NameObject("/XObject"): DictionaryObject(xobjects)}
+        )
+    if stream_parts:
+        stream = DecodedStreamObject()
+        stream.set_data(b"\n".join(stream_parts))
+        sheet[NameObject("/Contents")] = stream
+
+
+def _place_source_on_sheet(
+    writer,
+    src_page,
+    src_idx: int,
+    src_meta: dict,
+    xobj_cache: dict,
+    sheet_xobjs: dict,
+    sheet_stream: list[bytes],
+    *,
+    col: int,
+    row: int,
+    sheet_height: float,
+    cell_w: float,
+    cell_h: float,
+    margin_left: float,
+    margin_top: float,
+    bleed: float,
+    fit_mode: str,
+) -> None:
+    """Compute placement for *src_page* in cell *(col, row)* and emit draw ops."""
+    from pypdf.generic import NameObject
+
+    meta = src_meta.get(src_idx)
+    if meta is None:
+        src_trim_w, src_trim_h, src_trim_left, src_trim_bottom = detect_source_trim(
+            src_page
+        )
+        media = src_page.mediabox
+        meta = (
+            src_trim_w,
+            src_trim_h,
+            src_trim_left,
+            src_trim_bottom,
+            float(media.width),
+            float(media.height),
+            float(media.left),
+            float(media.bottom),
+        )
+        src_meta[src_idx] = meta
+
+    (
+        src_trim_w,
+        src_trim_h,
+        src_trim_left,
+        src_trim_bottom,
+        src_media_w,
+        src_media_h,
+        src_media_left,
+        src_media_bottom,
+    ) = meta
+
+    cell_trim_left = margin_left + col * cell_w + bleed
+    cell_trim_bottom = sheet_height - margin_top - (row + 1) * cell_h + bleed
+
+    placement = compute_artwork_placement(
+        src_trim_w=src_trim_w,
+        src_trim_h=src_trim_h,
+        src_trim_left=src_trim_left,
+        src_trim_bottom=src_trim_bottom,
+        src_media_w=src_media_w,
+        src_media_h=src_media_h,
+        src_media_left=src_media_left,
+        src_media_bottom=src_media_bottom,
+        cell_w=cell_w,
+        cell_h=cell_h,
+        cell_trim_left=cell_trim_left,
+        cell_trim_bottom=cell_trim_bottom,
+        bleed=bleed,
+        fit_mode=fit_mode,
+    )
+
+    cache_key = (
+        src_idx,
+        round(placement.clip_x, 4),
+        round(placement.clip_y, 4),
+        round(placement.clip_w, 4),
+        round(placement.clip_h, 4),
+    )
+    entry = xobj_cache.get(cache_key)
+    if entry is None:
+        name = NameObject(f"/Fm{len(xobj_cache)}")
+        ref = _page_to_form_xobject(
+            writer,
+            src_page,
+            placement.clip_x,
+            placement.clip_y,
+            placement.clip_w,
+            placement.clip_h,
+        )
+        entry = (name, ref)
+        xobj_cache[cache_key] = entry
+    else:
+        name, ref = entry
+
+    sheet_xobjs[name] = ref
+    s = placement.scale
+    sheet_stream.append(
+        f"q\n{s:.6f} 0 0 {s:.6f} {placement.tx:.4f} {placement.ty:.4f} cm\n"
+        f"{name} Do\nQ".encode()
+    )
+
+
+def _impose_pages_to_writer(
+    reader,
+    writer,
+    *,
+    columns: int,
+    rows: int,
+    sheet_width: float,
+    sheet_height: float,
+    bleed: float = 0.0,
+    margin_top: float = 0.0,
+    margin_right: float = 0.0,
+    margin_bottom: float = 0.0,
+    margin_left: float = 0.0,
+    fit_mode: str = FIT_COVER,
+    repeat_each_page: bool = False,
+    first_page_only: bool = False,
+) -> None:
+    """Core single-pass imposition builder using shared Form XObjects."""
+    from pypdf import PageObject
+
+    pages = list(reader.pages)
+    if not pages:
+        return
+    if first_page_only:
+        pages = [pages[0]]
+
+    per_sheet = columns * rows
+    cell_w, cell_h, eff_left, eff_top = _compute_cell_margins(
+        sheet_width,
+        sheet_height,
+        columns,
+        rows,
+        margin_top,
+        margin_right,
+        margin_bottom,
+        margin_left,
+    )
+
+    src_meta: dict = {}
+    xobj_cache: dict = {}
+
+    if repeat_each_page:
+        for src_idx, src_page in enumerate(pages):
+            sheet = PageObject.create_blank_page(width=sheet_width, height=sheet_height)
+            sheet_xobjs: dict = {}
+            sheet_stream: list[bytes] = []
+            for idx in range(per_sheet):
+                _place_source_on_sheet(
+                    writer,
+                    src_page,
+                    src_idx,
+                    src_meta,
+                    xobj_cache,
+                    sheet_xobjs,
+                    sheet_stream,
+                    col=idx % columns,
+                    row=idx // columns,
+                    sheet_height=sheet_height,
+                    cell_w=cell_w,
+                    cell_h=cell_h,
+                    margin_left=eff_left,
+                    margin_top=eff_top,
+                    bleed=bleed,
+                    fit_mode=fit_mode,
+                )
+            _finalize_sheet(sheet, sheet_xobjs, sheet_stream)
+            writer.add_page(sheet)
+    else:
+        for sheet_start in range(0, len(pages), per_sheet):
+            sheet = PageObject.create_blank_page(width=sheet_width, height=sheet_height)
+            sheet_xobjs = {}
+            sheet_stream = []
+            for idx in range(per_sheet):
+                page_idx = sheet_start + idx
+                if page_idx >= len(pages):
+                    break
+                _place_source_on_sheet(
+                    writer,
+                    pages[page_idx],
+                    page_idx,
+                    src_meta,
+                    xobj_cache,
+                    sheet_xobjs,
+                    sheet_stream,
+                    col=idx % columns,
+                    row=idx // columns,
+                    sheet_height=sheet_height,
+                    cell_w=cell_w,
+                    cell_h=cell_h,
+                    margin_left=eff_left,
+                    margin_top=eff_top,
+                    bleed=bleed,
+                    fit_mode=fit_mode,
+                )
+            _finalize_sheet(sheet, sheet_xobjs, sheet_stream)
+            writer.add_page(sheet)
+
+
 def impose_nup(
     input_pdf: IO[bytes],
     output_pdf: IO[bytes],
@@ -498,91 +880,28 @@ def impose_nup(
     *fit_mode* controls artwork placement — ``FIT_COVER`` stretches artwork
     to fill the cell's trim + bleed; ``FIT_CENTER`` fits it inside the cell's
     trim area, centred at its own size.
-
-    Each source page is analysed with :func:`detect_source_trim` and placed
-    with :func:`compute_artwork_placement`.  Files that already have bleed
-    map trim-to-trim (source bleed fills the cell bleed).  Files with no
-    bleed are scaled to cover the full cell so their edges become the
-    template bleed (unless *fit_mode* is ``FIT_CENTER``).
     """
-    from pypdf import PageObject, PdfReader, PdfWriter, Transformation
+    from pypdf import PdfReader, PdfWriter
 
     reader = PdfReader(input_pdf)
-    writer = PdfWriter()
-
-    per_sheet = columns * rows
-    pages_up = list(reader.pages)
-    if not pages_up:
+    if not reader.pages:
         return
-
-    # Cell size = bleed + trim + bleed
-    cell_w = (sheet_width - margin_left - margin_right) / columns
-    cell_h = (sheet_height - margin_top - margin_bottom) / rows
-
-    # When all margins are zero, auto-centre the grid on the sheet.
-    if (
-        margin_top == 0
-        and margin_right == 0
-        and margin_bottom == 0
-        and margin_left == 0
-    ):
-        grid_w = columns * cell_w
-        grid_h = rows * cell_h
-        margin_left = (sheet_width - grid_w) / 2
-        margin_top = (sheet_height - grid_h) / 2
-
-    for sheet_start in range(0, len(pages_up), per_sheet):
-        sheet = PageObject.create_blank_page(width=sheet_width, height=sheet_height)
-        for idx in range(per_sheet):
-            page_idx = sheet_start + idx
-            if page_idx >= len(pages_up):
-                break
-            src = pages_up[page_idx]
-
-            col = idx % columns
-            row = idx // columns
-
-            src_trim_w, src_trim_h, src_trim_left, src_trim_bottom = detect_source_trim(
-                src
-            )
-            media = src.mediabox
-
-            cell_trim_left = margin_left + col * cell_w + bleed
-            cell_trim_bottom = sheet_height - margin_top - (row + 1) * cell_h + bleed
-
-            placement = compute_artwork_placement(
-                src_trim_w=src_trim_w,
-                src_trim_h=src_trim_h,
-                src_trim_left=src_trim_left,
-                src_trim_bottom=src_trim_bottom,
-                src_media_w=float(media.width),
-                src_media_h=float(media.height),
-                src_media_left=float(media.left),
-                src_media_bottom=float(media.bottom),
-                cell_w=cell_w,
-                cell_h=cell_h,
-                cell_trim_left=cell_trim_left,
-                cell_trim_bottom=cell_trim_bottom,
-                bleed=bleed,
-                fit_mode=fit_mode,
-            )
-
-            transform = (
-                Transformation()
-                .scale(placement.scale)
-                .translate(placement.tx, placement.ty)
-            )
-            clipped_src = _clip_page_content_to_box(
-                src,
-                placement.clip_x,
-                placement.clip_y,
-                placement.clip_w,
-                placement.clip_h,
-            )
-            sheet.merge_transformed_page(clipped_src, transform)
-
-        writer.add_page(sheet)
-
+    writer = PdfWriter()
+    _impose_pages_to_writer(
+        reader,
+        writer,
+        columns=columns,
+        rows=rows,
+        sheet_width=sheet_width,
+        sheet_height=sheet_height,
+        bleed=bleed,
+        margin_top=margin_top,
+        margin_right=margin_right,
+        margin_bottom=margin_bottom,
+        margin_left=margin_left,
+        fit_mode=fit_mode,
+        repeat_each_page=False,
+    )
     writer.write(output_pdf)
 
 
@@ -599,56 +918,36 @@ def impose_step_repeat(
     margin_bottom: float = 0.0,
     margin_left: float = 0.0,
     fit_mode: str = FIT_COVER,
+    first_page_only: bool = False,
 ) -> None:
     """Repeat each source page *columns × rows* times on its own output sheet.
 
     Every page in *input_pdf* produces one full press sheet with that page
-    tiled into every cell.  This handles two distinct scenarios:
-
-    * **Single-design run** — one source page, one output sheet filled with
-      copies of that design.
-    * **Multi-record run** — N source pages, N output sheets (one per record),
-      each sheet filled with copies of that record.  Used for variable-data
-      or front-only simplex gang-runs where every record is a separate page.
+    tiled into every cell (or only page 1 when *first_page_only* is True).
     """
     from pypdf import PdfReader, PdfWriter
 
     reader = PdfReader(input_pdf)
     if not reader.pages:
         return
-
-    per_sheet = columns * rows
-    final_writer = PdfWriter()
-
-    for src_page in reader.pages:
-        # Build a single-page PDF with per_sheet copies of this source page.
-        buf = io.BytesIO()
-        w = PdfWriter()
-        for _ in range(per_sheet):
-            w.add_page(src_page)
-        w.write(buf)
-        buf.seek(0)
-
-        sheet_buf = io.BytesIO()
-        impose_nup(
-            buf,
-            sheet_buf,
-            columns=columns,
-            rows=rows,
-            sheet_width=sheet_width,
-            sheet_height=sheet_height,
-            bleed=bleed,
-            margin_top=margin_top,
-            margin_right=margin_right,
-            margin_bottom=margin_bottom,
-            margin_left=margin_left,
-            fit_mode=fit_mode,
-        )
-        sheet_buf.seek(0)
-        for page in PdfReader(sheet_buf).pages:
-            final_writer.add_page(page)
-
-    final_writer.write(output_pdf)
+    writer = PdfWriter()
+    _impose_pages_to_writer(
+        reader,
+        writer,
+        columns=columns,
+        rows=rows,
+        sheet_width=sheet_width,
+        sheet_height=sheet_height,
+        bleed=bleed,
+        margin_top=margin_top,
+        margin_right=margin_right,
+        margin_bottom=margin_bottom,
+        margin_left=margin_left,
+        fit_mode=fit_mode,
+        repeat_each_page=True,
+        first_page_only=first_page_only,
+    )
+    writer.write(output_pdf)
 
 
 def impose_double_sided_nup(
@@ -680,40 +979,23 @@ def impose_double_sided_nup(
     reader = PdfReader(input_pdf)
     if not reader.pages:
         return
-
-    per_sheet = columns * rows
-    final_writer = PdfWriter()
-
-    for src_page in reader.pages:
-        # Build a single-page PDF with per_sheet copies of this page.
-        single_buf = io.BytesIO()
-        w = PdfWriter()
-        for _ in range(per_sheet):
-            w.add_page(src_page)
-        w.write(single_buf)
-        single_buf.seek(0)
-
-        sheet_buf = io.BytesIO()
-        impose_nup(
-            single_buf,
-            sheet_buf,
-            columns=columns,
-            rows=rows,
-            sheet_width=sheet_width,
-            sheet_height=sheet_height,
-            bleed=bleed,
-            margin_top=margin_top,
-            margin_right=margin_right,
-            margin_bottom=margin_bottom,
-            margin_left=margin_left,
-            fit_mode=fit_mode,
-        )
-        sheet_buf.seek(0)
-        sheet_reader = PdfReader(sheet_buf)
-        for sheet_page in sheet_reader.pages:
-            final_writer.add_page(sheet_page)
-
-    final_writer.write(output_pdf)
+    writer = PdfWriter()
+    _impose_pages_to_writer(
+        reader,
+        writer,
+        columns=columns,
+        rows=rows,
+        sheet_width=sheet_width,
+        sheet_height=sheet_height,
+        bleed=bleed,
+        margin_top=margin_top,
+        margin_right=margin_right,
+        margin_bottom=margin_bottom,
+        margin_left=margin_left,
+        fit_mode=fit_mode,
+        repeat_each_page=True,
+    )
+    writer.write(output_pdf)
 
 
 def impose_business_card_21up(
@@ -858,6 +1140,7 @@ def impose_from_template(
     the sheet the template's explicit ``margin_*`` fields are used instead.
     """
     from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
     layout = get_template_effective_margins(template)
     sheet_w = layout["sheet_w"]
@@ -868,30 +1151,16 @@ def impose_from_template(
     eff_margin_top = layout["margin_top"]
     eff_margin_bottom = layout["margin_bottom"]
 
-    # ── Run the core imposition ────────────────────────────────────────────
-    imposed_buf = io.BytesIO()
+    reader = PdfReader(input_pdf)
+    if not reader.pages:
+        return
+
+    writer = PdfWriter()
 
     if not pages_are_unique:
-        # Step-and-repeat: for single-sided jobs use only the first source
-        # page (guards against accidental multi-page uploads).  For
-        # double-sided jobs every source page becomes its own imposed sheet so
-        # that front and back are both gang'd up correctly.
-        raw = input_pdf.read()
-        reader_tmp = PdfReader(io.BytesIO(raw))
-        if is_double_sided and len(reader_tmp.pages) > 1:
-            src_buf = io.BytesIO(raw)
-        else:
-            first_page_buf = io.BytesIO()
-            if reader_tmp.pages:
-                w_tmp = PdfWriter()
-                w_tmp.add_page(reader_tmp.pages[0])
-                w_tmp.write(first_page_buf)
-            first_page_buf.seek(0)
-            src_buf = first_page_buf
-
-        impose_step_repeat(
-            src_buf,
-            imposed_buf,
+        _impose_pages_to_writer(
+            reader,
+            writer,
             columns=template.columns,
             rows=template.rows,
             sheet_width=sheet_w,
@@ -902,11 +1171,13 @@ def impose_from_template(
             margin_bottom=eff_margin_bottom,
             margin_left=eff_margin_left,
             fit_mode=fit_mode,
+            repeat_each_page=True,
+            first_page_only=not (is_double_sided and len(reader.pages) > 1),
         )
     elif is_double_sided:
-        impose_double_sided_nup(
-            input_pdf,
-            imposed_buf,
+        _impose_pages_to_writer(
+            reader,
+            writer,
             columns=template.columns,
             rows=template.rows,
             sheet_width=sheet_w,
@@ -917,11 +1188,12 @@ def impose_from_template(
             margin_bottom=eff_margin_bottom,
             margin_left=eff_margin_left,
             fit_mode=fit_mode,
+            repeat_each_page=True,
         )
     else:
-        impose_nup(
-            input_pdf,
-            imposed_buf,
+        _impose_pages_to_writer(
+            reader,
+            writer,
             columns=template.columns,
             rows=template.rows,
             sheet_width=sheet_w,
@@ -932,11 +1204,10 @@ def impose_from_template(
             margin_bottom=eff_margin_bottom,
             margin_left=eff_margin_left,
             fit_mode=fit_mode,
+            repeat_each_page=False,
         )
 
-    # ── Build overlays (barcode TIF + cut marks) ──────────────────────────
-    # Resolve barcode position: explicit kwargs (from cutter program) first,
-    # then fall back to whatever the template has configured.
+    # ── Attach overlays (shared barcode Image XObject + cut marks) ────────
     eff_barcode_x = (
         barcode_x
         if barcode_x is not None
@@ -961,28 +1232,21 @@ def impose_from_template(
         and getattr(template, "print_barcode", True)
     )
 
-    if not has_barcode and not cut_marks:
-        imposed_buf.seek(0)
-        output_pdf.write(imposed_buf.read())
-        return
-
-    overlay_stream = b""
+    overlay_stream_parts: list[bytes] = []
+    bc_ref = None
+    bc_name = NameObject("/Bc0")
 
     if has_barcode:
         tif_path = _resolve_barcode_tif(barcode_value)
         if tif_path:
-            overlay_stream += _barcode_tif_pdf_stream(
-                tif_path,
-                eff_barcode_x,
-                eff_barcode_y,
-                eff_barcode_width,
-                eff_barcode_height,
-            )
+            bc_ref = _build_barcode_image_xobject(writer, tif_path)
+            if bc_ref is not None:
+                overlay_stream_parts.append(
+                    f"q\n{eff_barcode_width:.3f} 0 0 {eff_barcode_height:.3f} "
+                    f"{eff_barcode_x:.3f} {eff_barcode_y:.3f} cm\n/Bc0 Do\nQ".encode()
+                )
 
     if cut_marks:
-        # Use the cell dimensions already computed by get_template_effective_margins
-        # so that cut marks always reflect the physical cut size, not a re-derived
-        # value that can diverge from the template's cut_width/cut_height.
         cell_w = layout["cell_w"]
         cell_h = layout["cell_h"]
         cells = []
@@ -993,25 +1257,25 @@ def impose_from_template(
                 tw = cell_w - 2 * bleed
                 th = cell_h - 2 * bleed
                 cells.append((tl, tb, tw, th))
-        if overlay_stream:
-            overlay_stream += b"\n"
-        overlay_stream += _cut_marks_pdf_stream(cells, bleed)
+        overlay_stream_parts.append(_cut_marks_pdf_stream(cells, bleed))
 
-    if not overlay_stream:
-        imposed_buf.seek(0)
-        output_pdf.write(imposed_buf.read())
-        return
-
-    # ── Merge overlay onto every output sheet ─────────────────────────────
-    imposed_buf.seek(0)
-    reader = PdfReader(imposed_buf)
-    writer = PdfWriter()
-
-    for page in reader.pages:
-        writer.add_page(page)
-
-    overlay_page = _make_overlay_page(sheet_w, sheet_h, overlay_stream)
-    for page in writer.pages:
-        page.merge_page(overlay_page)
+    if overlay_stream_parts:
+        overlay_bytes = b"\n" + b"\n".join(overlay_stream_parts)
+        for page in writer.pages:
+            if bc_ref is not None:
+                res = page.get("/Resources")
+                if res is None:
+                    res = DictionaryObject()
+                    page[NameObject("/Resources")] = res
+                xobj_dict = res.get("/XObject")
+                if xobj_dict is None:
+                    xobj_dict = DictionaryObject()
+                    res[NameObject("/XObject")] = xobj_dict
+                xobj_dict[bc_name] = bc_ref
+            contents = page.get("/Contents")
+            existing = contents.get_data() if contents is not None else b""
+            merged = DecodedStreamObject()
+            merged.set_data(existing + overlay_bytes)
+            page[NameObject("/Contents")] = merged
 
     writer.write(output_pdf)

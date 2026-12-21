@@ -43,7 +43,9 @@ _daphne:
 	echo "Daphne started (PID $$(cat logs/daphne.pid))"
 
 _celery:
-	$(VENV)/bin/celery -A config worker -B -l info > logs/celery.log 2>&1 & \
+	MALLOC_ARENA_MAX=2 $(VENV)/bin/celery -A config worker -B -l info \
+		--concurrency=2 --prefetch-multiplier=1 --max-tasks-per-child=30 --max-memory-per-child=512000 \
+		> logs/celery.log 2>&1 & \
 	echo $$! > logs/celery.pid; \
 	echo "Celery started (PID $$(cat logs/celery.pid))"
 
