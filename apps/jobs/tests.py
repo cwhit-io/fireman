@@ -1055,7 +1055,7 @@ class TestProcessJobTaskBehavior:
         process_job_task("00000000-0000-0000-0000-000000000000")
 
     def test_task_processes_job_without_template(self):
-        """A job without a template should reach IMPOSED status (no imposition step)."""
+        """A job without a template returns to pending after metadata extraction."""
         from django.core.files.base import ContentFile
 
         from apps.jobs.models import PrintJob
@@ -1065,8 +1065,7 @@ class TestProcessJobTaskBehavior:
         job.file.save("notmpl.pdf", ContentFile(self._make_pdf_bytes()), save=True)
         process_job_task(str(job.pk))
         job.refresh_from_db()
-        # Without a template, imposition is skipped; the job should not be in ERROR
-        assert job.status != PrintJob.Status.ERROR
+        assert job.status == PrintJob.Status.PENDING
 
     def test_task_processes_job_with_template(self):
         """A job with a template should reach IMPOSED status after task execution."""
@@ -1399,6 +1398,16 @@ class TestJobDetailPreviewAndPolling:
         pending = PrintJob.objects.create(
             name="pending.pdf", owner=user, status=PrintJob.Status.PENDING
         )
+        pending_html = client.get(
+            reverse("jobs:detail", kwargs={"pk": pending.pk})
+        ).content.decode()
+        assert 'hx-trigger="poll-job"' not in pending_html
+        from apps.impose.models import ImpositionTemplate
+
+        pending.imposition_template = ImpositionTemplate.objects.create(
+            name="Polling", sheet_width=612, sheet_height=792, columns=1, rows=1
+        )
+        pending.save()
         pending_html = client.get(
             reverse("jobs:detail", kwargs={"pk": pending.pk})
         ).content.decode()

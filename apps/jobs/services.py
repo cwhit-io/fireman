@@ -76,16 +76,46 @@ def run_preflight_for_job(job, pdf_bytes: bytes | None = None) -> None:
         logger.exception("Preflight failed for job %s: %s", job.pk, exc)
         return
 
-    # If preflight corrected the orientation, overwrite the source file so that
-    # the imposition task picks up the rotated version.
+    # If preflight corrected the orientation, write and persist the rotated
+    # source file first, then remove the old path so I/O errors cannot lose it.
     if result.corrected_bytes is not None:
         try:
-            from django.core.files.base import ContentFile
+            from io import BytesIO
 
-            fname = job.file.name.split("/")[-1] if job.file.name else "source.pdf"
-            job.file.delete(save=False)
+            from django.core.files.base import ContentFile
+            from pypdf import PdfReader
+
+            old_name = job.file.name if job.file else ""
+            storage = job.file.storage
+            fname = old_name.split("/")[-1] if old_name else "source.pdf"
             job.file.save(fname, ContentFile(result.corrected_bytes), save=False)
-            job.save(update_fields=["file"])
+            new_name = job.file.name
+
+            update_fields = ["file"]
+            try:
+                rot_reader = PdfReader(BytesIO(result.corrected_bytes), strict=False)
+                if rot_reader.pages:
+                    mb = rot_reader.pages[0].mediabox
+                    job.page_width = float(mb.width)
+                    job.page_height = float(mb.height)
+                    update_fields.extend(["page_width", "page_height"])
+            except Exception as dim_exc:
+                logger.warning(
+                    "Could not read post-rotation dimensions for job %s: %s",
+                    job.pk,
+                    dim_exc,
+                )
+
+            job.save(update_fields=update_fields)
+            if old_name and old_name != new_name:
+                try:
+                    storage.delete(old_name)
+                except Exception:
+                    logger.warning(
+                        "Could not delete old source file %r for job %s",
+                        old_name,
+                        job.pk,
+                    )
             logger.info(
                 "Replaced source file with orientation-corrected PDF for job %s", job.pk
             )
@@ -274,14 +304,20 @@ def impose_job_to_storage(job, tmpl=None) -> None:
                     fit_mode=job.fit_mode,
                 )
 
-        if job.imposed_file and job.imposed_file.name:
-            try:
-                job.imposed_file.delete(save=False)
-            except Exception:
-                pass
+        old_name = job.imposed_file.name if job.imposed_file else ""
+        storage = job.imposed_file.storage
 
         with open(tmp_path, "rb") as fh_save:
             job.imposed_file.save(imposed_name, File(fh_save), save=False)
+        new_name = job.imposed_file.name
+        if not job._state.adding:
+            job.save(update_fields=["imposed_file", "updated_at"])
+
+        if old_name and old_name != new_name:
+            try:
+                storage.delete(old_name)
+            except Exception:
+                pass
     finally:
         if tmp_path:
             try:

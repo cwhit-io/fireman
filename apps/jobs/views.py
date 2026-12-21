@@ -100,7 +100,16 @@ class JobDetailView(LoginRequiredMixin, DetailView):
     context_object_name = "job"
 
     def get_queryset(self):
-        qs = super().get_queryset()
+        qs = (
+            super()
+            .get_queryset()
+            .select_related(
+                "imposition_template__cutter_program",
+                "imposition_template__sheet_size",
+                "cutter_program",
+                "routing_preset",
+            )
+        )
         if not self.request.user.is_staff:
             qs = qs.filter(
                 models.Q(owner=self.request.user)
@@ -307,6 +316,11 @@ class JobApplyTemplateView(LoginRequiredMixin, View):
             job.fit_mode = fit_mode
         job.status = PrintJob.Status.PENDING
         job.preflight_status = ""
+        job.preflight_rules_triggered = []
+        job.preflight_messages = []
+        job.preflight_images = []
+        job.preflight_notes = []
+        job.preflight_acknowledged = False
         job.save(
             update_fields=[
                 "imposition_template",
@@ -315,6 +329,11 @@ class JobApplyTemplateView(LoginRequiredMixin, View):
                 "fit_mode",
                 "status",
                 "preflight_status",
+                "preflight_rules_triggered",
+                "preflight_messages",
+                "preflight_images",
+                "preflight_notes",
+                "preflight_acknowledged",
             ]
         )
         # Preflight + imposition run inside process_job_task.
@@ -534,8 +553,12 @@ class JobDownloadView(LoginRequiredMixin, View):
             )
         if not job.imposed_file:
             raise Http404("No imposed file available for this job.")
+        try:
+            fh = job.imposed_file.open("rb")
+        except FileNotFoundError as exc:
+            raise Http404("Imposed PDF file not found on disk.") from exc
         response = FileResponse(
-            job.imposed_file.open("rb"),
+            fh,
             as_attachment=True,
             filename=f"imposed_{job.name}",
         )
@@ -549,7 +572,7 @@ class JobResendView(LoginRequiredMixin, View):
         import os
         import tempfile
 
-        from apps.routing.services import send_to_fiery_lpr
+        from apps.routing.services import send_to_fiery
 
         if request.user.is_staff:
             job = get_object_or_404(PrintJob, pk=pk)
@@ -584,13 +607,21 @@ class JobResendView(LoginRequiredMixin, View):
                     tmp_path = tmp.name
                 send_path = tmp_path
 
+            sheet_size_pt = None
+            if job.imposition_template_id:
+                tmpl = job.imposition_template
+                if tmpl and tmpl.sheet_width and tmpl.sheet_height:
+                    sheet_size_pt = (float(tmpl.sheet_width), float(tmpl.sheet_height))
+
             job_title = compute_fiery_name(job)
-            send_to_fiery_lpr(
+            send_to_fiery(
                 send_path,
                 job.routing_preset,
                 title=job_title,
                 duplex_override=duplex_override,
                 print_user=f"Ember - {request.user.username}",
+                sheet_size_pt=sheet_size_pt,
+                via="lpr",
             )
             job.status = PrintJob.Status.SENT
             job.sent_at = timezone.now()
