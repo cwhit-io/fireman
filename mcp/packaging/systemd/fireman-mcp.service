@@ -1,0 +1,32 @@
+# User systemd unit (not a system multi-user unit).
+# Install:
+#   cp packaging/systemd/fireman-mcp.service ~/.config/systemd/user/fireman-mcp.service
+#   systemctl --user daemon-reload && systemctl --user enable --now fireman-mcp.service
+#
+# Bind 127.0.0.1:8766 only. Do not copy to /etc/systemd/system or bind 0.0.0.0.
+# Public hostname: https://ember.bhm.li/mcp — Ember's Daphne process proxies the
+# MCP paths here (core/mcp_proxy.py in the Fireman repo).
+# Human login: Ember Django username/password via EMBER_LOGIN_URL (optional).
+
+[Unit]
+Description=Fireman PrintOps MCP server (localhost streamable-http)
+Documentation=file:///home/blackhawk/fireman-mcp/README.md
+After=network.target
+# Do not declare Requires= on fireman-daphne; this unit must not
+# restart or otherwise manage the live PrintOps process.
+
+[Service]
+Type=simple
+WorkingDirectory=/home/blackhawk/fireman-mcp
+EnvironmentFile=/home/blackhawk/fireman-mcp/.env
+Environment=MCP_HOST=127.0.0.1
+Environment=MCP_PORT=8766
+Environment=MCP_TRANSPORT=streamable-http
+ExecStart=/home/blackhawk/fireman-mcp/.venv/bin/python -m fireman_mcp --transport streamable-http --host 127.0.0.1 --port 8766
+Restart=always
+RestartSec=5
+StandardOutput=append:/home/blackhawk/fireman-mcp/logs/mcp.log
+StandardError=append:/home/blackhawk/fireman-mcp/logs/mcp.log
+
+[Install]
+WantedBy=default.target

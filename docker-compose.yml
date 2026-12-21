@@ -148,10 +148,8 @@ services:
     image: ${MCP_IMAGE:-ghcr.io/cwhit-io/fireman-mcp:latest}
     profiles: ["mcp"]
     build:
-      context: ./docker/mcp
+      context: ./mcp
       dockerfile: Dockerfile
-      additional_contexts:
-        mcp_src: ${MCP_REPO_PATH:-../fireman-mcp}
       args:
         APP_UID: ${APP_UID:-1000}
         APP_GID: ${APP_GID:-1000}

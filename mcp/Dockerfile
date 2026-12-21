@@ -20,11 +20,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Source comes from the sibling fireman-mcp repo via additional build context `mcp_src`
-COPY --from=mcp_src requirements.txt pyproject.toml README.md ./
+# Build context is this mcp/ folder of the Fireman repo.
+COPY requirements.txt pyproject.toml README.md ./
 RUN pip install --upgrade pip && pip install -r requirements.txt
 
-COPY --from=mcp_src fireman_mcp ./fireman_mcp
+COPY fireman_mcp ./fireman_mcp
 RUN pip install --no-deps .
 
 RUN groupadd -g "${APP_GID}" mcp \

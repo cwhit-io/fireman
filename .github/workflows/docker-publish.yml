@@ -95,37 +95,15 @@ jobs:
           cache-to: type=gha,mode=max,scope=cups
 
   build-mcp:
-    name: Build & Push MCP Image (optional private repo)
+    name: Build & Push MCP Image
     runs-on: ubuntu-latest
     steps:
-      - name: Check MCP_REPO_TOKEN secret
-        id: check
-        env:
-          MCP_REPO_TOKEN: ${{ secrets.MCP_REPO_TOKEN }}
-        run: |
-          if [ -n "$MCP_REPO_TOKEN" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "Skipping fireman-mcp image build: set the MCP_REPO_TOKEN repo secret (read access to cwhit-io/fireman-mcp) to publish ghcr.io/${GITHUB_REPOSITORY}-mcp." >> "$GITHUB_STEP_SUMMARY"
-          fi
-
       - uses: actions/checkout@v4
-        if: steps.check.outputs.enabled == 'true'
 
-      - name: Checkout private fireman-mcp repository
-        if: steps.check.outputs.enabled == 'true'
-        uses: actions/checkout@v4
-        with:
-          repository: cwhit-io/fireman-mcp
-          token: ${{ secrets.MCP_REPO_TOKEN }}
-          path: _mcp_src
-
-      - if: steps.check.outputs.enabled == 'true'
-        uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v3
 
       - name: Log in to GitHub Container Registry
-        if: steps.check.outputs.enabled == 'true' && github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
@@ -133,7 +111,6 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Extract Docker metadata
-        if: steps.check.outputs.enabled == 'true'
         id: meta
         uses: docker/metadata-action@v5
         with:
@@ -145,13 +122,10 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
 
       - name: Build and push MCP image
-        if: steps.check.outputs.enabled == 'true'
         uses: docker/build-push-action@v6
         with:
-          context: ./docker/mcp
-          file: ./docker/mcp/Dockerfile
-          build-contexts: |
-            mcp_src=./_mcp_src
+          context: ./mcp
+          file: ./mcp/Dockerfile
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
