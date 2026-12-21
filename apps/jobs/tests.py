@@ -383,7 +383,25 @@ class TestPreflight:
         assert result.status == "warn"
         # message/image pairing remains aligned
         assert len(result.images) == len(result.messages)
-        assert result.images[0] == "ruler.png"
+        assert result.images[0] == "ruler.webp"
+
+    def test_preflight_images_exist_and_legacy_png_normalizes_to_webp(self):
+        from pathlib import Path
+
+        from apps.jobs.models import PrintJob
+        from apps.jobs.preflight import PREFLIGHT_IMAGES
+
+        preflight_dir = Path(__file__).resolve().parents[2] / "static" / "preflight"
+        for img in set(PREFLIGHT_IMAGES.values()) | {
+            "medal.webp",
+            "caution_tape.webp",
+            "yield.webp",
+        }:
+            assert img.endswith(".webp")
+            assert (preflight_dir / img).is_file(), f"Missing {img}"
+
+        legacy_job = PrintJob(name="old.pdf", preflight_images=["ruler.png"])
+        assert legacy_job.preflight_header_image == "ruler.webp"
 
     def test_clean_bleed_triggers_r2(self):
         """PDF with ~9pt bleed per side → R2 (clean bleed)."""

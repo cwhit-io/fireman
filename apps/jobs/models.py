@@ -249,9 +249,14 @@ class PrintJob(models.Model):
 
         imgs = [img for img in (self.preflight_images or []) if img]
         if imgs:
-            return random.choice(imgs)
+            chosen = random.choice(imgs)
+            # Existing jobs persisted before the PNG -> WebP migration may still
+            # store ".png" filenames in JSONField; normalize them cleanly.
+            if chosen.endswith(".png"):
+                return f"{chosen[:-4]}.webp"
+            return chosen
         if self.preflight_status == "ok":
-            return "medal.png"
+            return "medal.webp"
         if self.preflight_status == "error":
-            return "caution_tape.png"
-        return "yield.png"
+            return "caution_tape.webp"
+        return "yield.webp"
