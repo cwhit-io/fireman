@@ -130,6 +130,7 @@ TEMPLATES = [
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
                 "core.context_processors.disk_usage",
+                "core.context_processors.toner_levels",
                 "core.context_processors.ask_ember",
             ],
         },
