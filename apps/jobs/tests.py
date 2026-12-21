@@ -383,7 +383,25 @@ class TestPreflight:
         assert result.status == "warn"
         # message/image pairing remains aligned
         assert len(result.images) == len(result.messages)
-        assert result.images[0] == "ruler.png"
+        assert result.images[0] == "ruler.webp"
+
+    def test_preflight_images_exist_and_legacy_png_normalizes_to_webp(self):
+        from pathlib import Path
+
+        from apps.jobs.models import PrintJob
+        from apps.jobs.preflight import PREFLIGHT_IMAGES
+
+        preflight_dir = Path(__file__).resolve().parents[2] / "static" / "preflight"
+        for img in set(PREFLIGHT_IMAGES.values()) | {
+            "medal.webp",
+            "caution_tape.webp",
+            "yield.webp",
+        }:
+            assert img.endswith(".webp")
+            assert (preflight_dir / img).is_file(), f"Missing {img}"
+
+        legacy_job = PrintJob(name="old.pdf", preflight_images=["ruler.png"])
+        assert legacy_job.preflight_header_image == "ruler.webp"
 
     def test_clean_bleed_triggers_r2(self):
         """PDF with ~9pt bleed per side → R2 (clean bleed)."""
@@ -1072,6 +1090,74 @@ class TestProcessJobTaskBehavior:
         assert job.status == PrintJob.Status.IMPOSED
         assert job.imposed_file
 
+    def test_task_imposes_before_generating_thumbnail(self, monkeypatch):
+        """Imposition commits IMPOSED status before thumbnail generation runs."""
+        from django.core.files.base import ContentFile
+
+        from apps.impose.models import ImpositionTemplate
+        from apps.jobs import services as job_services
+        from apps.jobs.models import PrintJob
+        from apps.jobs.tasks import process_job_task
+
+        tmpl = ImpositionTemplate.objects.create(
+            name="Order check",
+            sheet_width=1224,
+            sheet_height=792,
+            columns=2,
+            rows=1,
+        )
+        job = PrintJob.objects.create(name="order.pdf", imposition_template=tmpl)
+        job.file.save("order.pdf", ContentFile(self._make_pdf_bytes()), save=True)
+
+        events = []
+        real_impose = job_services.impose_job_to_storage
+
+        def fake_impose(j, *args, **kwargs):
+            events.append("impose")
+            return real_impose(j, *args, **kwargs)
+
+        def fake_thumb(j):
+            events.append("thumbnail")
+            db_status = PrintJob.objects.values_list("status", flat=True).get(pk=j.pk)
+            assert db_status == PrintJob.Status.IMPOSED
+            return True
+
+        monkeypatch.setattr(job_services, "impose_job_to_storage", fake_impose)
+        monkeypatch.setattr(job_services, "generate_job_thumbnail", fake_thumb)
+
+        process_job_task(str(job.pk))
+        assert events == ["impose", "thumbnail"]
+
+    def test_task_keeps_imposed_status_when_thumbnail_fails(self, monkeypatch):
+        """A thumbnail exception must never revert IMPOSED status to ERROR."""
+        from django.core.files.base import ContentFile
+
+        from apps.impose.models import ImpositionTemplate
+        from apps.jobs import services as job_services
+        from apps.jobs.models import PrintJob
+        from apps.jobs.tasks import process_job_task
+
+        tmpl = ImpositionTemplate.objects.create(
+            name="Thumb fail check",
+            sheet_width=1224,
+            sheet_height=792,
+            columns=2,
+            rows=1,
+        )
+        job = PrintJob.objects.create(name="thumbfail.pdf", imposition_template=tmpl)
+        job.file.save("thumbfail.pdf", ContentFile(self._make_pdf_bytes()), save=True)
+
+        def boom(_job):
+            raise RuntimeError("pdftoppm crashed")
+
+        monkeypatch.setattr(job_services, "generate_job_thumbnail", boom)
+
+        process_job_task(str(job.pk))
+        job.refresh_from_db()
+        assert job.status == PrintJob.Status.IMPOSED
+        assert job.imposed_file
+        assert job.error_message == ""
+
 
 # ---------------------------------------------------------------------------
 # Upload view security: file size limit
@@ -1242,6 +1328,162 @@ class TestJobThumbnail:
         process_job_task(str(job.pk))
         job.refresh_from_db()
         assert job.thumbnail
+
+    def test_thumbnail_missing_returns_404(self, client, user):
+        from apps.jobs.models import PrintJob
+
+        client.force_login(user)
+        job = PrintJob.objects.create(name="empty.pdf", owner=user)
+        response = client.get(reverse("jobs:thumbnail", kwargs={"pk": job.pk}))
+        assert response.status_code == 404
+
+    def test_job_thumb_placeholder_fallback(self, client, user):
+        from django.core.files.base import ContentFile
+
+        from apps.jobs.models import PrintJob
+
+        client.force_login(user)
+        no_file_job = PrintJob.objects.create(name="no-file.pdf", owner=user)
+        with_file_job = PrintJob.objects.create(name="has-file.pdf", owner=user)
+        with_file_job.file.save(
+            "has-file.pdf", ContentFile(self._pdf_bytes()), save=True
+        )
+
+        html = client.get(reverse("jobs:list")).content.decode()
+        no_file_thumb_url = reverse("jobs:thumbnail", kwargs={"pk": no_file_job.pk})
+        with_file_thumb_url = reverse("jobs:thumbnail", kwargs={"pk": with_file_job.pk})
+
+        # Job without any source/imposed/thumbnail file skips the guaranteed-404 <img>.
+        assert no_file_thumb_url not in html
+        # Job with a file includes the thumbnail <img> plus an onerror fallback to the SVG placeholder.
+        assert with_file_thumb_url in html
+        assert "this.nextElementSibling.classList.remove('hidden')" in html
+
+
+class TestJobDetailPreviewAndPolling:
+    """Regression tests for PDF.js double-fetch prevention and fast-start HTMX polling."""
+
+    def test_job_detail_no_duplicate_pdf_preview_init(self, client, user):
+        from pathlib import Path
+
+        from django.core.files.base import ContentFile
+
+        from apps.jobs.models import PrintJob
+
+        # Static template guard across the entire templates/ tree
+        templates_root = Path(__file__).resolve().parents[2] / "templates"
+        for tpl in templates_root.rglob("*.html"):
+            text = tpl.read_text(encoding="utf-8")
+            assert 'x-init="init()"' not in text, f"Duplicate x-init in {tpl}"
+
+        client.force_login(user)
+        job = PrintJob.objects.create(
+            name="preview-test.pdf",
+            owner=user,
+            status=PrintJob.Status.IMPOSED,
+        )
+        job.imposed_file.save(
+            "preview-test_imposed.pdf", ContentFile(_make_minimal_pdf()), save=True
+        )
+        html = client.get(
+            reverse("jobs:detail", kwargs={"pk": job.pk})
+        ).content.decode()
+        assert 'x-data="pdfPreview(' in html
+        assert 'x-init="init()"' not in html
+        assert "this._initStarted" in html
+
+    def test_job_detail_fast_backoff_polling(self, client, user):
+        from apps.jobs.models import PrintJob
+
+        client.force_login(user)
+        pending = PrintJob.objects.create(
+            name="pending.pdf", owner=user, status=PrintJob.Status.PENDING
+        )
+        pending_html = client.get(
+            reverse("jobs:detail", kwargs={"pk": pending.pk})
+        ).content.decode()
+        assert 'hx-trigger="every 2s"' not in pending_html
+        assert 'hx-trigger="poll-job"' in pending_html
+        assert "[300, 600, 1200, 2000]" in pending_html
+
+        imposed = PrintJob.objects.create(
+            name="done.pdf", owner=user, status=PrintJob.Status.IMPOSED
+        )
+        imposed_html = client.get(
+            reverse("jobs:detail", kwargs={"pk": imposed.pk})
+        ).content.decode()
+        assert 'hx-trigger="poll-job"' not in imposed_html
+
+
+class TestJobPreviewCaching:
+    """Verify JobPreviewView serves private caching headers and supports ETag/304."""
+
+    def test_preview_private_cache_etag_and_304(self, client, user):
+        from pathlib import Path
+
+        from django.core.files.base import ContentFile
+
+        from apps.jobs.models import PrintJob
+
+        client.force_login(user)
+        job = PrintJob.objects.create(
+            name="cached.pdf",
+            owner=user,
+            status=PrintJob.Status.IMPOSED,
+        )
+        job.imposed_file.save(
+            "cached_imposed.pdf", ContentFile(_make_minimal_pdf()), save=True
+        )
+        preview_url = reverse("jobs:preview", kwargs={"pk": job.pk})
+
+        # Unversioned request: private, no-cache (never public), with ETag & Last-Modified
+        resp_unversioned = client.get(preview_url)
+        assert resp_unversioned.status_code == 200
+        cc_unv = resp_unversioned["Cache-Control"].lower()
+        assert "private" in cc_unv
+        assert "public" not in cc_unv
+        assert "no-cache" in cc_unv
+        etag = resp_unversioned["ETag"]
+        assert etag
+        assert resp_unversioned["Last-Modified"]
+
+        # Versioned (?v=...) request: private, max-age=300 (never public)
+        resp_versioned = client.get(f"{preview_url}?v=12345")
+        assert resp_versioned.status_code == 200
+        cc_ver = resp_versioned["Cache-Control"].lower()
+        assert "private" in cc_ver
+        assert "max-age=300" in cc_ver
+        assert "public" not in cc_ver
+        assert resp_versioned["ETag"] == etag
+
+        # Conditional GET with matching ETag returns 304 Not Modified and stays private
+        resp_304 = client.get(
+            f"{preview_url}?v=12345",
+            HTTP_IF_NONE_MATCH=etag,
+        )
+        assert resp_304.status_code == 304
+        assert "private" in resp_304["Cache-Control"].lower()
+        assert "public" not in resp_304["Cache-Control"].lower()
+        assert resp_304["ETag"] == etag
+
+        # Updating the imposed file changes ETag and serves 200 OK even with the old ETag
+        new_pdf = _make_minimal_pdf() + b"\n% updated\n"
+        job.imposed_file.delete(save=False)
+        job.imposed_file.save("cached_imposed.pdf", ContentFile(new_pdf), save=True)
+        resp_updated = client.get(
+            f"{preview_url}?v=12346",
+            HTTP_IF_NONE_MATCH=etag,
+        )
+        assert resp_updated.status_code == 200
+        assert resp_updated["ETag"] != etag
+
+        # Missing file on disk returns 404 even when If-None-Match is sent
+        Path(job.imposed_file.path).unlink()
+        resp_missing = client.get(
+            f"{preview_url}?v=12346",
+            HTTP_IF_NONE_MATCH=resp_updated["ETag"],
+        )
+        assert resp_missing.status_code == 404
 
 
 class TestJobsApiUpload:
