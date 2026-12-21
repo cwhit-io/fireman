@@ -1,13 +1,17 @@
+import logging
 import os
 import re
 
+from django.db.models import Prefetch
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET
 
-from .engine import render_svg_to_pdf, render_svg_to_png
+from .engine import EmberEngineError, render_svg_to_pdf, render_svg_to_png
 from .models import BrandAsset, BrandAssetCategory, BrandColor
+
+logger = logging.getLogger(__name__)
 
 # Resolution multiplier used for PNG export (2× = ~192 dpi at 96 dpi base → 300+ dpi effective)
 PNG_SCALE = 3.125  # 96 × 3.125 = 300 dpi
@@ -69,9 +73,9 @@ def _asset_payload(request, asset):
 
 def _ordered_assets():
     """Assets in the same order as the HTML page: categorised, then uncategorised."""
-    categories = BrandAssetCategory.objects.prefetch_related("assets").order_by(
-        "order", "name"
-    )
+    categories = BrandAssetCategory.objects.prefetch_related(
+        Prefetch("assets", queryset=BrandAsset.objects.select_related("category"))
+    ).order_by("order", "name")
     assets = []
     for category in categories:
         assets.extend(category.assets.all())
@@ -228,7 +232,8 @@ def download_asset(request, pk):
         variant = "color"
 
     try:
-        svg_bytes = asset.svg_file.read()
+        with asset.svg_file.open("rb") as fh:
+            svg_bytes = fh.read()
     except Exception as exc:
         raise Http404("Asset file not found.") from exc
 
@@ -245,7 +250,20 @@ def download_asset(request, pk):
         return response
 
     if fmt == "pdf":
-        pdf_bytes = render_svg_to_pdf(svg_bytes)
+        try:
+            pdf_bytes = render_svg_to_pdf(svg_bytes)
+        except EmberEngineError as exc:
+            logger.error(
+                "Failed to render brand asset %s (%s) as PDF [%s]: %s",
+                asset.pk,
+                variant,
+                exc.code,
+                exc,
+            )
+            return JsonResponse(
+                {"error": "Unable to render brand asset.", "code": exc.code},
+                status=502,
+            )
         response = HttpResponse(pdf_bytes, content_type="application/pdf")
         response["Content-Disposition"] = (
             f'attachment; filename="{stem}{variant_suffix}.pdf"'
@@ -253,7 +271,20 @@ def download_asset(request, pk):
         return response
 
     # PNG — high resolution (300 dpi)
-    png_bytes = render_svg_to_png(svg_bytes, scale=PNG_SCALE)
+    try:
+        png_bytes = render_svg_to_png(svg_bytes, scale=PNG_SCALE)
+    except EmberEngineError as exc:
+        logger.error(
+            "Failed to render brand asset %s (%s) as PNG [%s]: %s",
+            asset.pk,
+            variant,
+            exc.code,
+            exc,
+        )
+        return JsonResponse(
+            {"error": "Unable to render brand asset.", "code": exc.code},
+            status=502,
+        )
     response = HttpResponse(png_bytes, content_type="image/png")
     response["Content-Disposition"] = (
         f'attachment; filename="{stem}{variant_suffix}.png"'

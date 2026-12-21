@@ -120,6 +120,13 @@ pub struct HealthOutput {
     pub tools: ToolsReport,
 }
 
+/// Maximum width or height (in pixels) permitted when rasterizing an SVG to PNG.
+pub const MAX_PNG_DIMENSION: u32 = 16_384;
+
+/// Maximum total pixel count permitted when rasterizing an SVG to PNG
+/// (matches `apps/impose/image_utils.py`).
+pub const MAX_PNG_PIXELS: u64 = 40_000_000;
+
 /// Render an SVG file to a PNG using `resvg` + `tiny-skia`.
 ///
 /// No `libcairo2` or `fontconfig` shared library is required at runtime.
@@ -141,6 +148,8 @@ pub fn svg_to_png(input: &Path, output: &Path, scale: f32) -> Result<Svg2PngOutp
     })?;
 
     let mut options = resvg::usvg::Options::default();
+    // Block external/local file image hrefs while preserving embedded data: URIs.
+    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
     options.fontdb_mut().load_system_fonts();
 
     let tree = resvg::usvg::Tree::from_data(&svg_data, &options).map_err(|err| {
@@ -151,8 +160,43 @@ pub fn svg_to_png(input: &Path, output: &Path, scale: f32) -> Result<Svg2PngOutp
     })?;
 
     let size = tree.size();
-    let width = ((size.width() * scale).ceil() as u32).max(1);
-    let height = ((size.height() * scale).ceil() as u32).max(1);
+    let raw_w = (f64::from(size.width()) * f64::from(scale)).ceil();
+    let raw_h = (f64::from(size.height()) * f64::from(scale)).ceil();
+    if !raw_w.is_finite()
+        || !raw_h.is_finite()
+        || raw_w > f64::from(MAX_PNG_DIMENSION)
+        || raw_h > f64::from(MAX_PNG_DIMENSION)
+    {
+        return Err(EngineError::with_details(
+            "IMAGE_TOO_LARGE",
+            format!(
+                "rendered PNG dimensions ({raw_w}x{raw_h}) exceed maximum {MAX_PNG_DIMENSION}px per side"
+            ),
+            serde_json::json!({
+                "max_dimension": MAX_PNG_DIMENSION,
+                "max_pixels": MAX_PNG_PIXELS,
+            }),
+        ));
+    }
+
+    let width = (raw_w as u32).max(1);
+    let height = (raw_h as u32).max(1);
+    let total_pixels = u64::from(width) * u64::from(height);
+    if total_pixels > MAX_PNG_PIXELS {
+        return Err(EngineError::with_details(
+            "IMAGE_TOO_LARGE",
+            format!(
+                "rendered PNG ({width}x{height} = {total_pixels} pixels) exceeds maximum {MAX_PNG_PIXELS} pixels"
+            ),
+            serde_json::json!({
+                "width": width,
+                "height": height,
+                "pixels": total_pixels,
+                "max_dimension": MAX_PNG_DIMENSION,
+                "max_pixels": MAX_PNG_PIXELS,
+            }),
+        ));
+    }
 
     let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height).ok_or_else(|| {
         EngineError::new(
@@ -192,6 +236,8 @@ pub fn svg_to_pdf(input: &Path, output: &Path) -> Result<Svg2PdfOutput, EngineEr
     })?;
 
     let mut options = svg2pdf::usvg::Options::default();
+    // Block external/local file image hrefs while preserving embedded data: URIs.
+    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
     options.fontdb_mut().load_system_fonts();
 
     let tree = svg2pdf::usvg::Tree::from_data(&svg_data, &options).map_err(|err| {
@@ -598,5 +644,119 @@ mod tests {
         assert!(json["tools"]["qpdf"]["available"].is_boolean());
         assert!(json["tools"]["typst"]["available"].is_boolean());
         assert!(json["tools"]["pdfium"]["available"].is_boolean());
+    }
+
+    #[test]
+    fn svg_to_png_blocks_local_file_image_href() {
+        let dir = tempdir().expect("tempdir");
+        let secret_png = dir.path().join("secret.png");
+        let mut secret = resvg::tiny_skia::Pixmap::new(4, 4).expect("secret pixmap");
+        secret.fill(resvg::tiny_skia::Color::from_rgba8(255, 0, 0, 255));
+        fs::write(&secret_png, secret.encode_png().expect("encode secret"))
+            .expect("write secret png");
+
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="{}" width="10" height="10"/></svg>"#,
+            secret_png.display()
+        );
+        let input = dir.path().join("leak.svg");
+        let output = dir.path().join("leak.png");
+        fs::write(&input, svg.as_bytes()).expect("write svg");
+
+        let res = svg_to_png(&input, &output, 1.0).expect("svg_to_png should succeed");
+        assert_eq!(res.width, 10);
+        assert_eq!(res.height, 10);
+
+        let rendered = resvg::tiny_skia::Pixmap::decode_png(&fs::read(&output).expect("read png"))
+            .expect("decode output png");
+        assert!(
+            rendered.pixels().iter().all(|px| px.alpha() == 0),
+            "local file image href must not leak pixels into rendered PNG"
+        );
+    }
+
+    #[test]
+    fn svg_to_pdf_blocks_local_file_image_href() {
+        let dir = tempdir().expect("tempdir");
+        let secret_png = dir.path().join("secret.png");
+        let mut secret = resvg::tiny_skia::Pixmap::new(4, 4).expect("secret pixmap");
+        secret.fill(resvg::tiny_skia::Color::from_rgba8(255, 0, 0, 255));
+        fs::write(&secret_png, secret.encode_png().expect("encode secret"))
+            .expect("write secret png");
+
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="{}" width="10" height="10"/></svg>"#,
+            secret_png.display()
+        );
+        let input = dir.path().join("leak.svg");
+        let output = dir.path().join("leak.pdf");
+        fs::write(&input, svg.as_bytes()).expect("write svg");
+
+        let res = svg_to_pdf(&input, &output).expect("svg_to_pdf should succeed");
+        assert!(res.ok);
+        let pdf = fs::read(&output).expect("read pdf");
+        assert!(pdf.starts_with(b"%PDF-"));
+        assert!(
+            !pdf.windows(b"/Subtype /Image".len())
+                .any(|w| w == b"/Subtype /Image"),
+            "local file image href must not be embedded in rendered PDF"
+        );
+    }
+
+    #[test]
+    fn svg_to_png_allows_data_uri_image() {
+        // 1x1 opaque red PNG (RGBA 255, 0, 0, 255)
+        const RED_1X1_PNG_B64: &str =
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+        let dir = tempdir().expect("tempdir");
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><image href="data:image/png;base64,{RED_1X1_PNG_B64}" width="8" height="8"/></svg>"#
+        );
+        let input = dir.path().join("inline.svg");
+        let output = dir.path().join("inline.png");
+        fs::write(&input, svg.as_bytes()).expect("write svg");
+
+        let res = svg_to_png(&input, &output, 1.0).expect("data URI SVG should succeed");
+        assert_eq!(res.width, 8);
+        assert_eq!(res.height, 8);
+
+        let rendered = resvg::tiny_skia::Pixmap::decode_png(&fs::read(&output).expect("read png"))
+            .expect("decode output png");
+        let px = rendered.pixel(4, 4).expect("center pixel");
+        assert_eq!(
+            (px.red(), px.green(), px.blue(), px.alpha()),
+            (255, 0, 0, 255)
+        );
+    }
+
+    #[test]
+    fn svg_to_png_rejects_oversized_dimensions() {
+        let dir = tempdir().expect("tempdir");
+        let input = dir.path().join("huge.svg");
+        let output = dir.path().join("huge.png");
+        fs::write(
+            &input,
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="20000" height="20000"/>"#,
+        )
+        .expect("write huge svg");
+
+        let err = svg_to_png(&input, &output, 1.0).expect_err("20000x20000 must fail");
+        assert_eq!(err.code, "IMAGE_TOO_LARGE");
+    }
+
+    #[test]
+    fn svg_to_png_rejects_excessive_total_pixels() {
+        let dir = tempdir().expect("tempdir");
+        let input = dir.path().join("many_pixels.svg");
+        let output = dir.path().join("many_pixels.png");
+        // Each side is <= 16384, but 10000 * 10000 = 100_000_000 > 40_000_000.
+        fs::write(
+            &input,
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="10000" height="10000"/>"#,
+        )
+        .expect("write large svg");
+
+        let err = svg_to_png(&input, &output, 1.0).expect_err("100M pixels must fail");
+        assert_eq!(err.code, "IMAGE_TOO_LARGE");
     }
 }

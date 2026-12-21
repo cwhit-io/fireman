@@ -3,10 +3,57 @@ import time
 
 from django.conf import settings
 
-from .ask_ember import avatar_url, is_configured, job_on_page, section_for
+from .ask_ember import (
+    avatar_url,
+    is_configured,
+    job_on_page,
+    section_for,
+    visible_job_label,
+)
 
 _disk_cache: tuple[float, dict] = (0.0, {})
 _DISK_CACHE_TTL_S = 30.0
+
+
+def _ask_ember_file_for_request(request, match) -> str:
+    """Return the display label for the open PrintJob on /jobs/<pk>/, if any.
+
+    Reuses a job already attached to ``request`` when available and skips URL
+    re-resolution and DB queries altogether on non-detail routes.
+    """
+    cached = getattr(request, "_ask_ember_file", None)
+    if cached is not None:
+        return cached
+
+    if match is None:
+        job = job_on_page(request.user, request.path)
+        label = job.name if job and job.name else (str(job.pk) if job else "")
+        request._ask_ember_file = label
+        return label
+
+    if match.view_name != "jobs:detail":
+        request._ask_ember_file = ""
+        return ""
+
+    job_id = match.kwargs.get("pk")
+    preloaded = getattr(request, "_ask_ember_job", None) or getattr(
+        request, "job", None
+    )
+    if (
+        preloaded is not None
+        and str(getattr(preloaded, "pk", "")) == str(job_id)
+        and (
+            request.user.is_staff
+            or getattr(preloaded, "owner_id", None) == request.user.pk
+        )
+    ):
+        label = preloaded.name or str(preloaded.pk)
+        request._ask_ember_file = label
+        return label
+
+    label = visible_job_label(request.user, job_id)
+    request._ask_ember_file = label
+    return label
 
 
 def ask_ember(request):
@@ -14,15 +61,12 @@ def ask_ember(request):
         return {"ask_ember_enabled": False}
     match = getattr(request, "resolver_match", None)
     section, suggestions = section_for(match.app_name if match else "")
-    job = job_on_page(request.user, request.path)
     return {
         "ask_ember_enabled": True,
         "ask_ember_avatar_url": avatar_url(),
         "ask_ember_section": section,
         "ask_ember_suggestions": suggestions,
-        "ask_ember_file": job.name
-        if job and job.name
-        else (str(job.pk) if job else ""),
+        "ask_ember_file": _ask_ember_file_for_request(request, match),
     }
 
 
