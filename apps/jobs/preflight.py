@@ -109,6 +109,7 @@ PREFLIGHT_IMAGES: dict[str, str] = {
 
 @dataclass
 class PreflightResult:
+    page_count: int = 0
     status: Literal["ok", "warn", "error"] = "ok"
     rules_triggered: list[str] = field(default_factory=list)
     messages: list[str] = field(default_factory=list)
@@ -800,6 +801,7 @@ def run_preflight(
     file_w = float(mb.width)
     file_h = float(mb.height)
 
+    result.page_count = len(reader.pages)
     result.original_size = (file_w, file_h)
     result.output_size = (file_w, file_h)
 

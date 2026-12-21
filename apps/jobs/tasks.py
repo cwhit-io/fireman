@@ -90,3 +90,30 @@ def process_job_task(job_id: str) -> None:
     if not job.imposition_template_id:
         job.status = PrintJob.Status.PENDING
         job.save(update_fields=["status", "updated_at"])
+
+
+def queue_thumbnail(kind, pk):
+    from django.conf import settings
+    from django.core.cache import cache
+
+    if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False):
+        return
+    key = f"thumbnail:{kind}:{pk}"
+    try:
+        if cache.add(key, True, timeout=120):
+            generate_job_thumbnail_task.apply_async(args=(kind, pk), retry=False)
+    except Exception:
+        logger.warning("Thumbnail queue unavailable for %s", pk)
+
+
+@shared_task
+def generate_job_thumbnail_task(kind, pk):
+    if kind == "jobs":
+        from .models import PrintJob as Model
+        from .services import generate_job_thumbnail as generate
+    else:
+        from apps.mailmerge.models import MailMergeJob as Model
+        from apps.mailmerge.services import generate_mailmerge_thumbnail as generate
+    job = Model.objects.filter(pk=pk).first()
+    if job and not (job.thumbnail and job.thumbnail.storage.exists(job.thumbnail.name)):
+        generate(job)

@@ -397,8 +397,6 @@ class JobThumbnailView(LoginRequiredMixin, View):
     def get(self, request, pk):
         from django.http import FileResponse, Http404
 
-        from .services import generate_job_thumbnail
-
         if request.user.is_staff:
             job = get_object_or_404(PrintJob, pk=pk)
         else:
@@ -411,8 +409,10 @@ class JobThumbnailView(LoginRequiredMixin, View):
             job.thumbnail.name
         )
         if missing:
-            generate_job_thumbnail(job)
-            job.refresh_from_db()
+            from apps.jobs.tasks import queue_thumbnail
+
+            queue_thumbnail("jobs", str(job.pk))
+            raise Http404("Thumbnail pending")
         if not job.thumbnail:
             raise Http404("No thumbnail available for this job.")
         try:
@@ -614,7 +614,11 @@ class JobResendView(LoginRequiredMixin, View):
                     sheet_size_pt = (float(tmpl.sheet_width), float(tmpl.sheet_height))
 
             job_title = compute_fiery_name(job)
-            send_to_fiery(
+            job.fiery_job_id = ""
+            job.printer_job_id = None
+            job.status = PrintJob.Status.ROUTING
+            job.save(update_fields=["status", "fiery_job_id", "printer_job_id"])
+            result = send_to_fiery(
                 send_path,
                 job.routing_preset,
                 title=job_title,
@@ -625,18 +629,26 @@ class JobResendView(LoginRequiredMixin, View):
             )
             job.status = PrintJob.Status.SENT
             job.sent_at = timezone.now()
+            job.fiery_job_id = (
+                (result.get("fiery_job_id") or "") if isinstance(result, dict) else ""
+            )
             job.printer_job_name = job_title
             job.printer_job_id = None
             job.save(
                 update_fields=[
                     "status",
                     "sent_at",
+                    "fiery_job_id",
                     "printer_job_name",
                     "printer_job_id",
                 ]
             )
             messages.success(request, f"Job '{job.name}' sent to printer.")
         except Exception as exc:
+            if job.status == PrintJob.Status.ROUTING:
+                job.status = PrintJob.Status.ERROR
+                job.error_message = "Resend failed"
+                job.save(update_fields=["status", "error_message"])
             messages.error(request, f"Failed to send job: {exc}")
         finally:
             if tmp_path:

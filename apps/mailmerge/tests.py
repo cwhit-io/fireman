@@ -332,6 +332,9 @@ class TestMailMergeThumbnail:
         client.force_login(user)
         job = MailMergeJob.objects.create(name="View", owner=user)
         job.artwork_file.save("card.pdf", ContentFile(self._pdf_bytes()), save=True)
+        from apps.jobs.tasks import generate_job_thumbnail_task
+
+        generate_job_thumbnail_task("mailmerge", str(job.pk))
         response = client.get(reverse("mailmerge:thumbnail", kwargs={"pk": job.pk}))
         assert response.status_code == 200
         assert response["Content-Type"] == "image/jpeg"
