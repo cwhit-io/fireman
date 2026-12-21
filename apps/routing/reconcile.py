@@ -1,15 +1,14 @@
 """
 Confirm with the printer what happened to jobs fireman has sent.
 
-fireman marks a job SENT once CUPS accepts it, which says nothing about the
-Fiery. This module asks the Fiery's job list (IPP Get-Jobs) and updates each
-sent job to one of:
+API submissions use exact Fiery IDs. Only legacy submissions without an ID
+use IPP Get-Jobs. The resulting states are:
 
 * PRINTED – the Fiery finished the job (IPP state ``completed``)
 * ERROR   – the Fiery aborted or canceled it (IPP state ``aborted``/``canceled``)
 * SENT    – still in progress, or the printer has not reported it yet
 
-Jobs are matched by title (the ``-t`` value fireman sent) and by creation time
+Legacy jobs are matched by title (the ``-t`` value fireman sent) and by creation time
 being at or after the moment fireman sent them. Each printer job can match at
 most one fireman job.
 """
@@ -95,10 +94,57 @@ def reconcile_sent_jobs() -> dict:
             status=PrintJob.Status.SENT,
             sent_at__gte=cutoff,
         )
-        .exclude(printer_job_name="")
+        .exclude(printer_job_name="", fiery_job_id="")
         .order_by("sent_at")
     )
     summary = {"checked": len(pending), "printed": 0, "failed": 0, "unmatched": 0}
+    from .fiery_api import FieryApiError, get_pooled_fiery_client
+
+    exact = [job for job in pending if job.fiery_job_id]
+    pending = [job for job in pending if not job.fiery_job_id]
+    if exact:
+        client = get_pooled_fiery_client()
+        index = None
+        if len(exact) > 15:
+            try:
+                index = {
+                    str(row.get("id")): row
+                    for row in client.list_jobs()
+                    if isinstance(row, dict)
+                }
+            except FieryApiError:
+                index = {}
+        for job in exact:
+            key = job.fiery_job_id
+            try:
+                row = index.get(key, {}) if index is not None else client.get_job(key)
+            except FieryApiError:
+                row = {}
+            state = str(
+                row.get("jobStatus") or row.get("status") or row.get("state") or ""
+            ).lower()
+            if str(row.get("id")) != key or not state:
+                summary["unmatched"] += 1
+                continue
+            changes = {"printer_state": state[:20]}
+            if state in {"printed", "completed"}:
+                changes.update(
+                    status=PrintJob.Status.PRINTED,
+                    printed_at=timezone.now(),
+                    error_message="",
+                )
+                summary["printed"] += 1
+            elif state in {"failed", "aborted", "canceled", "cancelled", "error"}:
+                changes.update(
+                    status=PrintJob.Status.ERROR,
+                    error_message=f"Fiery job {state}",
+                    printed_at=None,
+                )
+                summary["failed"] += 1
+            PrintJob.objects.filter(
+                pk=job.pk, fiery_job_id=key, status=PrintJob.Status.SENT
+            ).update(**changes)
+
     if not pending:
         return summary
 

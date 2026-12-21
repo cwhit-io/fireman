@@ -49,7 +49,9 @@ def send_job_task(job_id: str, duplex_override: str | None = None) -> dict | Non
         return None
 
     job.status = PrintJob.Status.ROUTING
-    job.save(update_fields=["status"])
+    job.fiery_job_id = ""
+    job.printer_job_id = None
+    job.save(update_fields=["status", "fiery_job_id", "printer_job_id"])
 
     try:
         title = compute_fiery_name(job)
@@ -86,12 +88,14 @@ def send_job_task(job_id: str, duplex_override: str | None = None) -> dict | Non
 
         job.status = PrintJob.Status.SENT
         job.sent_at = timezone.now()
+        job.fiery_job_id = fiery_job_id or ""
         job.printer_job_name = title
         job.printer_job_id = None
         job.save(
             update_fields=[
                 "status",
                 "sent_at",
+                "fiery_job_id",
                 "printer_job_name",
                 "printer_job_id",
             ]

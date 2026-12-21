@@ -96,6 +96,7 @@ class PrintJob(models.Model):
         blank=True,
         help_text="Job title sent to the printer; used to match the printer's job list.",
     )
+    fiery_job_id = models.CharField(max_length=100, blank=True, db_index=True)
     printer_job_id = models.IntegerField(
         null=True,
         blank=True,

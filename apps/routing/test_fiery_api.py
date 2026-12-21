@@ -543,7 +543,7 @@ class TestTransportFeatureFlagAndHealth:
 
         with (
             mock.patch(
-                "apps.routing.fiery_api.FieryClient.from_settings",
+                "apps.routing.fiery_api.get_pooled_fiery_client",
                 return_value=fake_client,
             ),
             mock.patch("apps.routing.services.send_to_fiery_ipp") as mock_ipp,
@@ -570,7 +570,7 @@ class TestTransportFeatureFlagAndHealth:
             fiery_options={"InputSlot": "Tray1"},
             extra_lpr_options="",
         )
-        with mock.patch("apps.routing.fiery_api.FieryClient.from_settings") as factory:
+        with mock.patch("apps.routing.fiery_api.get_pooled_fiery_client") as factory:
             res = send_to_fiery_api(str(pdf), preset, dry_run=True, title="dry")
         factory.assert_not_called()
         assert res["dry_run"] is True
@@ -615,6 +615,7 @@ class TestTransportFeatureFlagAndHealth:
         assert job.printer_job_name == "Gloss_brochure"
         assert result["transport"] == "api"
         assert result["fiery_job_id"] == "A00244361.6B2993A6.7777"
+        assert job.fiery_job_id == result["fiery_job_id"]
 
     def test_status_health_check_unauthenticated_v5_status(self, settings):
         settings.FIERY_TRANSPORT = "api"
@@ -629,7 +630,7 @@ class TestTransportFeatureFlagAndHealth:
         client = FieryClient("10.10.96.103", session=session)
 
         with mock.patch(
-            "apps.routing.fiery_api.FieryClient.from_settings",
+            "apps.routing.fiery_api.get_pooled_fiery_client",
             return_value=client,
         ):
             health = check_fiery_health()
@@ -655,7 +656,7 @@ class TestTransportFeatureFlagAndHealth:
         )
         client = FieryClient("10.10.96.103", session=session)
         with mock.patch(
-            "apps.routing.fiery_api.FieryClient.from_settings",
+            "apps.routing.fiery_api.get_pooled_fiery_client",
             return_value=client,
         ):
             health = check_fiery_health()
@@ -664,7 +665,7 @@ class TestTransportFeatureFlagAndHealth:
 
         session.request.side_effect = requests.ConnectionError("unreachable")
         with mock.patch(
-            "apps.routing.fiery_api.FieryClient.from_settings",
+            "apps.routing.fiery_api.get_pooled_fiery_client",
             return_value=client,
         ):
             health_err = check_fiery_health()
@@ -677,7 +678,7 @@ class TestTransportFeatureFlagAndHealth:
             get_fiery_transport()
 
     def test_fiery_host_alias_shared_with_tracking(self, settings):
-        from apps.tracking.services import _fiery_settings
+        from apps.tracking.services import get_pooled_fiery_client
 
         settings.FIERY_IP = ""
         settings.FIERY_HOST = "10.10.96.200"
@@ -692,8 +693,8 @@ class TestTransportFeatureFlagAndHealth:
         finally:
             client.close()
 
-        tracking_cfg = _fiery_settings()
-        assert tracking_cfg["ip"] == "10.10.96.200"
+        with mock.patch("apps.routing.fiery_api._pool_client", None):
+            assert get_pooled_fiery_client().base_origin == client.base_origin
 
     @pytest.mark.django_db
     def test_send_job_task_cups_default_keeps_ipp_path(self, settings, tmp_path):

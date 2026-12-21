@@ -5,7 +5,7 @@ from django.db.models import Count, DecimalField, Sum
 from django.db.models.functions import Coalesce
 
 from .models import CostRate, PrintLog
-from .services import sync_fiery_logs
+from .tasks import sync_fiery_logs_task
 
 # ── Cost Rates ────────────────────────────────────────────────────────────────
 
@@ -72,9 +72,22 @@ class PrintLogAdmin(admin.ModelAdmin):
         return custom + urls
 
     def sync_view(self, request):
+        from celery.result import EagerResult
         from django.shortcuts import redirect
 
-        result = sync_fiery_logs()
+        try:
+            task = sync_fiery_logs_task.delay()
+            if not isinstance(task, EagerResult):
+                self.message_user(request, "Fiery sync queued.", messages.INFO)
+                return redirect("..")
+            result = task.get()
+        except Exception:
+            self.message_user(
+                request,
+                "Fiery sync unavailable. Check the broker and worker.",
+                messages.ERROR,
+            )
+            return redirect("..")
         if "error" in result:
             self.message_user(
                 request, f"Sync failed: {result['error']}", messages.ERROR
