@@ -75,6 +75,8 @@ INSTALLED_APPS = [
     # Third-party
     "channels",
     "ninja",
+    # Kept in INSTALLED_APPS because templates/base.html loads its tag library;
+    # its middleware and URLs are only mounted in dev.py when DEBUG=True.
     "django_browser_reload",
     # Local
     "core",
@@ -157,7 +159,7 @@ STATICFILES_DIRS = [BASE_DIR / "static"]
 STATIC_ROOT = BASE_DIR / "staticfiles"
 STORAGES = {
     "staticfiles": {
-        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+        "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
     },
     "default": {
         "BACKEND": "django.core.files.storage.FileSystemStorage",
@@ -168,6 +170,12 @@ STORAGES = {
 MEDIA_URL = "/media/"
 # Assets directory root (can be overridden via env in deployment)
 ASSETS_DIR = BASE_DIR / "assets"
+# Runtime printer assets (USPS fonts, Windows driver archive, etc.).
+# Defaults to assets/printer inside the repo, and can point to a read-only
+# bind mount in Docker for large/gitignored runtime files.
+PRINTER_ASSETS_DIR = Path(
+    env("PRINTER_ASSETS_DIR", default=str(ASSETS_DIR / "printer"))
+)
 # Store uploaded media under assets/media for easier packaging/deploy
 MEDIA_ROOT = Path(env("MEDIA_ROOT", default=str(ASSETS_DIR / "media")))
 # Mount point for the dedicated media disk (e.g. /mnt/media).
@@ -292,6 +300,10 @@ CELERY_BEAT_SCHEDULE = {
     "reconcile-printer-status": {
         "task": "apps.routing.tasks.reconcile_printer_status_task",
         "schedule": 120.0,
+    },
+    "cleanup-qr-logos": {
+        "task": "core.tasks.cleanup_qr_logos_task",
+        "schedule": crontab(hour=3, minute=30),
     },
 }
 

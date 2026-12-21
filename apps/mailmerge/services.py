@@ -166,20 +166,20 @@ def _template_to_slot_lines(
     return slot_lines, barcode_val, tray_val
 
 
-# Prefer assets/printer/fonts/... and fallback to legacy fonts/ path
+# Prefer PRINTER_ASSETS_DIR/fonts/..., then assets/printer/fonts/..., then legacy fonts/
 _assets_base = Path(getattr(settings, "ASSETS_DIR", settings.BASE_DIR))
+_printer_assets_base = Path(
+    getattr(settings, "PRINTER_ASSETS_DIR", _assets_base / "printer")
+)
 _BARCODE_FONT_PATH: str | None = None
-candidate = _assets_base / "printer" / "fonts" / "trueType" / "USPSIMBStandard.ttf"
-if candidate.exists():
-    _BARCODE_FONT_PATH = str(candidate)
-else:
-    legacy_font = (
-        Path(settings.BASE_DIR) / "fonts" / "usps" / "trueType" / "USPSIMBStandard.ttf"
-    )
-    if legacy_font.exists():
-        _BARCODE_FONT_PATH = str(legacy_font)
-    else:
-        _BARCODE_FONT_PATH = None
+for _candidate in (
+    _printer_assets_base / "fonts" / "trueType" / "USPSIMBStandard.ttf",
+    _assets_base / "printer" / "fonts" / "trueType" / "USPSIMBStandard.ttf",
+    Path(settings.BASE_DIR) / "fonts" / "usps" / "trueType" / "USPSIMBStandard.ttf",
+):
+    if _candidate.exists():
+        _BARCODE_FONT_PATH = str(_candidate)
+        break
 # Module-level cache to avoid re-registering the same reportlab font in a process
 _rl_registered_fonts: set[str] = set()
 

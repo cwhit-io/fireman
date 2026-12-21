@@ -54,7 +54,9 @@ def _asset_payload(request, asset):
         "name": asset.name,
         "description": asset.description,
         "category": asset.category.name if asset.category else None,
-        "svg": request.build_absolute_uri(asset.svg_file.url),
+        "svg": request.build_absolute_uri(
+            reverse("brand_assets:preview", args=[asset.pk])
+        ),
         "downloads": {
             fmt: {
                 variant: _download_url(request, asset, fmt, variant)
@@ -197,6 +199,20 @@ def brand_assets_llms_txt(request):
 
     response = HttpResponse("\n".join(lines), content_type="text/plain; charset=utf-8")
     response["Cache-Control"] = "public, max-age=300"
+    return response
+
+
+@require_GET
+def preview_asset_svg(request, pk):
+    """Serve the original BrandAsset SVG inline (works with DEBUG=False)."""
+    asset = get_object_or_404(BrandAsset, pk=pk)
+    try:
+        with asset.svg_file.open("rb") as fh:
+            svg_bytes = fh.read()
+    except Exception as exc:
+        raise Http404("Asset file not found.") from exc
+    response = HttpResponse(svg_bytes, content_type="image/svg+xml")
+    response["Cache-Control"] = "public, max-age=3600"
     return response
 
 

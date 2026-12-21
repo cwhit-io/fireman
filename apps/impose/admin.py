@@ -1,7 +1,9 @@
 import json
+import mimetypes
 
 from django.contrib import admin, messages
-from django.http import HttpResponse
+from django.http import FileResponse, Http404, HttpResponse
+from django.shortcuts import get_object_or_404
 from django.urls import path, reverse
 from django.utils.html import format_html, mark_safe
 
@@ -135,12 +137,37 @@ class PrintSizeAdmin(ImportExportAdminMixin, admin.ModelAdmin):
     def published_status(self, obj):
         return _published_icon(obj.is_published)
 
+    def get_urls(self):
+        custom = [
+            path(
+                "<int:pk>/thumbnail/",
+                self.admin_site.admin_view(self.thumbnail_view),
+                name="impose_printsize_thumbnail",
+            ),
+        ]
+        return custom + super().get_urls()
+
+    def thumbnail_view(self, request, pk):
+        obj = get_object_or_404(PrintSize, pk=pk)
+        if not obj.thumbnail:
+            raise Http404("Thumbnail not found.")
+        try:
+            fh = obj.thumbnail.open("rb")
+        except OSError as exc:
+            raise Http404("Thumbnail file missing.") from exc
+        content_type, _ = mimetypes.guess_type(obj.thumbnail.name)
+        response = FileResponse(
+            fh, content_type=content_type or "application/octet-stream"
+        )
+        response["Cache-Control"] = "private, max-age=3600"
+        return response
+
     @admin.display(description="Thumbnail")
     def thumbnail_preview(self, obj):
         if obj.thumbnail:
             return format_html(
                 '<img class="ember-thumb" src="{}" alt="">',
-                obj.thumbnail.url,
+                reverse("admin:impose_printsize_thumbnail", args=[obj.pk]),
             )
         return "—"
 

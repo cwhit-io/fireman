@@ -1,64 +1,185 @@
-services:
-  web:
-    build: .
-    command: >
-      sh -c "python manage.py migrate --noinput &&
-             python manage.py collectstatic --noinput &&
-             daphne -b 0.0.0.0 -p ${PORT:-8085} config.asgi:application"
-    volumes:
-      - .:/app
-    ports:
-      - "${PORT:-8085}:${PORT:-8085}"
-    env_file: .env
-    environment:
-      - DATABASE_URL=postgres://postgres:postgres@db:5432/app
-      - REDIS_URL=redis://redis:6379/0
-    depends_on:
-      redis:
-        condition: service_healthy
-      db:
-        condition: service_healthy
+x-app-build: &app-build
+  context: .
+  dockerfile: Dockerfile
+  args:
+    APP_UID: ${APP_UID:-1000}
+    APP_GID: ${APP_GID:-1000}
 
-  worker:
-    build: .
-    command: celery -A config worker -B -l info
-    volumes:
-      - .:/app
-    env_file: .env
+x-app-env: &app-env
+  DJANGO_SETTINGS_MODULE: ${DJANGO_SETTINGS_MODULE:-config.settings.prod}
+  DEBUG: ${DEBUG:-False}
+  DATABASE_URL: postgres://${POSTGRES_USER:-fireman}:${POSTGRES_PASSWORD:-fireman}@db:5432/${POSTGRES_DB:-fireman}
+  REDIS_URL: redis://redis:6379/0
+  CUPS_SERVER: ${CUPS_SERVER:-cups:631}
+  MEDIA_ROOT: ${MEDIA_ROOT:-/mnt/ember-media/media}
+  MEDIA_MOUNT_POINT: ${MEDIA_MOUNT_POINT:-/mnt/ember-media}
+  PRINTER_ASSETS_DIR: /app/runtime/printer-assets
+  MCP_PROXY_ENABLED: ${MCP_PROXY_ENABLED:-True}
+  MCP_UPSTREAM_URL: ${MCP_UPSTREAM_URL:-http://127.0.0.1:8766}
+  # Ask Ember uses the host Orca CLI and mutates .env; keep disabled in Docker
+  # even if a host .env file defines these keys.
+  ASK_EMBER_ORCA_BOT_ID: ""
+  ASK_EMBER_ORCA_CLI: ""
+  ASK_EMBER_ORCA_MAILBOX: ""
+
+x-app-volumes: &app-volumes
+  # Keep the identical host/container path so disk stats and /api/jobs/<id>/file
+  # return valid paths on both sides. On Fedora SELinux Enforcing hosts, label
+  # the media mount once with container_file_t rather than using :Z.
+  - ${MEDIA_HOST_DIR:-/mnt/ember-media}:/mnt/ember-media
+  # Read-only mount for gitignored runtime printer assets (USPSIMB*.ttf, drivers).
+  - ${PRINTER_ASSETS_HOST_DIR:-./runtime/printer-assets}:/app/runtime/printer-assets:ro
+
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
     environment:
-      - DATABASE_URL=postgres://postgres:postgres@db:5432/app
-      - REDIS_URL=redis://redis:6379/0
-    depends_on:
-      redis:
-        condition: service_healthy
-      db:
-        condition: service_healthy
+      POSTGRES_DB: ${POSTGRES_DB:-fireman}
+      POSTGRES_USER: ${POSTGRES_USER:-fireman}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fireman}
+    volumes:
+      # PostgreSQL 18+ stores versioned PGDATA under /var/lib/postgresql
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fireman} -d ${POSTGRES_DB:-fireman}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   redis:
     image: redis:7-alpine
-    ports:
-      - "6379:6379"
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 5
 
-  db:
-    image: postgres:16-alpine
+  cups:
+    image: ${CUPS_IMAGE:-ghcr.io/cwhit-io/fireman-cups:latest}
+    build:
+      context: ./docker/cups
+      dockerfile: Dockerfile
+      additional_contexts:
+        ppd: ./assets/printer/ppd
+    restart: unless-stopped
     environment:
-      POSTGRES_DB: app
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-    ports:
-      - "5432:5432"
+      FIERY_IP: ${FIERY_IP:-10.10.96.103}
+      CUPS_QUEUE_NAME: ${CUPS_QUEUE_NAME:-fiery_hold}
+      FIERY_LPD_URI: ${FIERY_LPD_URI:-}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - cups_spool:/var/spool/cups
+
+  web:
+    image: ${APP_IMAGE:-ghcr.io/cwhit-io/fireman:latest}
+    build: *app-build
+    restart: unless-stopped
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${PORT:-8085}:8085"
+    env_file:
+      - path: ${ENV_FILE:-.env}
+        required: false
+    environment:
+      <<: *app-env
+      RUN_MIGRATIONS: "true"
+    volumes: *app-volumes
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      cups:
+        condition: service_healthy
+
+  worker:
+    image: ${APP_IMAGE:-ghcr.io/cwhit-io/fireman:latest}
+    build: *app-build
+    restart: unless-stopped
+    command: ["celery", "-A", "config", "worker", "-l", "info"]
+    env_file:
+      - path: ${ENV_FILE:-.env}
+        required: false
+    environment: *app-env
+    volumes: *app-volumes
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
+      test: ["CMD-SHELL", "celery -A config inspect ping -d celery@$$HOSTNAME --timeout 5"]
+      interval: 60s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      cups:
+        condition: service_healthy
+
+  beat:
+    image: ${APP_IMAGE:-ghcr.io/cwhit-io/fireman:latest}
+    build: *app-build
+    restart: unless-stopped
+    command:
+      [
+        "celery",
+        "-A",
+        "config",
+        "beat",
+        "-l",
+        "info",
+        "--schedule=/var/lib/fireman/celerybeat-schedule",
+      ]
+    env_file:
+      - path: ${ENV_FILE:-.env}
+        required: false
+    environment: *app-env
+    volumes:
+      - celery_beat_state:/var/lib/fireman
+    healthcheck:
+      disable: true
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  mcp:
+    image: ${MCP_IMAGE:-ghcr.io/cwhit-io/fireman-mcp:latest}
+    profiles: ["mcp"]
+    build:
+      context: ./docker/mcp
+      dockerfile: Dockerfile
+      additional_contexts:
+        mcp_src: ${MCP_REPO_PATH:-../fireman-mcp}
+      args:
+        APP_UID: ${APP_UID:-1000}
+        APP_GID: ${APP_GID:-1000}
+    restart: unless-stopped
+    # Share web's network namespace so fireman-mcp stays strictly bound to
+    # 127.0.0.1:8766 (unreachable outside web's McpProxy).
+    network_mode: "service:web"
+    env_file:
+      - path: ${ENV_FILE:-.env}
+        required: false
+    environment:
+      FIREMAN_BASE_URL: http://127.0.0.1:8085
+      FIREMAN_API_TOKEN: ${PRINTOPS_API_TOKEN:-}
+      MCP_HOST: 127.0.0.1
+      MCP_PORT: 8766
+      MCP_TRANSPORT: streamable-http
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-https://ember.bhm.li}
+      PUBLIC_HOSTNAMES: ${PUBLIC_HOSTNAMES:-ember.bhm.li,fireman-mcp.bhm.li}
+      EMBER_LOGIN_URL: ${EMBER_LOGIN_URL:-https://ember.bhm.li/accounts/login/}
+      OAUTH_STORE_PATH: /app/data/oauth_store.json
+    volumes:
+      - mcp_data:/app/data
+    depends_on:
+      web:
+        condition: service_healthy
 
 volumes:
   postgres_data:
+  celery_beat_state:
+  cups_spool:
+  mcp_data:
