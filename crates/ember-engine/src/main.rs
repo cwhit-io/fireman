@@ -28,7 +28,7 @@ enum Commands {
         #[arg(long)]
         output: PathBuf,
         /// Resolution multiplier (e.g. 3.125 for 300 dpi from 96 dpi SVG)
-        #[arg(long, default_value_t = 1.0)]
+        #[arg(long, default_value_t = 1.0, allow_hyphen_values = true)]
         scale: f32,
     },
     /// Convert an SVG file to a standalone vector PDF using svg2pdf

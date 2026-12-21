@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import stat
 import subprocess
 import threading
 import time
@@ -35,6 +36,8 @@ _JOB_MARK_RE = re.compile(
 _MAILBOX_RE = re.compile(r"term_[A-Za-z0-9-]{1,64}")
 _mailbox_lock = threading.Lock()
 _mailbox_checked_at = 0.0
+_AVATAR_CACHE_TTL_S = 60.0
+_avatar_cache: tuple[float, tuple | None, int | None] = (0.0, None, None)
 DEFAULT_AVATAR = "img/ember-avatar.webp"
 
 # Section names and starter questions, keyed by URL namespace ("" covers the home page and tools).
@@ -124,6 +127,22 @@ def visible_job(user, job_id):
     if not user.is_staff:
         jobs = jobs.filter(owner=user)
     return jobs.filter(pk=job_id).first()
+
+
+def visible_job_label(user, job_id) -> str:
+    """Return a lightweight display label (name or pk) for a visible PrintJob."""
+    if not job_id:
+        return ""
+    from apps.jobs.models import PrintJob
+
+    jobs = PrintJob.objects.all()
+    if not user.is_staff:
+        jobs = jobs.filter(owner=user)
+    row = jobs.filter(pk=job_id).values_list("pk", "name").first()
+    if row is None:
+        return ""
+    pk, name = row
+    return name or str(pk)
 
 
 def job_on_page(user, path):
@@ -454,25 +473,64 @@ def submit(conversation, question, page=""):
     return snapshot(conversation)
 
 
+def clear_avatar_cache() -> None:
+    """Clear the cached bot.json / avatar revision metadata."""
+    global _avatar_cache
+    _avatar_cache = (0.0, None, None)
+
+
+def _avatar_stat_key(bot_dir: Path) -> tuple | None:
+    """Return a stat fingerprint for bot.json + avatar.png, or None if missing."""
+    try:
+        meta_st = (bot_dir / "bot.json").stat()
+        img_st = (bot_dir / "avatar.png").stat()
+    except OSError:
+        return None
+    if not stat.S_ISREG(img_st.st_mode):
+        return None
+    return (
+        str(bot_dir),
+        meta_st.st_mtime_ns,
+        meta_st.st_size,
+        meta_st.st_ino,
+        img_st.st_mtime_ns,
+        img_st.st_size,
+        img_st.st_ino,
+    )
+
+
 def uploaded_avatar_revision():
-    bot_dir = settings.ASK_EMBER_ORCA_BOT_DIR
+    global _avatar_cache
+    bot_dir = Path(settings.ASK_EMBER_ORCA_BOT_DIR)
+    stat_key = _avatar_stat_key(bot_dir)
+    if stat_key is None:
+        _avatar_cache = (0.0, None, None)
+        return None
+
+    now = time.monotonic()
+    cached_at, cached_key, cached_revision = _avatar_cache
+    if cached_key == stat_key and (now - cached_at) < _AVATAR_CACHE_TTL_S:
+        return cached_revision
+
     try:
         metadata = json.loads((bot_dir / "bot.json").read_text(encoding="utf-8"))
-        if not (bot_dir / "avatar.png").is_file():
-            return None
     except (OSError, ValueError):
+        _avatar_cache = (now, stat_key, None)
         return None
     if not isinstance(metadata, dict):
+        _avatar_cache = (now, stat_key, None)
         return None
     avatar = metadata.get("avatar")
     revision = metadata.get("avatarRevision")
-    if (
-        isinstance(avatar, str)
+    result = (
+        revision
+        if isinstance(avatar, str)
         and avatar.startswith("upload:")
         and type(revision) is int
-    ):
-        return revision
-    return None
+        else None
+    )
+    _avatar_cache = (now, stat_key, result)
+    return result
 
 
 def avatar_url():

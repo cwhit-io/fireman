@@ -99,3 +99,59 @@ fn cli_bad_svg_prints_structured_error_to_stderr() {
     assert_eq!(err_json["ok"], false);
     assert_eq!(err_json["error"]["code"], "SVG_PARSE_ERROR");
 }
+
+#[test]
+fn cli_negative_scale_prints_structured_json_error() {
+    let dir = tempdir().expect("tempdir");
+    let svg_path = dir.path().join("mark.svg");
+    let png_path = dir.path().join("mark.png");
+    fs::write(&svg_path, SAMPLE_SVG).expect("write svg");
+
+    let out = Command::new(BIN)
+        .args([
+            "svg2png",
+            "--input",
+            svg_path.to_str().unwrap(),
+            "--output",
+            png_path.to_str().unwrap(),
+            "--scale",
+            "-1.0",
+        ])
+        .output()
+        .expect("run svg2png with negative scale");
+
+    assert!(!out.status.success());
+    let err_json: serde_json::Value =
+        serde_json::from_slice(&out.stderr).expect("stderr must be structured JSON");
+    assert_eq!(err_json["ok"], false);
+    assert_eq!(err_json["error"]["code"], "INVALID_SCALE");
+}
+
+#[test]
+fn cli_oversized_svg_prints_image_too_large_json() {
+    let dir = tempdir().expect("tempdir");
+    let svg_path = dir.path().join("huge.svg");
+    let png_path = dir.path().join("huge.png");
+    fs::write(
+        &svg_path,
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="20000" height="20000"/>"#,
+    )
+    .expect("write huge svg");
+
+    let out = Command::new(BIN)
+        .args([
+            "svg2png",
+            "--input",
+            svg_path.to_str().unwrap(),
+            "--output",
+            png_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run svg2png on huge svg");
+
+    assert!(!out.status.success());
+    let err_json: serde_json::Value =
+        serde_json::from_slice(&out.stderr).expect("stderr must be structured JSON");
+    assert_eq!(err_json["ok"], false);
+    assert_eq!(err_json["error"]["code"], "IMAGE_TOO_LARGE");
+}

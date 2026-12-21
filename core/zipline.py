@@ -1,11 +1,10 @@
 """Client for the shop Zipline instance (short links and view counts)."""
 
-import json
-import urllib.error
-import urllib.request
 from urllib.parse import urlsplit, urlunsplit
 
+import requests
 from django.conf import settings
+from django.core.cache import cache
 
 # Zipline's file host. Short links are served from ZIPLINE_URL instead.
 _STORAGE_HOST = "b2-storage.bhm.li"
@@ -15,6 +14,30 @@ _USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 )
+
+ZIPLINE_LINKS_CACHE_KEY = "zipline:short_links:list"
+
+_session: requests.Session | None = None
+
+
+def _get_session() -> requests.Session:
+    """Return a shared keep-alive HTTP session for Zipline requests."""
+    global _session
+    if _session is None:
+        session = requests.Session()
+        session.headers.update(
+            {
+                "Accept": "application/json",
+                "User-Agent": _USER_AGENT,
+            }
+        )
+        _session = session
+    return _session
+
+
+def invalidate_short_links_cache() -> None:
+    """Clear the cached Zipline short-links listing."""
+    cache.delete(ZIPLINE_LINKS_CACHE_KEY)
 
 
 class ZiplineError(Exception):
@@ -54,6 +77,7 @@ def create_short_link(destination: str, vanity: str = "") -> dict:
     payload = _request("POST", "/api/user/urls", body)
     if not isinstance(payload, dict) or not payload.get("url") or not payload.get("id"):
         raise ZiplineError("Zipline did not return a short link.")
+    invalidate_short_links_cache()
     return payload
 
 
@@ -73,37 +97,36 @@ def _request(method: str, path: str, body: dict | None = None):
     token = (settings.ZIPLINE_TOKEN or "").strip()
     if not base or not token:
         raise ZiplineError("Zipline is not configured.")
-    data = None
-    headers = {
-        "Authorization": token,
-        "Accept": "application/json",
-        "User-Agent": _USER_AGENT,
-    }
-    if body is not None:
-        data = json.dumps(body).encode()
-        headers["Content-Type"] = "application/json"
-    request = urllib.request.Request(
-        base + path, data=data, headers=headers, method=method
-    )
+    headers = {"Authorization": token}
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            raw = response.read()
-    except urllib.error.HTTPError as exc:
-        raise ZiplineError(_error_message(exc)) from exc
-    except urllib.error.URLError as exc:
+        response = _get_session().request(
+            method,
+            base + path,
+            json=body,
+            headers=headers,
+            timeout=20,
+        )
+    except requests.RequestException as exc:
         raise ZiplineError("Could not reach Zipline.") from exc
-    if not raw:
+    if response.status_code >= 400:
+        raise ZiplineError(_error_message(response))
+    if not response.content:
         return None
-    return json.loads(raw.decode())
-
-
-def _error_message(exc: urllib.error.HTTPError) -> str:
     try:
-        payload = json.loads(exc.read().decode())
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        return f"Zipline returned HTTP {exc.code}."
+        return response.json()
+    except ValueError as exc:
+        raise ZiplineError("Zipline returned invalid JSON.") from exc
+
+
+def _error_message(response: requests.Response) -> str:
+    try:
+        payload = response.json()
+    except ValueError:
+        return f"Zipline returned HTTP {response.status_code}."
+    if not isinstance(payload, dict):
+        return f"Zipline returned HTTP {response.status_code}."
     message = payload.get("message") or payload.get("error") or ""
     if isinstance(message, list):
         message = " ".join(str(item) for item in message)
     text = str(message).strip()
-    return text or f"Zipline returned HTTP {exc.code}."
+    return text or f"Zipline returned HTTP {response.status_code}."

@@ -304,3 +304,65 @@ class TestEmberEngineShim:
         assert pdf_resp.status_code == 200
         assert pdf_resp["Content-Type"] == "application/pdf"
         assert pdf_resp.content.startswith(b"%PDF-")
+
+    def test_download_catches_ember_engine_error_without_500(
+        self, client, settings, tmp_path
+    ):
+        fake_bin = _write_fake_ember_engine(tmp_path)
+        settings.EMBER_ENGINE_BIN = str(fake_bin)
+        asset = BrandAsset.objects.create(
+            name="Broken Logo",
+            svg_file=SimpleUploadedFile(
+                "broken.svg", b"<svg>FAIL_ME</svg>", content_type="image/svg+xml"
+            ),
+        )
+        url = reverse("brand_assets:download", args=[asset.pk])
+
+        for fmt in ("png", "pdf"):
+            resp = client.get(url, {"format": fmt, "variant": "color"})
+            assert resp.status_code == 502
+            assert resp["Content-Type"] == "application/json"
+            payload = json.loads(resp.content)
+            assert payload["code"] == "SVG_PARSE_ERROR"
+            assert "error" in payload
+
+    def test_download_closes_svg_file_handle(self, client):
+        asset = _make_asset()
+        url = reverse("brand_assets:download", args=[asset.pk])
+        opened_handles = []
+        orig_open = asset.svg_file.__class__.open
+
+        def tracking_open(self, mode="r"):
+            fh = orig_open(self, mode)
+            opened_handles.append(fh)
+            return fh
+
+        with patch.object(asset.svg_file.__class__, "open", tracking_open):
+            resp = client.get(url, {"format": "svg", "variant": "color"})
+
+        assert resp.status_code == 200
+        assert len(opened_handles) == 1
+        assert opened_handles[0].closed
+
+
+class TestOrderedAssetsQueryCount:
+    def test_json_and_llms_txt_avoid_n_plus_1_queries(
+        self, client, django_assert_num_queries
+    ):
+        for i in range(4):
+            cat = BrandAssetCategory.objects.create(name=f"Category {i}", order=i)
+            for j in range(3):
+                _make_asset(name=f"Asset {i}-{j}", category=cat, order=j)
+        _make_asset(name="Uncategorised", category=None, order=1)
+
+        # 4 fixed queries: categories, prefetched assets (with category JOIN),
+        # uncategorised assets, brand colors — independent of asset count.
+        with django_assert_num_queries(4):
+            json_resp = client.get(reverse("brand_assets:index_json"))
+        assert json_resp.status_code == 200
+        assert len(json.loads(json_resp.content)["assets"]) == 13
+
+        with django_assert_num_queries(4):
+            llms_resp = client.get(reverse("brand_assets:llms_txt"))
+        assert llms_resp.status_code == 200
+        assert b"Category 3" in llms_resp.content
