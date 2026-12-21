@@ -15,29 +15,32 @@ def reconcile_printer_status_task() -> dict:
 
 
 @shared_task
-def send_job_task(job_id: str, duplex_override: str | None = None) -> None:
+def send_job_task(job_id: str, duplex_override: str | None = None) -> dict | None:
     """Send the imposed PDF for a job to the Fiery using its routing preset.
+
+    Dispatches via CUPS (default ``FIERY_TRANSPORT="cups"``) or Fiery REST API v5
+    Hold-only mode (``FIERY_TRANSPORT="api"``).
 
     *duplex_override* (simplex / duplex_long / duplex_short) overrides the
     preset's duplex for this send only.
     """
     from apps.jobs.models import PrintJob
-    from apps.routing.services import send_to_fiery_ipp
+    from apps.routing.services import get_fiery_transport, send_to_fiery
 
     try:
         job = PrintJob.objects.get(pk=job_id)
     except PrintJob.DoesNotExist:
-        return
+        return None
 
     preset = job.routing_preset
     if not preset:
         logger.warning("No routing preset for job %s", job_id)
-        return
+        return None
 
     pdf_file = job.imposed_file or job.file
     if not pdf_file:
         logger.warning("No PDF file for job %s", job_id)
-        return
+        return None
 
     job.status = PrintJob.Status.ROUTING
     job.save(update_fields=["status"])
@@ -48,28 +51,54 @@ def send_job_task(job_id: str, duplex_override: str | None = None) -> None:
         preset_name = preset.name
         raw_name = Path(job.name).stem if job.name else f"job-{job.pk}"
         title = f"{preset_name}_{raw_name}"
+        transport = get_fiery_transport()
         logger.info(
-            "Sending job %s to %s with title %r", job.pk, preset.printer_queue, title
+            "Sending job %s via %s to %s with title %r",
+            job.pk,
+            transport,
+            preset.printer_queue,
+            title,
         )
         sheet_size_pt = None
         if job.imposition_template_id and job.imposed_file:
             tmpl = job.imposition_template
             if tmpl and tmpl.sheet_width and tmpl.sheet_height:
                 sheet_size_pt = (float(tmpl.sheet_width), float(tmpl.sheet_height))
-        send_to_fiery_ipp(
+
+        result = send_to_fiery(
             pdf_file.path,
-            preset.printer_queue,
             preset,
             title=title,
             duplex_override=duplex_override,
             sheet_size_pt=sheet_size_pt,
+            via="ipp",
         )
+        fiery_job_id = result.get("fiery_job_id") if isinstance(result, dict) else None
+        if fiery_job_id:
+            logger.info(
+                "Job %s sent to Fiery API Hold queue (fiery_job_id=%s, status=%s)",
+                job.pk,
+                fiery_job_id,
+                result.get("status", ""),
+            )
+
         job.status = PrintJob.Status.SENT
         job.sent_at = timezone.now()
         job.printer_job_name = title
         job.save(update_fields=["status", "sent_at", "printer_job_name"])
+        return {
+            "job_id": str(job.pk),
+            "status": job.status,
+            "transport": transport,
+            "fiery_job_id": fiery_job_id,
+        }
     except Exception as exc:
         logger.exception("Failed to send job %s: %s", job_id, exc)
         job.status = PrintJob.Status.ERROR
         job.error_message = str(exc)
         job.save(update_fields=["status", "error_message"])
+        return {
+            "job_id": str(job.pk),
+            "status": job.status,
+            "error": str(exc),
+        }
