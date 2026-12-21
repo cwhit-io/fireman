@@ -912,9 +912,12 @@ class FieryClient:
         """List Fiery server presets via ``GET /live/api/v5/presets``."""
         return _extract_list_or_data(self._request("GET", "/live/api/v5/presets"))
 
-    def list_consumables(self) -> Any:
+    def list_consumables(self, *, timeout: float | None = None) -> Any:
         """List printer consumables via ``GET /live/api/v5/consumables``."""
-        return _extract_list_or_data(self._request("GET", "/live/api/v5/consumables"))
+        kwargs = {"timeout": timeout} if timeout is not None else {}
+        return _extract_list_or_data(
+            self._request("GET", "/live/api/v5/consumables", **kwargs)
+        )
 
     def list_properties(self) -> Any:
         """List Fiery job properties and constraints via ``GET /live/api/v4/properties``.

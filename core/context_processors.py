@@ -107,6 +107,17 @@ def disk_usage(request):
         return {}
 
 
+def toner_levels(request):
+    """Inject cached Fiery toner levels for the sidebar meters."""
+    from apps.routing.toner import get_sidebar_toners
+
+    try:
+        levels = get_sidebar_toners()
+    except Exception:
+        levels = []
+    return {"toner_levels": levels}
+
+
 class AskEmberJobMiddleware(MiddlewareMixin):
     """Expose the detail view's job before Django runs context processors."""
 

@@ -120,6 +120,30 @@
 
   </nav>
 
+  {# ── Press toner levels (C/M/Y/K) ──────────────────────────────────────── #}
+  {% if toner_levels %}
+  <div class="shrink-0 px-3 py-2.5 border-t border-base-300/60" aria-label="Press toner levels">
+    <p class="text-xs font-semibold uppercase tracking-wider text-base-content/40 select-none mb-1">Toner</p>
+    <ul class="space-y-1">
+      {% for toner in toner_levels %}
+      <li class="flex items-center gap-2" title="{{ toner.name }} toner: {{ toner.level }}%">
+        <span class="w-3 shrink-0 text-[11px] font-semibold text-base-content/60" aria-hidden="true">{{ toner.short }}</span>
+        <div class="h-1 flex-1 overflow-hidden rounded-full bg-base-300/50"
+             role="meter"
+             aria-label="{{ toner.name }} toner level"
+             aria-valuemin="0"
+             aria-valuemax="100"
+             aria-valuenow="{{ toner.level }}"
+             aria-valuetext="{{ toner.level }} percent">
+          <div class="h-full rounded-full" style="width: {{ toner.level }}%; background-color: {{ toner.color }};"></div>
+        </div>
+        <span class="w-8 shrink-0 text-right text-[11px] tabular-nums text-base-content/50">{{ toner.level }}%</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
   {# ── Disk usage donut ────────────────────────────────────────────────────── #}
   {% if disk_total %}
   <div class="shrink-0 px-3 py-2.5 border-t border-base-300/60">
