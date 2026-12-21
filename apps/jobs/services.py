@@ -222,7 +222,8 @@ def generate_job_thumbnail(job) -> bool:
             job.thumbnail.delete(save=False)
         except Exception:
             pass
-    job.thumbnail.save(f"{job.pk}.jpg", ContentFile(jpeg), save=True)
+    job.thumbnail.save(f"{job.pk}.jpg", ContentFile(jpeg), save=False)
+    job.save(update_fields=["thumbnail"])
     return True
 
 

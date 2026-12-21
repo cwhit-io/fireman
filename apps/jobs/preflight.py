@@ -89,19 +89,19 @@ PREFLIGHT_MESSAGES: dict[str, str] = {
 
 # optional photo for each rule; templates resolve via static tag
 PREFLIGHT_IMAGES: dict[str, str] = {
-    "R1": "ruler.png",  # no bleed — edges stretched
-    "R1_CENTER": "ruler.png",  # no bleed — centred, kept at exact size
-    "R2": "medal.png",  # clean bleed — all good
-    "R3": "wanted.png",  # canva crop marks found and removed
-    "R4": "ruler.png",  # oversized, unrecognised dimensions
-    "R5": "ruler.png",  # wrong size, aspect ratio matches — scaled
-    "R6": "caution_tape.png",  # wrong size + aspect ratio mismatch — stretched
-    "R7": "ruler.png",  # bleedbox thinner than required
-    "R8": "neon.png",  # RGB colorspace detected
-    "R9_MARGINAL": "newspaper.png",  # images under 300 DPI
-    "R9_CRITICAL": "newspaper.png",  # images under 150 DPI
-    "R10": "artist.png",  # text near trim/safe zone
-    "R5_ROTATED": "ruler.png",  # wrong orientation — rotated 90° to match trim
+    "R1": "ruler.webp",  # no bleed — edges stretched
+    "R1_CENTER": "ruler.webp",  # no bleed — centred, kept at exact size
+    "R2": "medal.webp",  # clean bleed — all good
+    "R3": "wanted.webp",  # canva crop marks found and removed
+    "R4": "ruler.webp",  # oversized, unrecognised dimensions
+    "R5": "ruler.webp",  # wrong size, aspect ratio matches — scaled
+    "R6": "caution_tape.webp",  # wrong size + aspect ratio mismatch — stretched
+    "R7": "ruler.webp",  # bleedbox thinner than required
+    "R8": "neon.webp",  # RGB colorspace detected
+    "R9_MARGINAL": "newspaper.webp",  # images under 300 DPI
+    "R9_CRITICAL": "newspaper.webp",  # images under 150 DPI
+    "R10": "artist.webp",  # text near trim/safe zone
+    "R5_ROTATED": "ruler.webp",  # wrong orientation — rotated 90° to match trim
 }
 
 # ─────────────── Result dataclass ───────────────────────────────────────────
