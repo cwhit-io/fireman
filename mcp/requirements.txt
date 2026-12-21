@@ -1,0 +1,3 @@
+httpx>=0.27.0
+# Standalone FastMCP (InMemoryOAuthProvider + Ember login). Pulls mcp 2.x.
+fastmcp>=2.12,<5

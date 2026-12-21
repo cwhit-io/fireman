@@ -22,6 +22,7 @@ Django 6, Daphne, Channels, Celery, Redis, Django Ninja, HTMX, Alpine, Tailwind.
 | `apps/tracking/` | Stored per-page cost rates. No public page |
 | `templates/` `static/` | UI. Live CSS is `static/css/output.css` |
 | `eexpress/` | CUPS queue named EmberExpress that fronts the Fiery. Separate Makefile |
+| `mcp/` | MCP server (`fireman_mcp`). Own deps and Dockerfile. Not part of the Django app |
 
 Useful URLs: `/` home, `/jobs/upload/`, `/estimates/`, `/links/` (old `/qr/` redirects here), `/accounts/login/`, `/ping/` returns `pong`, `/admin/`.
 
@@ -33,7 +34,7 @@ User systemd units, from `~/.config/systemd/user/`:
 
 - `fireman-daphne` serves the site on `0.0.0.0:8085`. Logs: `logs/daphne.log`.
 - `fireman-celery` runs background impose, preflight, and send work.
-- `fireman-mcp` is the MCP process. It is a different repo: `/home/blackhawk/fireman-mcp`.
+- `fireman-mcp` is the MCP process. Its source is `mcp/` in this repo. The host unit still runs the old checkout at `/home/blackhawk/fireman-mcp` until it is switched over.
 
 Django holds imported code and templates until the process restarts. A template or Python change is not on `ember.bhm.li` until `systemctl --user restart fireman-daphne`. That restart interrupts the print UI for a few seconds and ships every uncommitted template in the checkout. Ask before restarting. `make service-restart` also restarts Celery. Do not restart Celery unless the work needs it.
 
@@ -45,7 +46,7 @@ Tests: `.venv/bin/pytest <path> --no-cov -q`. Lint: `.venv/bin/ruff check` on th
 
 Agents do not talk to CUPS. They talk to the PrintOps HTTP API, and the MCP server is the only supported door.
 
-The MCP package is `fireman_mcp` in `/home/blackhawk/fireman-mcp`. It binds `127.0.0.1:8766` only. This repo publishes it: `core/mcp_proxy.py` forwards `/mcp`, `/login`, `/authorize`, `/token`, `/register`, `/revoke`, and the OAuth `/.well-known/` paths to that port. Everything else stays in Django. Public URL: `https://ember.bhm.li/mcp`. Do not bind the MCP process on a public address. Set `MCP_PROXY_ENABLED=False` in Docker, where nothing listens on 8766.
+The MCP package is `fireman_mcp` in `mcp/` (its own `pyproject.toml`, `requirements.txt`, and `Dockerfile`; image `ghcr.io/cwhit-io/fireman-mcp`). It binds `127.0.0.1:8766` only. This repo publishes it: `core/mcp_proxy.py` forwards `/mcp`, `/login`, `/authorize`, `/token`, `/register`, `/revoke`, and the OAuth `/.well-known/` paths to that port. Everything else stays in Django. Public URL: `https://ember.bhm.li/mcp`. Do not bind the MCP process on a public address. In Docker, the `mcp` compose service runs only with `COMPOSE_PROFILES=mcp`; without it nothing listens on 8766, so set `MCP_PROXY_ENABLED=False`.
 
 Two logins:
 
