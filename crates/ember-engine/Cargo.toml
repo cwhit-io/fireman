@@ -1,0 +1,16 @@
+[package]
+name = "ember-engine"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone Rust rendering and PDF utility CLI for Fireman / Ember (strangler-fig Path B engine)."
+license = "MIT"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+resvg = "0.45"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+svg2pdf = "0.13"
+
+[dev-dependencies]
+tempfile = "3"

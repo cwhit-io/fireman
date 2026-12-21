@@ -190,8 +190,26 @@ services:
       web:
         condition: service_healthy
 
+  proxy:
+    image: caddy:2-alpine
+    profiles: ["proxy"]
+    restart: unless-stopped
+    ports:
+      - "${PROXY_BIND_ADDR:-127.0.0.1}:${PROXY_PORT:-8080}:80"
+    environment:
+      CADDY_SITE_ADDRESS: ${CADDY_SITE_ADDRESS:-:80}
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+
 volumes:
   postgres_data:
   celery_beat_state:
   cups_spool:
   mcp_data:
+  caddy_data:
+  caddy_config:

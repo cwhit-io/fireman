@@ -51,3 +51,40 @@ jobs:
           DATABASE_URL: sqlite:///db.sqlite3
           REDIS_URL: redis://localhost:6379/0
         run: pytest --cov=. --cov-report=term-missing
+
+  rust-engine:
+    name: Rust ember-engine (test & clippy)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: crates/ember-engine
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache Cargo registry & build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            crates/ember-engine/target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('crates/ember-engine/Cargo.toml', 'crates/ember-engine/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Format check
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --verbose

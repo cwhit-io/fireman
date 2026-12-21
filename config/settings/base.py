@@ -29,6 +29,9 @@ env = environ.Env(
     ASK_EMBER_ORCA_BOT_ID=(str, ""),
     ASK_EMBER_ORCA_CLI=(str, ""),
     ASK_EMBER_ORCA_MAILBOX=(str, ""),
+    # Optional path to standalone Rust ember-engine CLI binary (Path B feature flag).
+    # When empty, brand asset SVG->PNG/PDF downloads use cairosvg as before.
+    EMBER_ENGINE_BIN=(str, ""),
 )
 
 environ.Env.read_env(BASE_DIR / ".env")
@@ -56,6 +59,7 @@ ZIPLINE_TOKEN = env("ZIPLINE_TOKEN").strip()
 ASK_EMBER_ORCA_BOT_ID = env("ASK_EMBER_ORCA_BOT_ID").strip()
 ASK_EMBER_ORCA_CLI = env("ASK_EMBER_ORCA_CLI").strip()
 ASK_EMBER_ORCA_MAILBOX = env("ASK_EMBER_ORCA_MAILBOX").strip()
+EMBER_ENGINE_BIN = env("EMBER_ENGINE_BIN").strip()
 ASK_EMBER_ORCA_BOT_DIR = Path(
     env("ASK_EMBER_ORCA_BOT_DIR", default="").strip()
     or Path.home() / ".orca" / "bots" / "ember"
@@ -293,9 +297,13 @@ CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = TIME_ZONE
 # Tune worker for heavy PDF tasks on modest hosts (avoid backlog + bound RSS).
 # All task callers are fire-and-forget DB updaters (no AsyncResult/.get() reads).
-CELERY_WORKER_PREFETCH_MULTIPLIER = env.int("CELERY_WORKER_PREFETCH_MULTIPLIER", default=1)
+CELERY_WORKER_PREFETCH_MULTIPLIER = env.int(
+    "CELERY_WORKER_PREFETCH_MULTIPLIER", default=1
+)
 CELERY_WORKER_CONCURRENCY = env.int("CELERY_WORKER_CONCURRENCY", default=2)
-CELERY_WORKER_MAX_TASKS_PER_CHILD = env.int("CELERY_WORKER_MAX_TASKS_PER_CHILD", default=30)
+CELERY_WORKER_MAX_TASKS_PER_CHILD = env.int(
+    "CELERY_WORKER_MAX_TASKS_PER_CHILD", default=30
+)
 # Note: Celery expects kilobytes here (512_000 KB ≈ 500 MB).
 CELERY_WORKER_MAX_MEMORY_PER_CHILD = env.int(
     "CELERY_WORKER_MAX_MEMORY_PER_CHILD", default=512_000

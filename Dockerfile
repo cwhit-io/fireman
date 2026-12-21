@@ -47,9 +47,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
+# Fast Python package installer (uv)
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
 # Python dependencies
 COPY requirements.txt ./
-RUN pip install --upgrade pip && pip install -r requirements.txt
+RUN uv pip install --system --no-cache -r requirements.txt
 
 # Non-root runtime user matching host media permissions
 RUN groupadd -g "${APP_GID}" app \
