@@ -1,9 +1,16 @@
 import json
+import os
+import stat
+import sys
+import types
+from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 
+from .engine import EmberEngineError, render_svg_to_pdf, render_svg_to_png
 from .models import BrandAsset, BrandAssetCategory, BrandColor
 
 pytestmark = pytest.mark.django_db
@@ -162,3 +169,138 @@ class TestColorPreviewInDarkMode:
         assert 'class="ba-preview' in body
         assert f'id="ba-box-{asset.pk}"' in body
         assert 'data-variant="color"' in body
+
+
+def _write_fake_ember_engine(tmp_path: Path) -> Path:
+    """Create a tiny executable script speaking the ember-engine CLI contract."""
+    script = tmp_path / "fake-ember-engine"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import json, pathlib, sys\n"
+        "cmd = sys.argv[1]\n"
+        "args = sys.argv[2:]\n"
+        "in_path = pathlib.Path(args[args.index('--input') + 1])\n"
+        "out_path = pathlib.Path(args[args.index('--output') + 1])\n"
+        "raw = in_path.read_bytes()\n"
+        "if b'FAIL_ME' in raw:\n"
+        "    print(json.dumps({'ok': False, 'error': {'code': 'SVG_PARSE_ERROR', 'message': 'forced failure'}}), file=sys.stderr)\n"
+        "    sys.exit(1)\n"
+        "if cmd == 'svg2png':\n"
+        "    scale = args[args.index('--scale') + 1]\n"
+        "    out_path.write_bytes(b'\\x89PNG\\r\\n\\x1a\\nSCALE=' + scale.encode() + b':' + raw[:20])\n"
+        "    print(json.dumps({'ok': True, 'command': 'svg2png'}))\n"
+        "elif cmd == 'svg2pdf':\n"
+        "    out_path.write_bytes(b'%PDF-1.7\\n' + raw[:20])\n"
+        "    print(json.dumps({'ok': True, 'command': 'svg2pdf'}))\n"
+        "else:\n"
+        "    sys.exit(2)\n",
+        encoding="utf-8",
+    )
+    script.chmod(script.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return script
+
+
+def _compiled_rust_engine_bin() -> Path | None:
+    repo_root = Path(__file__).resolve().parent.parent.parent
+    for profile in ("release", "debug"):
+        candidate = (
+            repo_root / "crates" / "ember-engine" / "target" / profile / "ember-engine"
+        )
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+class TestEmberEngineShim:
+    def test_defaults_to_cairosvg_when_flag_unset(self, client, settings):
+        settings.EMBER_ENGINE_BIN = ""
+        calls: list[tuple[str, bytes, float | None]] = []
+
+        fake_cairo = types.ModuleType("cairosvg")
+
+        def fake_svg2png(*, bytestring, scale=1.0):
+            calls.append(("png", bytestring, scale))
+            return b"\x89PNG\r\n\x1a\nCAIRO"
+
+        def fake_svg2pdf(*, bytestring):
+            calls.append(("pdf", bytestring, None))
+            return b"%PDF-1.4\nCAIRO"
+
+        fake_cairo.svg2png = fake_svg2png
+        fake_cairo.svg2pdf = fake_svg2pdf
+
+        asset = _make_asset()
+        url = reverse("brand_assets:download", args=[asset.pk])
+
+        with patch.dict(sys.modules, {"cairosvg": fake_cairo}):
+            png_resp = client.get(url, {"format": "png", "variant": "color"})
+            pdf_resp = client.get(url, {"format": "pdf", "variant": "black"})
+
+        assert png_resp.status_code == 200
+        assert png_resp["Content-Type"] == "image/png"
+        assert png_resp.content == b"\x89PNG\r\n\x1a\nCAIRO"
+
+        assert pdf_resp.status_code == 200
+        assert pdf_resp["Content-Type"] == "application/pdf"
+        assert pdf_resp.content == b"%PDF-1.4\nCAIRO"
+
+        assert calls[0][0] == "png"
+        assert calls[0][2] == pytest.approx(3.125)
+        assert calls[1][0] == "pdf"
+        assert b"#000000" in calls[1][1]
+
+    def test_uses_ember_engine_subprocess_when_enabled(
+        self, client, settings, tmp_path
+    ):
+        fake_bin = _write_fake_ember_engine(tmp_path)
+        settings.EMBER_ENGINE_BIN = str(fake_bin)
+
+        asset = _make_asset()
+        url = reverse("brand_assets:download", args=[asset.pk])
+
+        png_resp = client.get(url, {"format": "png", "variant": "white"})
+        assert png_resp.status_code == 200
+        assert png_resp["Content-Type"] == "image/png"
+        assert png_resp.content.startswith(b"\x89PNG\r\n\x1a\nSCALE=3.125:")
+
+        pdf_resp = client.get(url, {"format": "pdf", "variant": "color"})
+        assert pdf_resp.status_code == 200
+        assert pdf_resp["Content-Type"] == "application/pdf"
+        assert pdf_resp.content.startswith(b"%PDF-1.7\n")
+
+    def test_parses_structured_json_error_from_engine(self, settings, tmp_path):
+        fake_bin = _write_fake_ember_engine(tmp_path)
+        settings.EMBER_ENGINE_BIN = str(fake_bin)
+
+        with pytest.raises(EmberEngineError) as exc_info:
+            render_svg_to_png(b"<svg>FAIL_ME</svg>", scale=2.0)
+
+        assert exc_info.value.code == "SVG_PARSE_ERROR"
+        assert "forced failure" in str(exc_info.value)
+
+    def test_missing_engine_binary_raises_clear_error(self, settings):
+        settings.EMBER_ENGINE_BIN = "/nonexistent/path/to/ember-engine"
+
+        with pytest.raises(EmberEngineError) as exc_info:
+            render_svg_to_pdf(SVG)
+
+        assert exc_info.value.code == "ENGINE_NOT_FOUND"
+
+    def test_real_compiled_rust_engine_if_present(self, client, settings):
+        engine_bin = _compiled_rust_engine_bin()
+        if engine_bin is None:
+            pytest.skip("compiled crates/ember-engine binary not present")
+
+        settings.EMBER_ENGINE_BIN = str(engine_bin)
+        asset = _make_asset()
+        url = reverse("brand_assets:download", args=[asset.pk])
+
+        png_resp = client.get(url, {"format": "png", "variant": "color"})
+        assert png_resp.status_code == 200
+        assert png_resp["Content-Type"] == "image/png"
+        assert png_resp.content.startswith(b"\x89PNG\r\n\x1a\n")
+
+        pdf_resp = client.get(url, {"format": "pdf", "variant": "black"})
+        assert pdf_resp.status_code == 200
+        assert pdf_resp["Content-Type"] == "application/pdf"
+        assert pdf_resp.content.startswith(b"%PDF-")

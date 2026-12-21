@@ -1,0 +1,602 @@
+use serde::Serialize;
+use std::env;
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Structured error returned by all `ember-engine` operations.
+#[derive(Debug, Clone, Serialize)]
+pub struct EngineError {
+    pub code: &'static str,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<serde_json::Value>,
+}
+
+impl EngineError {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            details: None,
+        }
+    }
+
+    pub fn with_details(
+        code: &'static str,
+        message: impl Into<String>,
+        details: serde_json::Value,
+    ) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            details: Some(details),
+        }
+    }
+}
+
+impl fmt::Display for EngineError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.code, self.message)
+    }
+}
+
+impl std::error::Error for EngineError {}
+
+#[derive(Debug, Serialize)]
+pub struct ErrorEnvelope {
+    pub ok: bool,
+    pub error: EngineError,
+}
+
+impl ErrorEnvelope {
+    pub fn from_error(error: EngineError) -> Self {
+        Self { ok: false, error }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct Svg2PngOutput {
+    pub ok: bool,
+    pub command: &'static str,
+    pub input: String,
+    pub output: String,
+    pub width: u32,
+    pub height: u32,
+    pub scale: f32,
+    pub bytes: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Svg2PdfOutput {
+    pub ok: bool,
+    pub command: &'static str,
+    pub input: String,
+    pub output: String,
+    pub width_pt: f32,
+    pub height_pt: f32,
+    pub bytes: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct QpdfResult {
+    pub ok: bool,
+    pub command: &'static str,
+    pub input: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    pub exit_code: i32,
+    pub has_warnings: bool,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ToolStatus {
+    pub available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ToolsReport {
+    pub qpdf: ToolStatus,
+    pub typst: ToolStatus,
+    pub pdfium: ToolStatus,
+}
+
+#[derive(Debug, Serialize)]
+pub struct HealthOutput {
+    pub ok: bool,
+    pub command: &'static str,
+    pub version: &'static str,
+    pub compiled_features: Vec<&'static str>,
+    pub tools: ToolsReport,
+}
+
+/// Render an SVG file to a PNG using `resvg` + `tiny-skia`.
+///
+/// No `libcairo2` or `fontconfig` shared library is required at runtime.
+/// `usvg`'s pure-Rust `fontdb` loads any installed system fonts so `<text>`
+/// elements render when fonts are present; path-only SVGs need no fonts.
+pub fn svg_to_png(input: &Path, output: &Path, scale: f32) -> Result<Svg2PngOutput, EngineError> {
+    if !scale.is_finite() || scale <= 0.0 || scale > 64.0 {
+        return Err(EngineError::new(
+            "INVALID_SCALE",
+            format!("scale must be a finite number in (0, 64], got {scale}"),
+        ));
+    }
+
+    let svg_data = fs::read(input).map_err(|err| {
+        EngineError::new(
+            "IO_READ_ERROR",
+            format!("failed to read SVG input '{}': {err}", input.display()),
+        )
+    })?;
+
+    let mut options = resvg::usvg::Options::default();
+    options.fontdb_mut().load_system_fonts();
+
+    let tree = resvg::usvg::Tree::from_data(&svg_data, &options).map_err(|err| {
+        EngineError::new(
+            "SVG_PARSE_ERROR",
+            format!("failed to parse SVG '{}': {err}", input.display()),
+        )
+    })?;
+
+    let size = tree.size();
+    let width = ((size.width() * scale).ceil() as u32).max(1);
+    let height = ((size.height() * scale).ceil() as u32).max(1);
+
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height).ok_or_else(|| {
+        EngineError::new(
+            "PIXMAP_ALLOC_ERROR",
+            format!("failed to allocate pixmap of size {width}x{height}"),
+        )
+    })?;
+
+    let transform = resvg::tiny_skia::Transform::from_scale(scale, scale);
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+
+    let png_bytes = pixmap.encode_png().map_err(|err| {
+        EngineError::new("PNG_ENCODE_ERROR", format!("failed to encode PNG: {err}"))
+    })?;
+
+    write_output_file(output, &png_bytes)?;
+
+    Ok(Svg2PngOutput {
+        ok: true,
+        command: "svg2png",
+        input: input.display().to_string(),
+        output: output.display().to_string(),
+        width,
+        height,
+        scale,
+        bytes: png_bytes.len(),
+    })
+}
+
+/// Convert an SVG file to a standalone vector PDF using `svg2pdf`.
+pub fn svg_to_pdf(input: &Path, output: &Path) -> Result<Svg2PdfOutput, EngineError> {
+    let svg_data = fs::read(input).map_err(|err| {
+        EngineError::new(
+            "IO_READ_ERROR",
+            format!("failed to read SVG input '{}': {err}", input.display()),
+        )
+    })?;
+
+    let mut options = svg2pdf::usvg::Options::default();
+    options.fontdb_mut().load_system_fonts();
+
+    let tree = svg2pdf::usvg::Tree::from_data(&svg_data, &options).map_err(|err| {
+        EngineError::new(
+            "SVG_PARSE_ERROR",
+            format!("failed to parse SVG '{}': {err}", input.display()),
+        )
+    })?;
+
+    let size = tree.size();
+    let pdf_bytes = svg2pdf::to_pdf(
+        &tree,
+        svg2pdf::ConversionOptions::default(),
+        svg2pdf::PageOptions::default(),
+    )
+    .map_err(|err| {
+        EngineError::new(
+            "SVG2PDF_ERROR",
+            format!("failed to convert SVG to PDF: {err}"),
+        )
+    })?;
+
+    write_output_file(output, &pdf_bytes)?;
+
+    Ok(Svg2PdfOutput {
+        ok: true,
+        command: "svg2pdf",
+        input: input.display().to_string(),
+        output: output.display().to_string(),
+        width_pt: size.width(),
+        height_pt: size.height(),
+        bytes: pdf_bytes.len(),
+    })
+}
+
+/// Run `qpdf --check <input>` using the configured `qpdf` binary.
+pub fn qpdf_check(input: &Path, qpdf_bin: &str) -> Result<QpdfResult, EngineError> {
+    if !input.exists() {
+        return Err(EngineError::new(
+            "IO_READ_ERROR",
+            format!("PDF input '{}' does not exist", input.display()),
+        ));
+    }
+
+    let output = Command::new(qpdf_bin)
+        .arg("--check")
+        .arg(input)
+        .output()
+        .map_err(|err| map_tool_spawn_error("qpdf", qpdf_bin, err))?;
+
+    let exit_code = output.status.code().unwrap_or(-1);
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+
+    // qpdf exit codes: 0 = no errors/warnings, 3 = succeeded with warnings, 2 = errors.
+    if exit_code == 0 || exit_code == 3 {
+        Ok(QpdfResult {
+            ok: true,
+            command: "qpdf-check",
+            input: input.display().to_string(),
+            output: None,
+            exit_code,
+            has_warnings: exit_code == 3,
+            stdout,
+            stderr,
+        })
+    } else {
+        Err(EngineError::with_details(
+            "QPDF_CHECK_FAILED",
+            format!("qpdf --check failed with exit code {exit_code}"),
+            serde_json::json!({
+                "exit_code": exit_code,
+                "stdout": stdout,
+                "stderr": stderr,
+            }),
+        ))
+    }
+}
+
+/// Thin file-path + JSON passthrough wrapper around `qpdf` for repair/linearization.
+pub fn qpdf_passthrough(
+    input: &Path,
+    output: &Path,
+    linearize: bool,
+    qpdf_bin: &str,
+) -> Result<QpdfResult, EngineError> {
+    if !input.exists() {
+        return Err(EngineError::new(
+            "IO_READ_ERROR",
+            format!("PDF input '{}' does not exist", input.display()),
+        ));
+    }
+
+    let mut cmd = Command::new(qpdf_bin);
+    if linearize {
+        cmd.arg("--linearize");
+    }
+    cmd.arg(input).arg(output);
+
+    let result = cmd
+        .output()
+        .map_err(|err| map_tool_spawn_error("qpdf", qpdf_bin, err))?;
+
+    let exit_code = result.status.code().unwrap_or(-1);
+    let stdout = String::from_utf8_lossy(&result.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&result.stderr).trim().to_string();
+
+    if exit_code == 0 || exit_code == 3 {
+        Ok(QpdfResult {
+            ok: true,
+            command: "qpdf",
+            input: input.display().to_string(),
+            output: Some(output.display().to_string()),
+            exit_code,
+            has_warnings: exit_code == 3,
+            stdout,
+            stderr,
+        })
+    } else {
+        Err(EngineError::with_details(
+            "QPDF_FAILED",
+            format!("qpdf failed with exit code {exit_code}"),
+            serde_json::json!({
+                "exit_code": exit_code,
+                "stdout": stdout,
+                "stderr": stderr,
+            }),
+        ))
+    }
+}
+
+/// Collect compiled feature flags and external runtime tool availability.
+pub fn health_report() -> HealthOutput {
+    let qpdf_bin = env::var("EMBER_QPDF_BIN").unwrap_or_else(|_| "qpdf".to_string());
+    let typst_bin = env::var("EMBER_TYPST_BIN").unwrap_or_else(|_| "typst".to_string());
+
+    HealthOutput {
+        ok: true,
+        command: "health",
+        version: env!("CARGO_PKG_VERSION"),
+        compiled_features: vec!["svg2png", "svg2pdf", "qpdf-wrapper", "health"],
+        tools: ToolsReport {
+            qpdf: probe_cli_tool(&qpdf_bin, "--version"),
+            typst: probe_cli_tool(&typst_bin, "--version"),
+            pdfium: probe_pdfium_library(),
+        },
+    }
+}
+
+fn write_output_file(output: &Path, bytes: &[u8]) -> Result<(), EngineError> {
+    match output.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => {
+            fs::create_dir_all(parent).map_err(|err| {
+                EngineError::new(
+                    "IO_WRITE_ERROR",
+                    format!(
+                        "failed to create output directory '{}': {err}",
+                        parent.display()
+                    ),
+                )
+            })?;
+        }
+        _ => {}
+    }
+
+    fs::write(output, bytes).map_err(|err| {
+        EngineError::new(
+            "IO_WRITE_ERROR",
+            format!("failed to write output '{}': {err}", output.display()),
+        )
+    })
+}
+
+fn map_tool_spawn_error(tool: &str, bin: &str, err: io::Error) -> EngineError {
+    if err.kind() == io::ErrorKind::NotFound {
+        EngineError::new(
+            "TOOL_NOT_FOUND",
+            format!(
+                "{tool} binary '{bin}' was not found on PATH (install {tool} or set EMBER_{}_BIN)",
+                tool.to_uppercase()
+            ),
+        )
+    } else {
+        EngineError::new(
+            "TOOL_EXEC_ERROR",
+            format!("failed to execute {tool} ('{bin}'): {err}"),
+        )
+    }
+}
+
+fn probe_cli_tool(bin: &str, version_arg: &str) -> ToolStatus {
+    let resolved = find_in_path(bin);
+    let Some(path) = resolved else {
+        return ToolStatus {
+            available: false,
+            path: None,
+            version: None,
+            note: Some(format!("{bin} not found on PATH")),
+        };
+    };
+
+    let version = Command::new(&path)
+        .arg(version_arg)
+        .output()
+        .ok()
+        .and_then(|out| {
+            let text = String::from_utf8_lossy(&out.stdout);
+            text.lines().next().map(|line| line.trim().to_string())
+        })
+        .filter(|line| !line.is_empty());
+
+    ToolStatus {
+        available: true,
+        path: Some(path.display().to_string()),
+        version,
+        note: None,
+    }
+}
+
+fn probe_pdfium_library() -> ToolStatus {
+    if let Ok(explicit) = env::var("EMBER_PDFIUM_LIB") {
+        let p = PathBuf::from(&explicit);
+        if p.is_file() {
+            return ToolStatus {
+                available: true,
+                path: Some(p.display().to_string()),
+                version: None,
+                note: Some("detected via EMBER_PDFIUM_LIB".to_string()),
+            };
+        }
+        return ToolStatus {
+            available: false,
+            path: Some(explicit),
+            version: None,
+            note: Some("EMBER_PDFIUM_LIB is set but file does not exist".to_string()),
+        };
+    }
+
+    let candidates = [
+        "/usr/local/lib/libpdfium.so",
+        "/usr/lib/libpdfium.so",
+        "/usr/lib/x86_64-linux-gnu/libpdfium.so",
+        "/usr/lib/aarch64-linux-gnu/libpdfium.so",
+        "/opt/pdfium/lib/libpdfium.so",
+    ];
+    for candidate in candidates {
+        let path = Path::new(candidate);
+        if path.is_file() {
+            return ToolStatus {
+                available: true,
+                path: Some(candidate.to_string()),
+                version: None,
+                note: None,
+            };
+        }
+    }
+
+    ToolStatus {
+        available: false,
+        path: None,
+        version: None,
+        note: Some(
+            "libpdfium shared library not detected (set EMBER_PDFIUM_LIB when Step 2 thumbnail renderer is enabled)"
+                .to_string(),
+        ),
+    }
+}
+
+fn find_in_path(bin: &str) -> Option<PathBuf> {
+    let candidate = Path::new(bin);
+    if candidate.components().count() > 1 {
+        return candidate.is_file().then(|| candidate.to_path_buf());
+    }
+
+    let paths = env::var_os("PATH")?;
+    for dir in env::split_paths(&paths) {
+        let full = dir.join(bin);
+        if full.is_file() {
+            return Some(full);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    const SAMPLE_SVG: &[u8] = include_bytes!("../tests/fixtures/ember_mark.svg");
+
+    #[test]
+    fn svg_to_png_produces_valid_scaled_png() {
+        let dir = tempdir().expect("tempdir");
+        let input = dir.path().join("logo.svg");
+        let output = dir.path().join("logo.png");
+        fs::write(&input, SAMPLE_SVG).expect("write svg");
+
+        let res = svg_to_png(&input, &output, 3.125).expect("svg_to_png should succeed");
+        assert!(res.ok);
+        assert_eq!(res.command, "svg2png");
+        // Sample SVG is 120x60 -> ceil(120 * 3.125) = 375, ceil(60 * 3.125) = 188
+        assert_eq!(res.width, 375);
+        assert_eq!(res.height, 188);
+
+        let png = fs::read(&output).expect("read png");
+        assert!(png.len() > 24);
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+
+        // Verify IHDR dimensions match reported width/height
+        let ihdr_w = u32::from_be_bytes([png[16], png[17], png[18], png[19]]);
+        let ihdr_h = u32::from_be_bytes([png[20], png[21], png[22], png[23]]);
+        assert_eq!(ihdr_w, res.width);
+        assert_eq!(ihdr_h, res.height);
+    }
+
+    #[test]
+    fn svg_to_png_handles_django_variant_style_override() {
+        let dir = tempdir().expect("tempdir");
+        let input = dir.path().join("white.svg");
+        let output = dir.path().join("white.png");
+
+        // Matches apps/brand_assets/views.py _apply_svg_variant injection
+        let svg_text = String::from_utf8_lossy(SAMPLE_SVG);
+        let style = concat!(
+            r#"<style type="text/css">"#,
+            r#"* { fill: #ffffff !important; stroke: #ffffff !important; }"#,
+            r#" *[fill="none"] { fill: none !important; }"#,
+            r#" *[stroke="none"] { stroke: none !important; }"#,
+            r#"</style>"#
+        );
+        let recolored = svg_text.replacen('>', &format!(">{style}"), 1);
+        fs::write(&input, recolored.as_bytes()).expect("write recolored svg");
+
+        let res = svg_to_png(&input, &output, 2.0).expect("recolored svg_to_png should succeed");
+        assert_eq!(res.width, 240);
+        assert_eq!(res.height, 120);
+        assert!(fs::read(&output).expect("read png").starts_with(b"\x89PNG"));
+    }
+
+    #[test]
+    fn svg_to_pdf_produces_valid_pdf_header() {
+        let dir = tempdir().expect("tempdir");
+        let input = dir.path().join("logo.svg");
+        let output = dir.path().join("logo.pdf");
+        fs::write(&input, SAMPLE_SVG).expect("write svg");
+
+        let res = svg_to_pdf(&input, &output).expect("svg_to_pdf should succeed");
+        assert!(res.ok);
+        assert_eq!(res.command, "svg2pdf");
+        assert!(res.bytes > 0);
+
+        let pdf = fs::read(&output).expect("read pdf");
+        assert!(pdf.starts_with(b"%PDF-"));
+    }
+
+    #[test]
+    fn invalid_svg_returns_structured_parse_error() {
+        let dir = tempdir().expect("tempdir");
+        let input = dir.path().join("bad.svg");
+        let output = dir.path().join("bad.png");
+        fs::write(&input, b"not valid xml at all <<<<").expect("write bad svg");
+
+        let err = svg_to_png(&input, &output, 1.0).expect_err("bad svg should fail");
+        assert_eq!(err.code, "SVG_PARSE_ERROR");
+
+        let json = serde_json::to_value(ErrorEnvelope::from_error(err)).expect("serialize error");
+        assert_eq!(json["ok"], false);
+        assert_eq!(json["error"]["code"], "SVG_PARSE_ERROR");
+    }
+
+    #[test]
+    fn invalid_scale_returns_error() {
+        let dir = tempdir().expect("tempdir");
+        let input = dir.path().join("logo.svg");
+        let output = dir.path().join("logo.png");
+        fs::write(&input, SAMPLE_SVG).expect("write svg");
+
+        let err = svg_to_png(&input, &output, 0.0).expect_err("zero scale should fail");
+        assert_eq!(err.code, "INVALID_SCALE");
+
+        let err_neg = svg_to_png(&input, &output, -2.0).expect_err("negative scale should fail");
+        assert_eq!(err_neg.code, "INVALID_SCALE");
+    }
+
+    #[test]
+    fn qpdf_check_reports_missing_tool_cleanly() {
+        let dir = tempdir().expect("tempdir");
+        let input = dir.path().join("sample.pdf");
+        fs::write(&input, b"%PDF-1.4\n%%EOF\n").expect("write dummy pdf");
+
+        let err = qpdf_check(&input, "__nonexistent_qpdf_binary__")
+            .expect_err("missing qpdf binary should return structured error");
+        assert_eq!(err.code, "TOOL_NOT_FOUND");
+    }
+
+    #[test]
+    fn health_report_serializes_expected_fields() {
+        let report = health_report();
+        let json = serde_json::to_value(&report).expect("serialize health");
+        assert_eq!(json["ok"], true);
+        assert_eq!(json["command"], "health");
+        assert!(json["compiled_features"].is_array());
+        assert!(json["tools"]["qpdf"]["available"].is_boolean());
+        assert!(json["tools"]["typst"]["available"].is_boolean());
+        assert!(json["tools"]["pdfium"]["available"].is_boolean());
+    }
+}

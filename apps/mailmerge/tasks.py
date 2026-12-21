@@ -1,10 +1,17 @@
-import io
 import logging
+import os
+import tempfile
+from pathlib import Path
 
 from celery import shared_task
-from django.core.files.base import ContentFile
+from django.conf import settings
+from django.core.files import File
 
 logger = logging.getLogger(__name__)
+
+
+def _media_tmp_dir() -> str | None:
+    return str(settings.MEDIA_ROOT) if Path(settings.MEDIA_ROOT).is_dir() else None
 
 
 @shared_task
@@ -82,8 +89,14 @@ def process_mail_merge_task(job_id: str) -> None:
         if not records:
             raise ValueError("CSV file contains no address records.")
 
-        with job.artwork_file.open("rb") as art_fh:
-            artwork_bytes = art_fh.read()
+        try:
+            from .services import generate_mailmerge_thumbnail
+
+            generate_mailmerge_thumbnail(job)
+        except Exception:
+            logger.exception(
+                "Thumbnail generation failed for mail-merge job %s", job.pk
+            )
 
         # Resolve address block position from site-wide config
         addr_x_in = (
@@ -96,7 +109,6 @@ def process_mail_merge_task(job_id: str) -> None:
         safe_name = job.name or f"mailmerge_{job.pk}"
 
         # ── 1. Artwork gang-up ─────────────────────────────────────────────
-        # Use impose_template sheet dimensions if available; otherwise 12×18"
         card_w = float(job.card_width) if job.card_width else None
         card_h = float(job.card_height) if job.card_height else None
 
@@ -116,73 +128,83 @@ def process_mail_merge_task(job_id: str) -> None:
         job.gangup_cols = cols
         job.gangup_rows = rows
 
-        gangup_buf = io.BytesIO()
-        if job.impose_template:
-            from apps.impose.services import impose_from_template
+        gangup_tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                suffix=".pdf",
+                prefix="ember-mm-gangup-",
+                dir=_media_tmp_dir(),
+                delete=False,
+            ) as gangup_tmp:
+                gangup_tmp_path = gangup_tmp.name
+                with job.artwork_file.open("rb") as art_fh:
+                    if job.impose_template:
+                        from apps.impose.services import impose_from_template
 
-            barcode_value = None
-            barcode_x = None
-            barcode_y = None
-            barcode_width = None
-            barcode_height = None
-            if job.impose_template.cutter_program:
-                cutter_prog = job.impose_template.cutter_program
-                barcode_value = cutter_prog.duplo_code or None
-                barcode_x = (
-                    float(cutter_prog.barcode_x)
-                    if cutter_prog.barcode_x is not None
-                    else None
+                        barcode_value = None
+                        barcode_x = None
+                        barcode_y = None
+                        barcode_width = None
+                        barcode_height = None
+                        if job.impose_template.cutter_program:
+                            cutter_prog = job.impose_template.cutter_program
+                            barcode_value = cutter_prog.duplo_code or None
+                            barcode_x = (
+                                float(cutter_prog.barcode_x)
+                                if cutter_prog.barcode_x is not None
+                                else None
+                            )
+                            barcode_y = (
+                                float(cutter_prog.barcode_y)
+                                if cutter_prog.barcode_y is not None
+                                else None
+                            )
+                            barcode_width = float(cutter_prog.barcode_width)
+                            barcode_height = float(cutter_prog.barcode_height)
+
+                        impose_from_template(
+                            job.impose_template,
+                            art_fh,
+                            gangup_tmp,
+                            pages_are_unique=True,
+                            is_double_sided=True,
+                            barcode_value=barcode_value,
+                            barcode_x=barcode_x,
+                            barcode_y=barcode_y,
+                            barcode_width=barcode_width,
+                            barcode_height=barcode_height,
+                        )
+                    else:
+                        build_artwork_gangup(
+                            art_fh,
+                            cols,
+                            rows,
+                            sheet_w,
+                            sheet_h,
+                            gangup_tmp,
+                        )
+
+            if job.gangup_file and job.gangup_file.name:
+                try:
+                    job.gangup_file.delete(save=False)
+                except Exception:
+                    pass
+            with open(gangup_tmp_path, "rb") as fh_save:
+                job.gangup_file.save(
+                    f"{safe_name}_gangup.pdf", File(fh_save), save=False
                 )
-                barcode_y = (
-                    float(cutter_prog.barcode_y)
-                    if cutter_prog.barcode_y is not None
-                    else None
-                )
-                barcode_width = float(cutter_prog.barcode_width)
-                barcode_height = float(cutter_prog.barcode_height)
-
-            impose_from_template(
-                job.impose_template,
-                io.BytesIO(artwork_bytes),
-                gangup_buf,
-                pages_are_unique=True,
-                is_double_sided=True,
-                barcode_value=barcode_value,
-                barcode_x=barcode_x,
-                barcode_y=barcode_y,
-                barcode_width=barcode_width,
-                barcode_height=barcode_height,
-            )
-        else:
-            build_artwork_gangup(
-                io.BytesIO(artwork_bytes),
-                cols,
-                rows,
-                sheet_w,
-                sheet_h,
-                gangup_buf,
-            )
-
-        gangup_buf.seek(0)
-
-        if job.gangup_file and job.gangup_file.name:
-            try:
-                job.gangup_file.delete(save=False)
-            except Exception:
-                pass
-        job.gangup_file.save(
-            f"{safe_name}_gangup.pdf", ContentFile(gangup_buf.read()), save=False
-        )
+        finally:
+            if gangup_tmp_path:
+                try:
+                    os.unlink(gangup_tmp_path)
+                except OSError:
+                    pass
 
         # ── 2. Address step-and-repeat PDF ────────────────────────────────
-        # X values are stored as "from right"; convert to PDF left-edge points.
         eff_card_w = card_w or 432.0
         addr_x_pt = (eff_card_w - addr_x_in * 72.0) if addr_x_in is not None else None
         addr_y_pt = addr_y_in * 72.0 if addr_y_in is not None else None
 
-        # When the job uses an impose template, derive the same cell layout
-        # (margins + bleed) that impose_from_template used for the gangup so
-        # that address blocks land exactly on top of the correct card cells.
         addr_margin_left = 0.0
         addr_margin_right = 0.0
         addr_margin_top = 0.0
@@ -198,49 +220,65 @@ def process_mail_merge_task(job_id: str) -> None:
             addr_margin_bottom = layout["margin_bottom"]
             addr_bleed = layout["bleed"]
 
-        addr_buf = io.BytesIO()
-        build_address_steprepeat(
-            records,
-            card_w or 432.0,
-            card_h or 288.0,
-            cols,
-            rows,
-            sheet_w,
-            sheet_h,
-            addr_x_pt,
-            addr_y_pt,
-            addr_buf,
-            font_name=cfg_font_name,
-            font_size=cfg_font_size,
-            line_height=cfg_line_height,
-            fields=cfg_fields,
-            barcode_font_size=cfg_barcode_font_size,
-            barcode_x=(eff_card_w - cfg_barcode_x_in * 72.0)
-            if cfg_barcode_x_in is not None
-            else None,
-            barcode_y=cfg_barcode_y_in * 72.0 if cfg_barcode_y_in is not None else None,
-            tray_x=(eff_card_w - cfg_tray_x_in * 72.0)
-            if cfg_tray_x_in is not None
-            else None,
-            tray_y=cfg_tray_y_in * 72.0 if cfg_tray_y_in is not None else None,
-            tray_font_size=cfg_tray_font_size,
-            address_template=cfg_address_template,
-            margin_left=addr_margin_left,
-            margin_right=addr_margin_right,
-            margin_top=addr_margin_top,
-            margin_bottom=addr_margin_bottom,
-            bleed=addr_bleed,
-        )
-        addr_buf.seek(0)
+        addr_tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                suffix=".pdf",
+                prefix="ember-mm-addr-",
+                dir=_media_tmp_dir(),
+                delete=False,
+            ) as addr_tmp:
+                addr_tmp_path = addr_tmp.name
+                build_address_steprepeat(
+                    records,
+                    card_w or 432.0,
+                    card_h or 288.0,
+                    cols,
+                    rows,
+                    sheet_w,
+                    sheet_h,
+                    addr_x_pt,
+                    addr_y_pt,
+                    addr_tmp,
+                    font_name=cfg_font_name,
+                    font_size=cfg_font_size,
+                    line_height=cfg_line_height,
+                    fields=cfg_fields,
+                    barcode_font_size=cfg_barcode_font_size,
+                    barcode_x=(eff_card_w - cfg_barcode_x_in * 72.0)
+                    if cfg_barcode_x_in is not None
+                    else None,
+                    barcode_y=cfg_barcode_y_in * 72.0
+                    if cfg_barcode_y_in is not None
+                    else None,
+                    tray_x=(eff_card_w - cfg_tray_x_in * 72.0)
+                    if cfg_tray_x_in is not None
+                    else None,
+                    tray_y=cfg_tray_y_in * 72.0 if cfg_tray_y_in is not None else None,
+                    tray_font_size=cfg_tray_font_size,
+                    address_template=cfg_address_template,
+                    margin_left=addr_margin_left,
+                    margin_right=addr_margin_right,
+                    margin_top=addr_margin_top,
+                    margin_bottom=addr_margin_bottom,
+                    bleed=addr_bleed,
+                )
 
-        if job.address_pdf_file and job.address_pdf_file.name:
-            try:
-                job.address_pdf_file.delete(save=False)
-            except Exception:
-                pass
-        job.address_pdf_file.save(
-            f"{safe_name}_addresses.pdf", ContentFile(addr_buf.read()), save=False
-        )
+            if job.address_pdf_file and job.address_pdf_file.name:
+                try:
+                    job.address_pdf_file.delete(save=False)
+                except Exception:
+                    pass
+            with open(addr_tmp_path, "rb") as fh_save:
+                job.address_pdf_file.save(
+                    f"{safe_name}_addresses.pdf", File(fh_save), save=False
+                )
+        finally:
+            if addr_tmp_path:
+                try:
+                    os.unlink(addr_tmp_path)
+                except OSError:
+                    pass
 
         job.status = MailMergeJob.Status.DONE
         job.save(
@@ -282,9 +320,6 @@ def generate_merged_pdf_task(job_id: str) -> None:
 
         if not records:
             raise ValueError("CSV file contains no address records.")
-
-        with job.artwork_file.open("rb") as art_fh:
-            artwork_bytes = art_fh.read()
 
         # Load site-wide address block config
         from .models import AddressBlockConfig
@@ -330,37 +365,52 @@ def generate_merged_pdf_task(job_id: str) -> None:
         )
         cfg_address_template_merged = addr_config.address_template or None
 
-        output_buf = io.BytesIO()
-        merge_postcards(
-            io.BytesIO(artwork_bytes),
-            records,
-            output_buf,
-            merge_page=job.merge_page or 1,
-            addr_x_in=addr_x_in,
-            addr_y_in=addr_y_in,
-            font_name=cfg_font_name,
-            font_size=cfg_font_size,
-            line_height=cfg_line_height,
-            fields=cfg_fields,
-            barcode_font_size=cfg_barcode_font_size,
-            barcode_x_in=cfg_barcode_x_in,
-            barcode_y_in=cfg_barcode_y_in,
-            tray_x_in=cfg_tray_x_in,
-            tray_y_in=cfg_tray_y_in,
-            tray_font_size=cfg_tray_font_size,
-            address_template=cfg_address_template_merged,
-        )
-        output_buf.seek(0)
-        safe_name = job.name or f"mailmerge_{job.pk}"
+        tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                suffix=".pdf",
+                prefix="ember-mm-merged-",
+                dir=_media_tmp_dir(),
+                delete=False,
+            ) as out_tmp:
+                tmp_path = out_tmp.name
+                with job.artwork_file.open("rb") as art_fh:
+                    merge_postcards(
+                        art_fh,
+                        records,
+                        out_tmp,
+                        merge_page=job.merge_page or 1,
+                        addr_x_in=addr_x_in,
+                        addr_y_in=addr_y_in,
+                        font_name=cfg_font_name,
+                        font_size=cfg_font_size,
+                        line_height=cfg_line_height,
+                        fields=cfg_fields,
+                        barcode_font_size=cfg_barcode_font_size,
+                        barcode_x_in=cfg_barcode_x_in,
+                        barcode_y_in=cfg_barcode_y_in,
+                        tray_x_in=cfg_tray_x_in,
+                        tray_y_in=cfg_tray_y_in,
+                        tray_font_size=cfg_tray_font_size,
+                        address_template=cfg_address_template_merged,
+                    )
+            safe_name = job.name or f"mailmerge_{job.pk}"
 
-        if job.output_file and job.output_file.name:
-            try:
-                job.output_file.delete(save=False)
-            except Exception:
-                pass
-        job.output_file.save(
-            f"{safe_name}_merged.pdf", ContentFile(output_buf.read()), save=False
-        )
-        job.save(update_fields=["output_file"])
+            if job.output_file and job.output_file.name:
+                try:
+                    job.output_file.delete(save=False)
+                except Exception:
+                    pass
+            with open(tmp_path, "rb") as fh_save:
+                job.output_file.save(
+                    f"{safe_name}_merged.pdf", File(fh_save), save=False
+                )
+            job.save(update_fields=["output_file"])
+        finally:
+            if tmp_path:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
     except Exception:
         logger.exception("Merged PDF generation failed for job %s", job_id)

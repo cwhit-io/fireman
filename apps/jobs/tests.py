@@ -602,7 +602,6 @@ class TestJobApplyTemplateView:
         monkeypatch.setattr(
             "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
         )
-        monkeypatch.setattr("apps.jobs.views.run_preflight_for_job", lambda job: None)
         from apps.impose.models import ImpositionTemplate
 
         tmpl = ImpositionTemplate.objects.create(
@@ -630,7 +629,6 @@ class TestJobApplyTemplateView:
         monkeypatch.setattr(
             "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
         )
-        monkeypatch.setattr("apps.jobs.views.run_preflight_for_job", lambda job: None)
         from apps.impose.models import ImpositionTemplate
 
         tmpl = ImpositionTemplate.objects.create(
@@ -660,7 +658,6 @@ class TestJobApplyTemplateView:
         monkeypatch.setattr(
             "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
         )
-        monkeypatch.setattr("apps.jobs.views.run_preflight_for_job", lambda job: None)
         from apps.impose.models import ImpositionTemplate
 
         tmpl = ImpositionTemplate.objects.create(

@@ -57,3 +57,7 @@ celerybeat.pid
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Rust
+crates/*/target/
+target/

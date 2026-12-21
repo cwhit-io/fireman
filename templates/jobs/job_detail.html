@@ -75,6 +75,17 @@
   </div>
   {% endif %}
   
+  {% if job.status == 'pending' or job.status == 'processing' %}
+  <div class="alert alert-soft alert-info shadow-sm mb-6"
+       hx-get="{{ request.path }}"
+       hx-trigger="every 2s"
+       hx-target="#main-content"
+       hx-select="#main-content > *"
+       hx-swap="innerHTML">
+    <span class="loading loading-spinner loading-sm"></span>
+    <span>Running preflight and imposing your PDF… this page will update automatically.</span>
+  </div>
+  {% endif %}
   {% if job.imposed_file %}
   <div class="card card-bordered shadow mb-6 overflow-hidden">
 

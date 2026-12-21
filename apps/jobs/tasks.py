@@ -1,9 +1,6 @@
-import io
 import logging
-from pathlib import Path
 
 from celery import shared_task
-from django.core.files.base import ContentFile
 
 logger = logging.getLogger(__name__)
 
@@ -30,20 +27,26 @@ def process_job_task(job_id: str) -> None:
     Upload  →  Preflight  →  Impose (Using Template Settings)  →  Send to Printer
 
     This task handles:
-    1. Extract PDF metadata (page count / size)
-    2. Impose the PDF using the template's settings (layout, barcode, sheet size)
+    1. Run preflight (when not already run) and extract PDF metadata
+    2. Generate thumbnail (using pdftoppm directly on the stored file path)
+    3. Impose the PDF using the template's settings (streaming I/O)
 
-    Preflight is run synchronously in the upload view before this task is dispatched.
     Sending to the printer is a manual operator action from the job detail page.
     """
-
-    from core.services import get_job_barcode_config
-
     from .models import PrintJob
-    from .services import extract_pdf_metadata
+    from .services import (
+        extract_pdf_metadata,
+        generate_job_thumbnail,
+        impose_job_to_storage,
+        run_preflight_for_job,
+    )
 
     try:
-        job = PrintJob.objects.get(pk=job_id)
+        job = PrintJob.objects.select_related(
+            "imposition_template",
+            "imposition_template__cutter_program",
+            "cutter_program",
+        ).get(pk=job_id)
     except PrintJob.DoesNotExist:
         return
 
@@ -51,49 +54,28 @@ def process_job_task(job_id: str) -> None:
     job.error_message = ""
     job.save(update_fields=["status", "error_message"])
 
-    extract_pdf_metadata(job)
-    try:
-        from .services import generate_job_thumbnail
+    # Run preflight inside the task when not already run (e.g. async upload / API).
+    if not job.preflight_status and job.imposition_template_id:
+        try:
+            run_preflight_for_job(job)
+        except Exception:
+            logger.exception("Preflight failed for job %s", job.pk)
 
+    if not job.page_count or not job.page_width or not job.page_height:
+        extract_pdf_metadata(job)
+    try:
         generate_job_thumbnail(job)
     except Exception:
         logger.exception("Thumbnail generation failed for job %s", job.pk)
     if job.status == PrintJob.Status.ERROR:
         return
 
-    # ── Step 2: Imposition ────────────────────────────────────────────────
+    # ── Imposition ────────────────────────────────────────────────────────
     if job.imposition_template_id:
         try:
-            from apps.impose.services import impose_from_template
-
-            buf_in = io.BytesIO()
-            with job.file.open("rb") as fh:
-                buf_in.write(fh.read())
-            buf_in.seek(0)
-
-            buf_out = io.BytesIO()
-            bc = get_job_barcode_config(job)
-            impose_from_template(
-                job.imposition_template,
-                buf_in,
-                buf_out,
-                pages_are_unique=job.pages_are_unique,
-                is_double_sided=job.is_double_sided,
-                barcode_value=bc["barcode_value"],
-                barcode_x=bc["barcode_x"],
-                barcode_y=bc["barcode_y"],
-                barcode_width=bc["barcode_width"],
-                barcode_height=bc["barcode_height"],
-                fit_mode=job.fit_mode,
-            )
-            buf_out.seek(0)
-
-            stem = Path(job.name).stem if job.name else f"job_{job.pk}"
-            barcode_suffix = f"_{bc['barcode_value']}" if bc["barcode_value"] else ""
-            imposed_name = f"{stem}{barcode_suffix}_imposed.pdf"
-            job.imposed_file.save(imposed_name, ContentFile(buf_out.read()), save=True)
+            impose_job_to_storage(job)
             job.status = PrintJob.Status.IMPOSED
-            job.save(update_fields=["status"])
+            job.save(update_fields=["imposed_file", "status", "updated_at"])
         except Exception as exc:
             logger.exception("Imposition failed for job %s", job.pk)
             job.status = PrintJob.Status.ERROR

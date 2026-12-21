@@ -1,8 +1,12 @@
 import shutil
+import time
 
 from django.conf import settings
 
 from .ask_ember import avatar_url, is_configured, job_on_page, section_for
+
+_disk_cache: tuple[float, dict] = (0.0, {})
+_DISK_CACHE_TTL_S = 30.0
 
 
 def ask_ember(request):
@@ -23,7 +27,13 @@ def ask_ember(request):
 
 
 def disk_usage(request):
-    """Inject disk usage stats for the sidebar widget."""
+    """Inject disk usage stats for the sidebar widget (cached for 30 s)."""
+    global _disk_cache
+    now = time.monotonic()
+    cached_at, cached_data = _disk_cache
+    if cached_data and (now - cached_at) < _DISK_CACHE_TTL_S:
+        return cached_data
+
     try:
         path = getattr(settings, "MEDIA_MOUNT_POINT", settings.MEDIA_ROOT)
         usage = shutil.disk_usage(path)
@@ -38,7 +48,7 @@ def disk_usage(request):
                 n /= 1024.0
             return f"{n:.1f}\u00a0PB"
 
-        return {
+        data = {
             "disk_total": total,
             "disk_used": used,
             "disk_free": usage.free,
@@ -46,5 +56,7 @@ def disk_usage(request):
             "disk_used_human": _humanize(used),
             "disk_total_human": _humanize(total),
         }
+        _disk_cache = (now, data)
+        return data
     except OSError:
         return {}

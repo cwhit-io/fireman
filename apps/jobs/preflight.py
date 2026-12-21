@@ -173,7 +173,7 @@ def _cfg_bool(name: str, default: bool) -> bool:
 # ─────────────── Helpers ────────────────────────────────────────────────────
 
 
-def _rotate_pdf_pages(pdf_bytes: bytes, angle: int) -> bytes | None:
+def _rotate_pdf_pages(pdf_bytes: bytes, angle: int, reader=None) -> bytes | None:
     """Burn rotation into content streams and update page geometry.
 
     Unlike page.rotate() which only sets /Rotate metadata, this physically
@@ -185,9 +185,13 @@ def _rotate_pdf_pages(pdf_bytes: bytes, angle: int) -> bytes | None:
         from pypdf import PdfReader, PdfWriter, Transformation
         from pypdf.generic import NameObject, RectangleObject
 
-        reader = PdfReader(BytesIO(pdf_bytes), strict=False)
+        src_reader = (
+            reader
+            if reader is not None
+            else PdfReader(BytesIO(pdf_bytes), strict=False)
+        )
         writer = PdfWriter()
-        for page in reader.pages:
+        for page in src_reader.pages:
             w = float(page.mediabox.width)
             h = float(page.mediabox.height)
 
@@ -306,6 +310,10 @@ def _check_image_dpi(
             return abs(math.hypot(a, b))
 
         if content is not None:
+            raw_content = content.get_data() if hasattr(content, "get_data") else b""
+            # Skip full content.operations materialization when no image ops exist.
+            if not xobjects and b"BI" not in raw_content:
+                return None, None
             ops = content.operations
             ctm_stack = [identity()]
             current_ctm = identity()
@@ -481,15 +489,7 @@ def _check_safe_zone(
             trim_right = trim_w_pt
             trim_top = trim_h_pt
 
-        # Parse content stream for text positions via Tj/TJ operators
-        try:
-            extracted = page.extract_text()
-            if not extracted:
-                return False
-        except Exception:
-            return False
-
-        # Use visitor-based extraction to get text positions
+        # Single visitor-based extraction pass to check safe-zone violations.
         violations = [False]
 
         def visitor_text(text, cm, tm, fontDict, fontSize):
@@ -648,7 +648,7 @@ def run_preflight(
             and (file_h > file_w) != (trim_h_pt > trim_w_pt)
         ):
             # Orientation flip: long/short axis of file doesn't match trim → rotate 90° CW
-            rotated = _rotate_pdf_pages(pdf_bytes, 90)
+            rotated = _rotate_pdf_pages(pdf_bytes, 90, reader=reader)
             if rotated is not None:
                 result.add(
                     "R5_ROTATED",

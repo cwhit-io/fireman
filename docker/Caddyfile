@@ -1,0 +1,59 @@
+# Fireman / Ember — Reverse-Proxy Strangler-Fig Seam
+#
+# Optional edge proxy in front of Django (`web:8085`). Enable via:
+#   docker compose --profile proxy up -d
+#
+# In production, Cloudflare Tunnel terminates external TLS; set
+# CADDY_SITE_ADDRESS if you want Caddy to bind a specific hostname/port.
+# As Path B services come online (Steps 4–5 of docs/RUST_MIGRATION_PLAN.md),
+# uncomment individual route seams below to peel traffic off Django one prefix
+# at a time.
+
+{
+	# No automatic HTTPS when listening on plain HTTP behind Cloudflare Tunnel
+	# or local loopback ports. Remove this if Caddy terminates public TLS.
+	auto_https off
+}
+
+{$CADDY_SITE_ADDRESS::80} {
+	# Support large print-ready PDF uploads (Django enforces MAX_PDF_UPLOAD_BYTES).
+	request_body {
+		max_size 250MB
+	}
+
+	encode zstd gzip
+
+	# ── Strangler-Fig Route Seams (uncomment in Step 4+) ────────────────────
+	#
+	# 1. Brand asset SVG -> PNG/PDF downloads (Rust resvg + svg2pdf service)
+	# handle /brand-assets/* {
+	# 	reverse_proxy rust-engine:8090
+	# }
+	#
+	# 2. First-page PDF thumbnail generation & caching (Rust pdfium service)
+	# handle /thumbnails/* {
+	# 	reverse_proxy rust-engine:8090
+	# }
+	#
+	# 3. Streaming multipart PDF uploads & preflight intake
+	# handle /jobs/upload* {
+	# 	reverse_proxy rust-engine:8090
+	# }
+	#
+	# 4. PrintOps HTTP API & CUPS/Fiery IPP job dispatch
+	# handle /api/* {
+	# 	reverse_proxy rust-engine:8090
+	# }
+
+	# ── Default: Django / Daphne application ────────────────────────────────
+	handle {
+		reverse_proxy web:8085 {
+			# Allow long-running PDF upload / imposition responses without premature cutoffs
+			transport http {
+				response_header_timeout 120s
+				read_timeout 120s
+				write_timeout 120s
+			}
+		}
+	}
+}

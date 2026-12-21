@@ -1,0 +1,27 @@
+{
+  "card_width_pt": 432.0,
+  "card_height_pt": 288.0,
+  "addr_x_in": 2.25,
+  "addr_y_in": 0.65,
+  "font_size_pt": 9.5,
+  "records": [
+    {
+      "name": "JANE SAMPLE",
+      "company": "EMBER PRINT DESK",
+      "urbanization": "",
+      "primary_street": "100 PRESS LANE",
+      "sec_primary_street": "STE 2B",
+      "city_state_zip": "MADISON WI 53705-1234",
+      "encodedimbno": "TTFFDAFDADFTADAFDTTDFAAFTDDTTADFFTTFADATDDFADFAFTDDTFDADFTTDDTAAF"
+    },
+    {
+      "name": "ALEX EXAMPLE",
+      "company": "",
+      "urbanization": "",
+      "primary_street": "404 PAPER MILL RD",
+      "sec_primary_street": "",
+      "city_state_zip": "MIDDLETON WI 53562-0001",
+      "encodedimbno": "DFATDTTADFFTTFADATDDFADFAFTDDTFDADFTTDDTAAFTTFFDAFDADFTADAFDTTDFA"
+    }
+  ]
+}
