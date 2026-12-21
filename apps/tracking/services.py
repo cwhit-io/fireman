@@ -50,15 +50,15 @@ def _fiery_settings() -> dict:
 
 def _login(session: requests.Session, cfg: dict) -> str | None:
     """
-    Authenticate against the Fiery REST API.
+    Authenticate against the Fiery REST API over HTTPS only.
     Returns None on success, or an error string on failure.
     """
-    # Try HTTPS v4, then HTTPS v5, then HTTP v4 in sequence.
+    # Try HTTPS v4, then HTTPS v5 in sequence (never fall back to plaintext HTTP).
     candidates = [
         cfg["base"],
         cfg["base"].replace("/v4", "/v5"),
-        cfg["base"].replace("https://", "http://"),
     ]
+    last_exc: Exception | None = None
     for base in candidates:
         try:
             resp = session.post(
@@ -112,27 +112,34 @@ def _color_mode(raw: str) -> str:
     return PrintLog.ColorMode.MIXED
 
 
-def _import_job(entry: dict, rate: CostRate | None) -> tuple[str, str]:
-    """
-    Create or skip a PrintLog record from a raw Fiery job dict.
-    Returns ("created"|"skipped"|"error", reason).
-    """
+def _extract_jobs_list(payload) -> list[dict]:
+    """Unwrap Fiery v4/v5 job list responses (including ``data.items`` envelopes)."""
+    if isinstance(payload, list):
+        return payload
+    if isinstance(payload, dict):
+        data = payload.get("data")
+        if isinstance(data, dict) and isinstance(data.get("items"), list):
+            return data["items"]
+        if isinstance(payload.get("jobs"), list):
+            return payload["jobs"]
+        if isinstance(data, list):
+            return data
+    return []
+
+
+def _build_print_log(entry: dict, rate: CostRate | None) -> tuple[PrintLog | None, str]:
+    """Build an unsaved PrintLog from a raw Fiery job dict, or return (None, reason)."""
     fiery_id = str(entry.get("id") or "")
     printed_at = _parse_fiery_dt(
         entry.get("jobCompleteTime") or entry.get("jobSubmitTime")
     )
     if printed_at is None:
-        return ("error", f"No timestamp for job {fiery_id!r}")
+        return (None, f"No timestamp for job {fiery_id!r}")
 
     username = (entry.get("userName") or "unknown").strip() or "unknown"
     color_pages = int(entry.get("colorPages") or 0)
     bw_pages = int(entry.get("bwPages") or 0)
     copies = max(int(entry.get("copies") or 1), 1)
-
-    # Skip if already imported
-    if fiery_id and PrintLog.objects.filter(fiery_job_id=fiery_id).exists():
-        return ("skipped", "already imported")
-
     color_mode = _color_mode(entry.get("colorMode") or "")
 
     log = PrintLog(
@@ -158,6 +165,22 @@ def _import_job(entry: dict, rate: CostRate | None) -> tuple[str, str]:
         log.cost_rate = rate
         log.calculated_cost = cost
 
+    return (log, "")
+
+
+def _import_job(entry: dict, rate: CostRate | None) -> tuple[str, str]:
+    """
+    Create or skip a PrintLog record from a raw Fiery job dict.
+    Returns ("created"|"skipped"|"error", reason).
+    """
+    fiery_id = str(entry.get("id") or "")
+    if fiery_id and PrintLog.objects.filter(fiery_job_id=fiery_id).exists():
+        return ("skipped", "already imported")
+
+    log, reason = _build_print_log(entry, rate)
+    if log is None:
+        return ("error", reason)
+
     log.save()
     return ("created", "")
 
@@ -171,37 +194,66 @@ def sync_fiery_logs(limit: int = 500) -> dict:
     rate = CostRate.objects.filter(active=True).order_by("-updated_at").first()
     summary = {"created": 0, "skipped": 0, "errors": 0}
 
-    session = requests.Session()
-    session.headers.update(
-        {"Accept": "application/json", "Content-Type": "application/json"}
+    with requests.Session() as session:
+        session.headers.update(
+            {"Accept": "application/json", "Content-Type": "application/json"}
+        )
+
+        login_error = _login(session, cfg)
+        if login_error:
+            return {"error": f"Could not authenticate with Fiery — {login_error}"}
+
+        base = session._fiery_base
+        try:
+            resp = session.get(
+                f"{base}/jobs",
+                params={"jobstatus": "printed", "limit": limit},
+                verify=cfg["verify"],
+                timeout=30,
+            )
+            resp.raise_for_status()
+            jobs = _extract_jobs_list(resp.json())
+        except requests.RequestException as exc:
+            logger.error("Failed to fetch Fiery job log: %s", exc)
+            return {"error": str(exc)}
+        finally:
+            _logout(session, cfg)
+
+    candidate_ids = {
+        str(entry.get("id") or "")
+        for entry in jobs
+        if isinstance(entry, dict) and entry.get("id")
+    }
+    seen_ids: set[str] = (
+        set(
+            PrintLog.objects.filter(fiery_job_id__in=candidate_ids).values_list(
+                "fiery_job_id", flat=True
+            )
+        )
+        if candidate_ids
+        else set()
     )
 
-    login_error = _login(session, cfg)
-    if login_error:
-        return {"error": f"Could not authenticate with Fiery — {login_error}"}
-
-    base = session._fiery_base
-    try:
-        resp = session.get(
-            f"{base}/jobs",
-            params={"jobstatus": "printed", "limit": limit},
-            verify=cfg["verify"],
-            timeout=30,
-        )
-        resp.raise_for_status()
-        jobs = resp.json()
-        if isinstance(jobs, dict):
-            jobs = jobs.get("jobs") or jobs.get("data") or []
-    except requests.RequestException as exc:
-        logger.error("Failed to fetch Fiery job log: %s", exc)
-        _logout(session, cfg)
-        return {"error": str(exc)}
-    finally:
-        _logout(session, cfg)
-
+    to_create: list[PrintLog] = []
     for entry in jobs:
-        status, _ = _import_job(entry, rate)
-        summary[status] = summary.get(status, 0) + 1
+        if not isinstance(entry, dict):
+            summary["errors"] += 1
+            continue
+        fiery_id = str(entry.get("id") or "")
+        if fiery_id and fiery_id in seen_ids:
+            summary["skipped"] += 1
+            continue
+        log, _ = _build_print_log(entry, rate)
+        if log is None:
+            summary["errors"] += 1
+            continue
+        if fiery_id:
+            seen_ids.add(fiery_id)
+        to_create.append(log)
+
+    if to_create:
+        PrintLog.objects.bulk_create(to_create, ignore_conflicts=True, batch_size=500)
+        summary["created"] = len(to_create)
 
     logger.info("Fiery log sync: %s", summary)
     return summary

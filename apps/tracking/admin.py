@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.contrib import admin, messages
 from django.db.models import Count, DecimalField, Sum
 from django.db.models.functions import Coalesce
@@ -105,12 +107,19 @@ class PrintLogAdmin(admin.ModelAdmin):
         if not rate:
             self.message_user(request, "No active cost rate found.", messages.ERROR)
             return
-        count = 0
-        for log in queryset:
-            log.calculate_cost(rate)
-            count += 1
+        logs = list(queryset)
+        for log in logs:
+            log.cost_rate = rate
+            log.calculated_cost = (
+                Decimal(log.color_pages) * log.copies * rate.color_per_page
+                + Decimal(log.bw_pages) * log.copies * rate.bw_per_page
+            )
+        if logs:
+            PrintLog.objects.bulk_update(
+                logs, ["cost_rate", "calculated_cost"], batch_size=500
+            )
         self.message_user(
-            request, f"Recalculated costs for {count} job(s).", messages.SUCCESS
+            request, f"Recalculated costs for {len(logs)} job(s).", messages.SUCCESS
         )
 
     def changelist_view(self, request, extra_context=None):

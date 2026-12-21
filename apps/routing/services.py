@@ -68,11 +68,17 @@ def _page_size_ppd_name(
     return _ppd_name_for_dimensions(w, h)
 
 
-def _page_size_already_set(fiery_options: dict, extra_lpr_options: str) -> bool:
-    """Return True if PageSize is already covered by the preset's options."""
+def _page_size_already_set(
+    fiery_options: dict,
+    extra_lpr_options: str,
+    extra_attributes: dict[str, str] | None = None,
+) -> bool:
+    """Return True if PageSize is already covered by the preset's or extra options."""
     if "PageSize" in (fiery_options or {}):
         return True
-    for line in extra_lpr_options.splitlines():
+    if "PageSize" in (extra_attributes or {}):
+        return True
+    for line in (extra_lpr_options or "").splitlines():
         if line.strip().startswith("PageSize="):
             return True
     return False
@@ -109,6 +115,7 @@ def _build_lpr_command(
     duplex_override: str | None = None,
     print_user: str | None = None,
     sheet_size_pt: tuple[float, float] | None = None,
+    extra_attributes: dict[str, str] | None = None,
 ) -> list[str]:
     """Build the lpr command list for the given preset."""
     from django.conf import settings
@@ -137,13 +144,16 @@ def _build_lpr_command(
     # Tell CUPS the correct PageSize so it does not default to Letter.
     # Without this, the PPD default (usually Letter/8.5×11) overrides the
     # actual PDF dimensions before the job even reaches Fiery.
-    if not _page_size_already_set(preset.fiery_options, preset.extra_lpr_options):
+    if not _page_size_already_set(
+        preset.fiery_options, preset.extra_lpr_options, extra_attributes
+    ):
         ps = _page_size_ppd_name(pdf_path, sheet_size_pt=sheet_size_pt)
         if ps:
             cmd += ["-o", f"PageSize={ps}"]
 
-    # New-style Fiery PPD options (takes precedence)
-    for key, value in (preset.fiery_options or {}).items():
+    # New-style Fiery PPD options (merged with per-send extra_attributes)
+    merged_options = {**(preset.fiery_options or {}), **(extra_attributes or {})}
+    for key, value in merged_options.items():
         if value:
             cmd += ["-o", f"{key}={value}"]
 
@@ -151,7 +161,7 @@ def _build_lpr_command(
     cmd += _duplex_override_options(preset, duplex_override)
 
     # Free-text extra options always appended last
-    for line in preset.extra_lpr_options.splitlines():
+    for line in (preset.extra_lpr_options or "").splitlines():
         line = line.strip()
         if line:
             cmd += ["-o", line]
@@ -167,6 +177,8 @@ def send_to_fiery_lpr(
     title: str = "",
     duplex_override: str | None = None,
     print_user: str | None = None,
+    sheet_size_pt: tuple[float, float] | None = None,
+    extra_attributes: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess | None:
     """
     Send *pdf_path* to Fiery via lpr using *preset*.
@@ -183,6 +195,8 @@ def send_to_fiery_lpr(
         title=title,
         duplex_override=duplex_override,
         print_user=print_user,
+        sheet_size_pt=sheet_size_pt,
+        extra_attributes=extra_attributes,
     )
     logger.info("Sending to Fiery via lpr: %s", " ".join(cmd))
 
@@ -202,6 +216,7 @@ def send_to_fiery_ipp(
     print_user: str | None = None,
     duplex_override: str | None = None,
     sheet_size_pt: tuple[float, float] | None = None,
+    extra_attributes: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess | None:
     """
     Send *pdf_path* to Fiery via IPP using `lp`.
@@ -227,13 +242,16 @@ def send_to_fiery_ipp(
     cmd += ["-o", "EFScaleToFit=OFF"]
 
     # Tell CUPS the correct PageSize so it does not default to Letter.
-    if not _page_size_already_set(preset.fiery_options, preset.extra_lpr_options):
+    if not _page_size_already_set(
+        preset.fiery_options, preset.extra_lpr_options, extra_attributes
+    ):
         ps = _page_size_ppd_name(pdf_path, sheet_size_pt=sheet_size_pt)
         if ps:
             cmd += ["-o", f"PageSize={ps}"]
 
-    # Fiery PPD options
-    for key, value in (preset.fiery_options or {}).items():
+    # Fiery PPD options (merged with per-send extra_attributes)
+    merged_options = {**(preset.fiery_options or {}), **(extra_attributes or {})}
+    for key, value in merged_options.items():
         if value:
             cmd += ["-o", f"{key}={value}"]
 
@@ -241,7 +259,7 @@ def send_to_fiery_ipp(
     cmd += _duplex_override_options(preset, duplex_override)
 
     # Free-text extra options always appended last
-    for line in preset.extra_lpr_options.splitlines():
+    for line in (preset.extra_lpr_options or "").splitlines():
         line = line.strip()
         if line:
             cmd += ["-o", line]
@@ -277,6 +295,7 @@ def send_to_fiery_api(
     dry_run: bool = False,
     title: str = "",
     duplex_override: str | None = None,
+    print_user: str | None = None,
     sheet_size_pt: tuple[float, float] | None = None,
     copies: int | None = None,
     extra_attributes: dict[str, str] | None = None,
@@ -289,10 +308,16 @@ def send_to_fiery_api(
     """
     from apps.routing.fiery_api import (
         FieryClient,
+        FieryValidationError,
+        _is_hold_override,
+        _unwrap_attr_key,
         map_preset_to_fiery_attributes,
     )
 
     effective_copies = copies if copies is not None else getattr(preset, "copies", 1)
+
+    if print_user:
+        extra_attributes = {"user name": print_user, **(extra_attributes or {})}
 
     if dry_run:
         attributes, warnings = map_preset_to_fiery_attributes(
@@ -302,11 +327,24 @@ def send_to_fiery_api(
             copies=effective_copies,
             duplex_override=duplex_override,
         )
+        if extra_attributes:
+            for raw_key, raw_val in extra_attributes.items():
+                key = _unwrap_attr_key(str(raw_key))
+                if not key:
+                    raise FieryValidationError(
+                        "extra_attributes keys must be non-empty strings."
+                    )
+                if _is_hold_override(key, raw_val):
+                    raise FieryValidationError(
+                        f"submit_pdf_to_hold is Hold-only; disallowed attribute {key}={raw_val!r}."
+                    )
+                attributes[key] = str(raw_val)
         for warning in warnings:
             logger.warning("Fiery API preset mapping warning: %s", warning)
         logger.info(
-            "Dry-run sending to Fiery API (Hold): title=%r attributes=%s",
+            "Dry-run sending to Fiery API (Hold): title=%r user=%r attributes=%s",
             title,
+            print_user,
             sorted(attributes.keys()),
         )
         return {
@@ -349,8 +387,9 @@ def send_to_fiery_api(
         )
 
     logger.info(
-        "Sent to Fiery API (Hold): fiery_job_id=%s queue=%s status=%s elapsed_ms=%.2f",
+        "Sent to Fiery API (Hold): fiery_job_id=%s user=%r queue=%s status=%s elapsed_ms=%.2f",
         result.job_id,
+        print_user,
         result.queue,
         result.status,
         result.elapsed_ms,
@@ -374,6 +413,7 @@ def send_to_fiery(
     duplex_override: str | None = None,
     print_user: str | None = None,
     sheet_size_pt: tuple[float, float] | None = None,
+    extra_attributes: dict[str, str] | None = None,
     via: str = "ipp",
 ) -> dict | subprocess.CompletedProcess | None:
     """Dispatch PDF routing according to ``settings.FIERY_TRANSPORT``.
@@ -390,7 +430,9 @@ def send_to_fiery(
             dry_run=dry_run,
             title=title,
             duplex_override=duplex_override,
+            print_user=print_user,
             sheet_size_pt=sheet_size_pt,
+            extra_attributes=extra_attributes,
         )
 
     if via == "lpr":
@@ -401,6 +443,8 @@ def send_to_fiery(
             title=title,
             duplex_override=duplex_override,
             print_user=print_user,
+            sheet_size_pt=sheet_size_pt,
+            extra_attributes=extra_attributes,
         )
 
     return send_to_fiery_ipp(
@@ -412,6 +456,7 @@ def send_to_fiery(
         print_user=print_user,
         duplex_override=duplex_override,
         sheet_size_pt=sheet_size_pt,
+        extra_attributes=extra_attributes,
     )
 
 

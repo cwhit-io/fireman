@@ -1743,21 +1743,3 @@ FIERY_OPTION_SECTIONS = [
         ],
     ),
 ]
-
-
-def build_fiery_sections(fiery_options: dict) -> list:
-    """
-    Return a list of section dicts with pre-computed selection state,
-    ready to iterate in the template.
-
-    Each section: {"title": str, "options": [{"key", "label", "choices": [(val, label, is_selected)]}]}
-    """
-    result = []
-    for section_title, options in FIERY_OPTION_SECTIONS:
-        built_opts = []
-        for key, label, choices in options:
-            current = fiery_options.get(key, "")
-            built_choices = [(v, lbl, v == current) for v, lbl in choices]
-            built_opts.append({"key": key, "label": label, "choices": built_choices})
-        result.append({"title": section_title, "options": built_opts})
-    return result
