@@ -5,7 +5,6 @@ import logging
 import os
 import re
 import uuid
-from pathlib import Path
 from urllib.parse import unquote as urlunquote
 
 import qrcode
@@ -69,10 +68,6 @@ def homepage(request):
 
 def links_page(request):
     return render(request, "core/links.html")
-
-
-def printer_setup(request):
-    return render(request, "core/printer_setup.html")
 
 
 def qr_page(request):
@@ -1034,49 +1029,6 @@ def upload_logo(request):
         return JsonResponse({"logo_id": logo_id, "filename": logo_file.name})
 
     return JsonResponse({"error": "No file uploaded"}, status=400)
-
-
-# Explicit allowlist — only these filenames may be downloaded; no user-supplied paths.
-_PRINTER_DRIVERS = {
-    "mac": "KM_IC419_v3_0_FD702.dmg",
-    "win": "KM_IC419_v3_0_FD703_WinRel1.zip",
-}
-
-
-def printer_driver_download(request, platform):
-    """Serve a printer driver file identified by an allowlisted platform key."""
-    filename = _PRINTER_DRIVERS.get(platform)
-    if not filename:
-        from django.http import Http404
-
-        raise Http404
-
-    file_path = None
-    for base in (
-        getattr(settings, "PRINTER_ASSETS_DIR", settings.ASSETS_DIR / "printer"),
-        settings.ASSETS_DIR / "printer",
-    ):
-        candidate = Path(base) / filename
-        if candidate.exists():
-            file_path = candidate
-            break
-    if file_path is None:
-        from django.http import Http404
-
-        raise Http404
-
-    import mimetypes
-
-    from django.http import FileResponse
-
-    mime_type, _ = mimetypes.guess_type(str(file_path))
-    response = FileResponse(
-        open(file_path, "rb"),
-        content_type=mime_type or "application/octet-stream",
-        as_attachment=True,
-        filename=filename,
-    )
-    return response
 
 
 def qr_image(request):

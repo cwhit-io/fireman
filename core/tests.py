@@ -79,7 +79,6 @@ class TestHomepage:
             "Estimates",
             "Links",
             "Brand assets",
-            "EmberExpress",
             "Calculator",
             "Help",
         ):

@@ -143,7 +143,7 @@ The Fireman API declares them (the old `docs/fireman-api-job-options.patch`
 is merged into `apps/impose/api.py`); an older deployment without them makes
 the MCP refuse. `fireman_health` → `job_option_support` shows the live state.
 
-Print path: **Fiery / CUPS** (`fiery_hold`, `EmberExpress`, etc.). Not `66494285487@print.brother.com`.
+Print path: **Fiery / CUPS** (`fiery_hold`). Not `66494285487@print.brother.com`.
 
 ### `fireman_upload`
 

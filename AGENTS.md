@@ -21,7 +21,6 @@ Django 6, Daphne, Channels, Celery, Redis, Django Ninja, HTMX, Alpine, Tailwind.
 | `apps/brand_assets/` | Logo and file library at `/brand-assets/` |
 | `apps/tracking/` | Stored per-page cost rates. No public page |
 | `templates/` `static/` | UI. Live CSS is `static/css/output.css` |
-| `eexpress/` | CUPS queue named EmberExpress that fronts the Fiery. Separate Makefile |
 | `mcp/` | MCP server (`fireman_mcp`). Own deps and Dockerfile. Not part of the Django app |
 
 Useful URLs: `/` home, `/jobs/upload/`, `/estimates/`, `/links/` (old `/qr/` redirects here), `/accounts/login/`, `/ping/` returns `pong`, `/admin/`.
