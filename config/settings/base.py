@@ -6,6 +6,7 @@ from pathlib import Path
 
 import environ
 from celery.schedules import crontab
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -191,8 +192,23 @@ MEDIA_MOUNT_POINT = Path(_media_mount) if _media_mount else MEDIA_ROOT
 # Fiery print queue username shown on the Fiery job list
 FIERY_PRINT_USER = env("FIERY_PRINT_USER", default="Ember")
 
-# Fiery REST API credentials (used by apps.tracking to pull job logs)
-FIERY_IP = env("FIERY_IP", default="10.10.96.103")
+# Fiery routing transport feature flag:
+#   "cups" (default) — existing CUPS lpr/lp path
+#   "api"            — Fiery REST API v5 Hold-only path
+FIERY_TRANSPORT = env("FIERY_TRANSPORT", default="cups").strip().lower() or "cups"
+if FIERY_TRANSPORT not in {"cups", "api"}:
+    raise ImproperlyConfigured(
+        f"Invalid FIERY_TRANSPORT={FIERY_TRANSPORT!r}; expected 'cups' or 'api'."
+    )
+
+# Fiery REST API connection & credentials (shared by apps.routing and apps.tracking).
+# FIERY_IP is preferred; FIERY_HOST is accepted as an alias.
+FIERY_IP = (
+    env("FIERY_IP", default="").strip()
+    or env("FIERY_HOST", default="").strip()
+    or "10.10.96.103"
+)
+FIERY_HOST = FIERY_IP
 FIERY_API_USER = env("FIERY_API_USER", default="admin")
 FIERY_API_PASS = env("FIERY_API_PASS", default="")
 # Access key registered in Fiery Configure → Security → API Access Rights

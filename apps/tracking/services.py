@@ -30,7 +30,11 @@ logger = logging.getLogger(__name__)
 
 def _fiery_settings() -> dict:
     """Read Fiery connection settings at call time so .env changes take effect without restart."""
-    ip = getattr(settings, "FIERY_IP", "10.10.96.103")
+    ip = (
+        getattr(settings, "FIERY_IP", "")
+        or getattr(settings, "FIERY_HOST", "")
+        or "10.10.96.103"
+    )
     return {
         "ip": ip,
         # IC-419 is Fiery FS400 platform → API v4
