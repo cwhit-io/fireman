@@ -77,8 +77,31 @@
   
   {% if job.status == 'pending' or job.status == 'processing' %}
   <div class="alert alert-soft alert-info shadow-sm mb-6"
+       x-data="{
+         timer: null,
+         schedule() {
+           const delays = [300, 600, 1200, 2000];
+           const key = '__jobPollStep_{{ job.pk }}';
+           const step = window[key] || 0;
+           window[key] = Math.min(step + 1, delays.length - 1);
+           this.timer = setTimeout(() => {
+             if (document.body.contains(this.$el) && window.htmx) {
+               window.htmx.trigger(this.$el, 'poll-job');
+             }
+           }, delays[step]);
+         },
+         init() {
+           this.$el.addEventListener('htmx:afterRequest', (evt) => {
+             if (!evt.detail.successful) this.schedule();
+           });
+           this.schedule();
+         },
+         destroy() {
+           if (this.timer) clearTimeout(this.timer);
+         }
+       }"
        hx-get="{{ request.path }}"
-       hx-trigger="every 2s"
+       hx-trigger="poll-job"
        hx-target="#main-content"
        hx-select="#main-content > *"
        hx-swap="innerHTML">
@@ -266,7 +289,7 @@
 
   {# ── PDF Preview ── #}
   {% if job.imposed_file %}
-  <div class="card card-bordered shadow mb-6 overflow-hidden" x-data="pdfPreview('{% url 'jobs:preview' job.pk %}?v={{ job.updated_at|date:'U' }}')" @preview-next.window="nextPage()" @preview-prev.window="prevPage()" x-init="init()">
+  <div class="card card-bordered shadow mb-6 overflow-hidden" x-data="pdfPreview('{% url 'jobs:preview' job.pk %}?v={{ job.updated_at|date:'U' }}')" @preview-next.window="nextPage()" @preview-prev.window="prevPage()">
 
     <div class="bg-base-200 border-b border-base-300 px-5 py-3 flex items-center gap-2">
       <span class="text-xl">🔍</span>
@@ -352,13 +375,15 @@
         visible: true,
         showOverlay: true,
         rendering: false,
+        _initStarted: false,
 
         toggleVisible() {
           this.visible = !this.visible;
         },
 
         async init() {
-          if (typeof pdfjsLib === 'undefined') return;
+          if (this._initStarted || typeof pdfjsLib === 'undefined') return;
+          this._initStarted = true;
           try {
             _pdfDoc = await pdfjsLib.getDocument(this.url).promise;
             this.totalPages = _pdfDoc.numPages;
@@ -764,7 +789,7 @@
 <div data-fixed-bottom-bar class="fixed bottom-0 left-0 sm:left-56 right-0 z-20 bg-neutral text-neutral-content border-t border-base-300 shadow-lg"
      role="region" aria-label="Action toolbar">
   <div class="max-w-4xl mx-auto px-4 py-3 flex gap-3 items-center justify-end flex-wrap">
-    <a href="{% url 'jobs:preview' job.pk %}" target="_blank" class="btn btn-ghost">Preview PDF</a>
+    <a href="{% url 'jobs:preview' job.pk %}?v={{ job.updated_at|date:'U' }}" target="_blank" class="btn btn-ghost">Preview PDF</a>
     {% if job.routing_preset %}
       <form method="post" action="{% url 'jobs:resend' job.pk %}"
             class="flex items-center gap-2 flex-wrap">

@@ -28,8 +28,8 @@ def process_job_task(job_id: str) -> None:
 
     This task handles:
     1. Run preflight (when not already run) and extract PDF metadata
-    2. Generate thumbnail (using pdftoppm directly on the stored file path)
-    3. Impose the PDF using the template's settings (streaming I/O)
+    2. Impose the PDF using the template's settings (streaming I/O)
+    3. Generate thumbnail (best-effort, after imposition so preview is not blocked)
 
     Sending to the printer is a manual operator action from the job detail page.
     """
@@ -63,14 +63,10 @@ def process_job_task(job_id: str) -> None:
 
     if not job.page_count or not job.page_width or not job.page_height:
         extract_pdf_metadata(job)
-    try:
-        generate_job_thumbnail(job)
-    except Exception:
-        logger.exception("Thumbnail generation failed for job %s", job.pk)
     if job.status == PrintJob.Status.ERROR:
         return
 
-    # ── Imposition ────────────────────────────────────────────────────────
+    # ── Imposition (runs before thumbnail so preview is ready immediately) ─
     if job.imposition_template_id:
         try:
             impose_job_to_storage(job)
@@ -81,3 +77,10 @@ def process_job_task(job_id: str) -> None:
             job.status = PrintJob.Status.ERROR
             job.error_message = f"Imposition failed: {exc}"
             job.save(update_fields=["status", "error_message"])
+            return
+
+    # ── Thumbnail (best-effort; never blocks or reverts IMPOSED status) ───
+    try:
+        generate_job_thumbnail(job)
+    except Exception:
+        logger.exception("Thumbnail generation failed for job %s", job.pk)

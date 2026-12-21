@@ -409,7 +409,12 @@ class JobPreviewView(LoginRequiredMixin, View):
     """Serve the imposed PDF inline for browser preview before sending to printer."""
 
     def get(self, request, pk):
+        import hashlib
+        import os
+
         from django.http import FileResponse, Http404
+        from django.utils.cache import get_conditional_response
+        from django.utils.http import http_date, quote_etag
 
         if request.user.is_staff:
             job = get_object_or_404(PrintJob, pk=pk)
@@ -421,6 +426,52 @@ class JobPreviewView(LoginRequiredMixin, View):
             )
         if not job.imposed_file:
             raise Http404("No imposed file available for this job.")
+
+        # Compute ETag and Last-Modified from the stored file metadata + job.updated_at
+        # so re-impositions immediately invalidate conditional caches even if the
+        # storage filename is reused.
+        try:
+            local_path = job.imposed_file.path
+        except (NotImplementedError, AttributeError, ValueError):
+            local_path = None
+
+        mtime_ns = (
+            int(job.updated_at.timestamp() * 1_000_000_000) if job.updated_at else 0
+        )
+        last_modified_ts = int(job.updated_at.timestamp()) if job.updated_at else None
+        if local_path:
+            try:
+                st = os.stat(local_path)
+            except FileNotFoundError as exc:
+                raise Http404("Imposed PDF file not found on disk.") from exc
+            mtime_ns = max(mtime_ns, st.st_mtime_ns)
+            last_modified_ts = max(last_modified_ts or 0, int(st.st_mtime))
+            size = st.st_size
+        else:
+            try:
+                size = job.imposed_file.size
+            except FileNotFoundError as exc:
+                raise Http404("Imposed PDF file not found on disk.") from exc
+
+        raw_tag = f"{job.pk}:{job.imposed_file.name}:{size}:{mtime_ns}"
+        etag = quote_etag(hashlib.sha256(raw_tag.encode()).hexdigest()[:32])
+        # Authenticated print PDFs must never use public caching.
+        # Versioned URLs (?v=<updated_at>) can be cached privately for 5 minutes;
+        # unversioned URLs revalidate on each load so re-impositions appear immediately.
+        cache_control = (
+            "private, max-age=300" if request.GET.get("v") else "private, no-cache"
+        )
+
+        conditional = get_conditional_response(
+            request, etag=etag, last_modified=last_modified_ts
+        )
+        if conditional is not None:
+            conditional["ETag"] = etag
+            if last_modified_ts is not None:
+                conditional["Last-Modified"] = http_date(last_modified_ts)
+            conditional["Cache-Control"] = cache_control
+            return conditional
+
         try:
             fh = job.imposed_file.open("rb")
         except FileNotFoundError as exc:
@@ -431,9 +482,10 @@ class JobPreviewView(LoginRequiredMixin, View):
             filename=f"preview_{job.name}",
             content_type="application/pdf",
         )
-        # The imposed path stays the same across a reimpose, so the browser
-        # must not reuse the previous PDF after the page reloads.
-        response["Cache-Control"] = "private, no-store"
+        response["ETag"] = etag
+        if last_modified_ts is not None:
+            response["Last-Modified"] = http_date(last_modified_ts)
+        response["Cache-Control"] = cache_control
         return response
 
 
