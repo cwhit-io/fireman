@@ -75,7 +75,7 @@
   </div>
   {% endif %}
   
-  {% if job.status == 'pending' or job.status == 'processing' %}
+  {% if job.status == 'processing' or job.status == 'pending' and job.imposition_template_id %}
   <div class="alert alert-soft alert-info shadow-sm mb-6"
        x-data="{
          timer: null,
@@ -289,7 +289,10 @@
 
   {# ── PDF Preview ── #}
   {% if job.imposed_file %}
-  <div class="card card-bordered shadow mb-6 overflow-hidden" x-data="pdfPreview('{% url 'jobs:preview' job.pk %}?v={{ job.updated_at|date:'U' }}')" @preview-next.window="nextPage()" @preview-prev.window="prevPage()">
+  <div class="card card-bordered shadow mb-6 overflow-hidden"
+       x-data="pdfPreview('{% url 'jobs:preview' job.pk %}?v={{ job.updated_at|date:'U' }}-{{ job.updated_at|date:'u' }}', {% if job.imposition_template and job.imposition_template.cut_width and job.imposition_template.cut_height %}{ cut_w_pt: {{ job.imposition_template.cut_width }}, cut_h_pt: {{ job.imposition_template.cut_height }}, bleed_pt: {{ job.imposition_template.bleed }}, columns: {{ job.imposition_template.columns }}, rows: {{ job.imposition_template.rows }} }{% else %}null{% endif %})"
+       @preview-next.window="nextPage()"
+       @preview-prev.window="prevPage()">
 
     <div class="bg-base-200 border-b border-base-300 px-5 py-3 flex items-center gap-2">
       <span class="text-xl">🔍</span>
@@ -341,197 +344,6 @@
       </div>
     </div>
   </div>
-
-  {# PDF.js CDN #}
-  <script src="{% static 'vendor/pdfjs/pdf.min.js' %}" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script>
-    if (typeof pdfjsLib !== 'undefined') {
-      const _pdfWorkerUrl = new URL('{% static "vendor/pdfjs/pdf.worker.min.js" %}', window.location.origin).href;
-      window.PDFJS_WORKER_URL = _pdfWorkerUrl;
-      console.debug('pdfjs worker URL ->', _pdfWorkerUrl);
-      pdfjsLib.GlobalWorkerOptions.workerSrc = _pdfWorkerUrl;
-    }
-  </script>
-  <script>
-    // Per-page cut/bleed data for the trim overlay (null if no template assigned)
-    const PREVIEW_GRID = {% if job.imposition_template and job.imposition_template.cut_width and job.imposition_template.cut_height %}{
-      cut_w_pt: {{ job.imposition_template.cut_width }},
-      cut_h_pt: {{ job.imposition_template.cut_height }},
-      bleed_pt: {{ job.imposition_template.bleed }},
-      columns: {{ job.imposition_template.columns }},
-      rows: {{ job.imposition_template.rows }}
-    }{% else %}null{% endif %};
-
-    function pdfPreview(url) {
-      // pdfDoc is stored outside the Alpine reactive object to prevent Alpine's
-      // Proxy from wrapping it — pdf.js uses private class fields (#d) which
-      // break when accessed through a Proxy.
-      let _pdfDoc = null;
-
-      return {
-        url,
-        currentPage: 1,
-        totalPages: 0,
-        visible: true,
-        showOverlay: true,
-        rendering: false,
-        _initStarted: false,
-
-        toggleVisible() {
-          this.visible = !this.visible;
-        },
-
-        async init() {
-          if (this._initStarted || typeof pdfjsLib === 'undefined') return;
-          this._initStarted = true;
-          try {
-            _pdfDoc = await pdfjsLib.getDocument(this.url).promise;
-            this.totalPages = _pdfDoc.numPages;
-            await this.renderPage();
-          } catch(e) {
-            console.error('PDF preview error:', e);
-            // Show a friendly message in the canvas area instead of a blank box
-            const canvas = document.getElementById('pdf-preview-canvas');
-            if (canvas) {
-              const ctx = canvas.getContext('2d');
-              canvas.width = 500; canvas.height = 120;
-              // Resolve DaisyUI v5 CSS variables via getComputedStyle
-              const cs = getComputedStyle(document.documentElement);
-              const bgColor  = cs.getPropertyValue('--color-base-200').trim()  || '#f3f4f6';
-              const errColor = cs.getPropertyValue('--color-error').trim()      || '#dc2626';
-              const subColor = cs.getPropertyValue('--color-base-content').trim() || '#6b7280';
-              ctx.fillStyle = bgColor;
-              ctx.fillRect(0, 0, canvas.width, canvas.height);
-              ctx.fillStyle = errColor;
-              ctx.font = 'bold 14px sans-serif';
-              ctx.textAlign = 'center';
-              ctx.fillText('Preview unavailable — file not found on disk.', canvas.width / 2, 50);
-              ctx.fillStyle = subColor;
-              ctx.globalAlpha = 0.6;
-              ctx.font = '12px sans-serif';
-              ctx.fillText('Re-process the job to regenerate the imposed PDF.', canvas.width / 2, 75);
-              ctx.globalAlpha = 1.0;
-            }
-          }
-        },
-
-        async renderPage() {
-          if (!_pdfDoc || this.rendering) return;
-          this.rendering = true;
-          try {
-            const page = await _pdfDoc.getPage(this.currentPage);
-            const viewport = page.getViewport({ scale: 1.0 });
-
-            // Scale to fill the available container width at full quality.
-            // The 32px subtraction accounts for the container's inner padding.
-            const container = document.getElementById('pdf-preview-canvas');
-            const containerW = container ? container.closest('.relative.overflow-auto').clientWidth - 32 : window.innerWidth - 64;
-            const maxW = Math.max(containerW, 400);
-            const scale = maxW / viewport.width;
-            const scaledViewport = page.getViewport({ scale });
-
-            const canvas = document.getElementById('pdf-preview-canvas');
-            const overlay = document.getElementById('pdf-overlay-canvas');
-            if (!canvas) return;
-
-            canvas.width = scaledViewport.width;
-            canvas.height = scaledViewport.height;
-            overlay.width = scaledViewport.width;
-            overlay.height = scaledViewport.height;
-
-            const ctx = canvas.getContext('2d');
-            await page.render({ canvasContext: ctx, viewport: scaledViewport }).promise;
-
-            if (this.showOverlay) {
-              this.drawOverlay(overlay, scaledViewport, scale);
-            } else {
-              overlay.getContext('2d').clearRect(0, 0, overlay.width, overlay.height);
-            }
-          } finally {
-            this.rendering = false;
-          }
-        },
-
-        drawOverlay(overlay, viewport, scale) {
-          const ctx = overlay.getContext('2d');
-          ctx.clearRect(0, 0, overlay.width, overlay.height);
-
-          if (!PREVIEW_GRID) return;
-
-          const { cut_w_pt, cut_h_pt, bleed_pt, columns, rows } = PREVIEW_GRID;
-          if (!cut_w_pt || !cut_h_pt) return;
-
-          const canvasW = overlay.width;
-          const canvasH = overlay.height;
-
-          // Scale: canvas pixels per pt (based on how pdf.js rendered the page)
-          const page_w_pt = viewport.width / scale;
-          const page_h_pt = viewport.height / scale;
-          const px_per_pt_x = canvasW / page_w_pt;
-          const px_per_pt_y = canvasH / page_h_pt;
-
-          // Cell size = trim + bleed on each side (matches impose_from_template)
-          const cell_w_pt = cut_w_pt + 2 * bleed_pt;
-          const cell_h_pt = cut_h_pt + 2 * bleed_pt;
-
-          // Auto-centre the grid on the sheet
-          const grid_w_pt = columns * cell_w_pt;
-          const grid_h_pt = rows * cell_h_pt;
-          const grid_offset_x_pt = (page_w_pt - grid_w_pt) / 2;
-          const grid_offset_y_pt = (page_h_pt - grid_h_pt) / 2;
-
-          for (let r = 0; r < rows; r++) {
-            for (let c = 0; c < columns; c++) {
-              // Trim box position in PDF points (Y from bottom, increasing upward)
-              const trim_left_pt   = grid_offset_x_pt + c * cell_w_pt + bleed_pt;
-              const trim_bottom_pt = page_h_pt - grid_offset_y_pt - (r + 1) * cell_h_pt + bleed_pt;
-
-              // Convert to canvas pixels (canvas Y from top)
-              const trim_x_px = trim_left_pt * px_per_pt_x;
-              const trim_y_px = (page_h_pt - trim_bottom_pt - cut_h_pt) * px_per_pt_y;
-              const trim_w_px = cut_w_pt * px_per_pt_x;
-              const trim_h_px = cut_h_pt * px_per_pt_y;
-
-              // Bleed box (dashed, outset from trim by bleed amount)
-              if (bleed_pt > 0) {
-                const bleed_px_x = bleed_pt * px_per_pt_x;
-                const bleed_px_y = bleed_pt * px_per_pt_y;
-                ctx.strokeStyle = 'rgba(239,68,68,0.5)';
-                ctx.lineWidth = 1.5;
-                ctx.setLineDash([6, 4]);
-                ctx.strokeRect(
-                  trim_x_px - bleed_px_x,
-                  trim_y_px - bleed_px_y,
-                  trim_w_px + 2 * bleed_px_x,
-                  trim_h_px + 2 * bleed_px_y
-                );
-              }
-
-              // Trim/cut box (solid red)
-              ctx.setLineDash([]);
-              ctx.strokeStyle = 'rgba(239,68,68,1)';
-              ctx.lineWidth = 1.5;
-              ctx.strokeRect(trim_x_px, trim_y_px, trim_w_px, trim_h_px);
-            }
-          }
-        },
-
-        async nextPage() {
-          if (this.currentPage < this.totalPages) {
-            this.currentPage++;
-            await this.renderPage();
-          }
-        },
-
-        async prevPage() {
-          if (this.currentPage > 1) {
-            this.currentPage--;
-            await this.renderPage();
-          }
-        },
-      };
-    }
-  </script>
   {% endif %}
   {# ── Collapsible Job Details (moved here, after the Page Preview) ── #}
   <div class="collapse collapse-arrow bg-base-100 border border-base-300 shadow mb-6">
@@ -789,7 +601,7 @@
 <div data-fixed-bottom-bar class="fixed bottom-0 left-0 sm:left-56 right-0 z-20 bg-neutral text-neutral-content border-t border-base-300 shadow-lg"
      role="region" aria-label="Action toolbar">
   <div class="max-w-4xl mx-auto px-4 py-3 flex gap-3 items-center justify-end flex-wrap">
-    <a href="{% url 'jobs:preview' job.pk %}?v={{ job.updated_at|date:'U' }}" target="_blank" class="btn btn-ghost">Preview PDF</a>
+    <a href="{% url 'jobs:preview' job.pk %}?v={{ job.updated_at|date:'U' }}-{{ job.updated_at|date:'u' }}" target="_blank" class="btn btn-ghost">Preview PDF</a>
     {% if job.routing_preset %}
       <form method="post" action="{% url 'jobs:resend' job.pk %}"
             class="flex items-center gap-2 flex-wrap">
@@ -810,19 +622,251 @@
 {% endif %}
 
 <script>
-document.addEventListener('DOMContentLoaded', function() {
-  document.querySelectorAll('.preflight-msg').forEach(function(el) {
-    var text = el.textContent.trim();
-    // Match text up to and including the first sentence-ending punctuation (. ! ?),
-    // then capture any remaining text after optional whitespace.
-    var match = text.match(/^([^.!?]+[.!?]+)\s*([\s\S]*)/);
-    if (match && match[2]) {
-      el.innerHTML = '<strong>' + match[1] + '</strong> ' + match[2];
-    } else {
-      el.innerHTML = '<strong>' + text + '</strong>';
-    }
-  });
-});
+(function() {
+  function boldPreflightFirstSentence() {
+    document.querySelectorAll('.preflight-msg').forEach(function(el) {
+      if (el.dataset.bolded) return;
+      el.dataset.bolded = '1';
+      var text = el.textContent.trim();
+      // Match text up to and including the first sentence-ending punctuation (. ! ?),
+      // then capture any remaining text after optional whitespace.
+      var match = text.match(/^([^.!?]+[.!?]+)\s*([\s\S]*)/);
+      el.innerHTML = '';
+      var strong = document.createElement('strong');
+      if (match && match[2]) {
+        strong.textContent = match[1];
+        el.appendChild(strong);
+        el.appendChild(document.createTextNode(' ' + match[2]));
+      } else {
+        strong.textContent = text;
+        el.appendChild(strong);
+      }
+    });
+  }
+  if (document.readyState !== 'loading') {
+    boldPreflightFirstSentence();
+  } else {
+    document.addEventListener('DOMContentLoaded', boldPreflightFirstSentence);
+  }
+})();
 </script>
 
+{% endblock %}
+
+{% block extra_js %}
+{# Load PDF.js unconditionally outside #main-content so HTMX swaps after async processing initialize cleanly. #}
+<script src="{% static 'vendor/pdfjs/pdf.min.js' %}" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script>
+  if (typeof pdfjsLib !== 'undefined') {
+    const _pdfWorkerUrl = new URL('{% static "vendor/pdfjs/pdf.worker.min.js" %}', window.location.origin).href;
+    window.PDFJS_WORKER_URL = _pdfWorkerUrl;
+    console.debug('pdfjs worker URL ->', _pdfWorkerUrl);
+    pdfjsLib.GlobalWorkerOptions.workerSrc = _pdfWorkerUrl;
+  }
+</script>
+<script>
+
+
+  function pdfPreview(url, previewGrid = null) {
+    // pdfDoc is stored outside the Alpine reactive object to prevent Alpine's
+    // Proxy from wrapping it — pdf.js uses private class fields (#d) which
+    // break when accessed through a Proxy.
+    let _pdfDoc = null;
+    let disposed = false;
+
+    return {
+      url,
+      grid: previewGrid,
+      currentPage: 1,
+      totalPages: 0,
+      visible: true,
+      showOverlay: true,
+      rendering: false,
+      _pendingRender: false,
+      _initStarted: false,
+
+      toggleVisible() {
+        this.visible = !this.visible;
+      },
+
+      async init() {
+        if (this._initStarted || typeof pdfjsLib === 'undefined') return;
+        this._initStarted = true;
+        try {
+          const doc = await pdfjsLib.getDocument(this.url).promise;
+          if (disposed) return doc.destroy();
+          _pdfDoc = doc;
+          this.totalPages = _pdfDoc.numPages;
+          await this.renderPage();
+        } catch(e) {
+          if (disposed) return;
+          console.error('PDF preview error:', e);
+          // Show a friendly message in the canvas area instead of a blank box
+          const canvas = document.getElementById('pdf-preview-canvas');
+          if (canvas) {
+            const ctx = canvas.getContext('2d');
+            canvas.width = 500; canvas.height = 120;
+            // Resolve DaisyUI v5 CSS variables via getComputedStyle
+            const cs = getComputedStyle(document.documentElement);
+            const bgColor  = cs.getPropertyValue('--color-base-200').trim()  || '#f3f4f6';
+            const errColor = cs.getPropertyValue('--color-error').trim()      || '#dc2626';
+            const subColor = cs.getPropertyValue('--color-base-content').trim() || '#6b7280';
+            ctx.fillStyle = bgColor;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = errColor;
+            ctx.font = 'bold 14px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('Preview unavailable — file not found on disk.', canvas.width / 2, 50);
+            ctx.fillStyle = subColor;
+            ctx.globalAlpha = 0.6;
+            ctx.font = '12px sans-serif';
+            ctx.fillText('Re-process the job to regenerate the imposed PDF.', canvas.width / 2, 75);
+            ctx.globalAlpha = 1.0;
+          }
+        }
+      },
+
+      destroy() {
+        disposed = true;
+        if (_pdfDoc) {
+          _pdfDoc.destroy();
+          _pdfDoc = null;
+        }
+      },
+
+      async renderPage() {
+        if (!_pdfDoc) return;
+        if (this.rendering) {
+          this._pendingRender = true;
+          return;
+        }
+        this.rendering = true;
+        this._pendingRender = false;
+        const targetPage = this.currentPage;
+        const targetOverlay = this.showOverlay;
+        try {
+          const page = await _pdfDoc.getPage(targetPage);
+          if (disposed) return;
+          const viewport = page.getViewport({ scale: 1.0 });
+
+          // Scale to fill the available container width at full quality.
+          // The 32px subtraction accounts for the container's inner padding.
+          const container = document.getElementById('pdf-preview-canvas');
+          const containerW = container ? container.closest('.relative.overflow-auto').clientWidth - 32 : window.innerWidth - 64;
+          const maxW = Math.max(containerW, 400);
+          const scale = maxW / viewport.width;
+          const scaledViewport = page.getViewport({ scale });
+
+          const canvas = document.getElementById('pdf-preview-canvas');
+          const overlay = document.getElementById('pdf-overlay-canvas');
+          if (!canvas) return;
+
+          canvas.width = scaledViewport.width;
+          canvas.height = scaledViewport.height;
+          overlay.width = scaledViewport.width;
+          overlay.height = scaledViewport.height;
+
+          const ctx = canvas.getContext('2d');
+          await page.render({ canvasContext: ctx, viewport: scaledViewport }).promise;
+
+          if (targetOverlay) {
+            this.drawOverlay(overlay, scaledViewport, scale);
+          } else {
+            overlay.getContext('2d').clearRect(0, 0, overlay.width, overlay.height);
+          }
+        } finally {
+          this.rendering = false;
+          if (
+            _pdfDoc &&
+            (this._pendingRender ||
+              this.currentPage !== targetPage ||
+              this.showOverlay !== targetOverlay)
+          ) {
+            this._pendingRender = false;
+            this.renderPage();
+          }
+        }
+      },
+
+      drawOverlay(overlay, viewport, scale) {
+        const ctx = overlay.getContext('2d');
+        ctx.clearRect(0, 0, overlay.width, overlay.height);
+
+        const activeGrid = this.grid;
+        if (!activeGrid) return;
+
+        const { cut_w_pt, cut_h_pt, bleed_pt, columns, rows } = activeGrid;
+        if (!cut_w_pt || !cut_h_pt) return;
+
+        const canvasW = overlay.width;
+        const canvasH = overlay.height;
+
+        // Scale: canvas pixels per pt (based on how pdf.js rendered the page)
+        const page_w_pt = viewport.width / scale;
+        const page_h_pt = viewport.height / scale;
+        const px_per_pt_x = canvasW / page_w_pt;
+        const px_per_pt_y = canvasH / page_h_pt;
+
+        // Cell size = trim + bleed on each side (matches impose_from_template)
+        const cell_w_pt = cut_w_pt + 2 * bleed_pt;
+        const cell_h_pt = cut_h_pt + 2 * bleed_pt;
+
+        // Auto-centre the grid on the sheet
+        const grid_w_pt = columns * cell_w_pt;
+        const grid_h_pt = rows * cell_h_pt;
+        const grid_offset_x_pt = (page_w_pt - grid_w_pt) / 2;
+        const grid_offset_y_pt = (page_h_pt - grid_h_pt) / 2;
+
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < columns; c++) {
+            // Trim box position in PDF points (Y from bottom, increasing upward)
+            const trim_left_pt   = grid_offset_x_pt + c * cell_w_pt + bleed_pt;
+            const trim_bottom_pt = page_h_pt - grid_offset_y_pt - (r + 1) * cell_h_pt + bleed_pt;
+
+            // Convert to canvas pixels (canvas Y from top)
+            const trim_x_px = trim_left_pt * px_per_pt_x;
+            const trim_y_px = (page_h_pt - trim_bottom_pt - cut_h_pt) * px_per_pt_y;
+            const trim_w_px = cut_w_pt * px_per_pt_x;
+            const trim_h_px = cut_h_pt * px_per_pt_y;
+
+            // Bleed box (dashed, outset from trim by bleed amount)
+            if (bleed_pt > 0) {
+              const bleed_px_x = bleed_pt * px_per_pt_x;
+              const bleed_px_y = bleed_pt * px_per_pt_y;
+              ctx.strokeStyle = 'rgba(239,68,68,0.5)';
+              ctx.lineWidth = 1.5;
+              ctx.setLineDash([6, 4]);
+              ctx.strokeRect(
+                trim_x_px - bleed_px_x,
+                trim_y_px - bleed_px_y,
+                trim_w_px + 2 * bleed_px_x,
+                trim_h_px + 2 * bleed_px_y
+              );
+            }
+
+            // Trim/cut box (solid red)
+            ctx.setLineDash([]);
+            ctx.strokeStyle = 'rgba(239,68,68,1)';
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(trim_x_px, trim_y_px, trim_w_px, trim_h_px);
+          }
+        }
+      },
+
+      async nextPage() {
+        if (this.currentPage < this.totalPages) {
+          this.currentPage++;
+          await this.renderPage();
+        }
+      },
+
+      async prevPage() {
+        if (this.currentPage > 1) {
+          this.currentPage--;
+          await this.renderPage();
+        }
+      },
+    };
+  }
+</script>
 {% endblock %}

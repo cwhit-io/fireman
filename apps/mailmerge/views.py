@@ -16,7 +16,11 @@ from django.views.generic import DeleteView, DetailView, ListView
 from apps.impose.image_utils import image_to_contentfile
 
 from .models import MailMergeJob
-from .services import generate_mailmerge_thumbnail, inspect_artwork_pdf
+from .services import (
+    generate_mailmerge_thumbnail,
+    inspect_artwork_pdf,
+    interleave_blank_pages,
+)
 from .tasks import process_mail_merge_task
 
 
@@ -493,27 +497,10 @@ class MailMergeJobDownloadAddressesPrintPreviewView(MailMergeAccessMixin, View):
             raise Http404("Address PDF not yet available.")
 
         try:
-            from pypdf import PdfReader, PdfWriter
-
-            # Build a new PDF with blank pages interleaved for duplex printing.
+            tmp_out = tempfile.TemporaryFile(suffix=".pdf")
             with job.address_pdf_file.open("rb") as f:
-                reader = PdfReader(f)
-                writer = PdfWriter()
-                for page in reader.pages:
-                    mb = page.mediabox
-                    w, h = float(mb.width), float(mb.height)
-                    if job.merge_page == 1:
-                        # Address on front — blank goes on the back
-                        writer.add_page(page)
-                        writer.add_blank_page(width=w, height=h)
-                    else:
-                        # Address on back — blank goes on the front
-                        writer.add_blank_page(width=w, height=h)
-                        writer.add_page(page)
-
-                tmp_out = tempfile.TemporaryFile(suffix=".pdf")
-                writer.write(tmp_out)
-                tmp_out.seek(0)
+                interleave_blank_pages(f, tmp_out, merge_page=job.merge_page)
+            tmp_out.seek(0)
 
             return FileResponse(
                 tmp_out,
@@ -611,7 +598,7 @@ class MailMergeJobSendGangupToFieryView(MailMergeAccessMixin, View):
 
         tmp_path = None
         try:
-            from apps.routing.services import send_to_fiery_lpr
+            from apps.routing.services import send_to_fiery
 
             try:
                 local_path = job.gangup_file.path
@@ -627,30 +614,26 @@ class MailMergeJobSendGangupToFieryView(MailMergeAccessMixin, View):
                     tmp_path = tmp.name
                 send_path = tmp_path
 
+            sheet_size_pt = None
+            if (
+                job.impose_template
+                and job.impose_template.sheet_width
+                and job.impose_template.sheet_height
+            ):
+                sheet_size_pt = (
+                    float(job.impose_template.sheet_width),
+                    float(job.impose_template.sheet_height),
+                )
+
             title = f"{job.name or str(job.pk)}_master"
-            # Send with a temporary preset override to create a master in slot 1
-            from types import SimpleNamespace
-
-            tmp_preset = SimpleNamespace(
-                printer_queue=preset.printer_queue,
-                copies=getattr(preset, "copies", 1),
-                fiery_options={
-                    **(preset.fiery_options or {}),
-                    "EFCreateMaster": "formC1",
-                },
-                extra_lpr_options=preset.extra_lpr_options or "",
-                media_size=getattr(preset, "media_size", ""),
-                media_type=getattr(preset, "media_type", ""),
-                duplex=getattr(preset, "duplex", ""),
-                color_mode=getattr(preset, "color_mode", ""),
-                tray=getattr(preset, "tray", ""),
-            )
-
-            send_to_fiery_lpr(
+            send_to_fiery(
                 send_path,
-                tmp_preset,
+                preset,
                 title=title,
                 print_user=f"Ember - {request.user.username}",
+                sheet_size_pt=sheet_size_pt,
+                extra_attributes={"EFCreateMaster": "formC1"},
+                via="lpr",
             )
             messages.success(request, "Gang-up PDF sent to printer.")
         except Exception as exc:
@@ -665,7 +648,7 @@ class MailMergeJobSendGangupToFieryView(MailMergeAccessMixin, View):
         return redirect("mailmerge:detail", pk=pk)
 
 
-class MailMergeJobSendAddressesToFieryView(LoginRequiredMixin, View):
+class MailMergeJobSendAddressesToFieryView(MailMergeAccessMixin, View):
     """Send the address step-and-repeat PDF to the Fiery with blank pages interleaved.
 
     For two-sided printing the address PDF needs a blank page paired with each
@@ -697,51 +680,33 @@ class MailMergeJobSendAddressesToFieryView(LoginRequiredMixin, View):
 
         tmp_path = None
         try:
-            from pypdf import PdfReader, PdfWriter
-
-            from apps.routing.services import send_to_fiery_lpr
-
-            # Build a new PDF with blank pages interleaved for duplex printing.
-            with job.address_pdf_file.open("rb") as f:
-                reader = PdfReader(f)
-                writer = PdfWriter()
-                for page in reader.pages:
-                    mb = page.mediabox
-                    w, h = float(mb.width), float(mb.height)
-                    if job.merge_page == 1:
-                        # Address on front — blank goes on the back
-                        writer.add_page(page)
-                        writer.add_blank_page(width=w, height=h)
-                    else:
-                        # Address on back — blank goes on the front
-                        writer.add_blank_page(width=w, height=h)
-                        writer.add_page(page)
+            from apps.routing.services import send_to_fiery
 
             with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
-                writer.write(tmp)
                 tmp_path = tmp.name
+                with job.address_pdf_file.open("rb") as f:
+                    interleave_blank_pages(f, tmp, merge_page=job.merge_page)
+
+            sheet_size_pt = None
+            if (
+                job.impose_template
+                and job.impose_template.sheet_width
+                and job.impose_template.sheet_height
+            ):
+                sheet_size_pt = (
+                    float(job.impose_template.sheet_width),
+                    float(job.impose_template.sheet_height),
+                )
 
             title = f"{job.name or str(job.pk)}_addresses"
-            # Send with a temporary preset override to use master in slot 1
-            from types import SimpleNamespace
-
-            tmp_preset = SimpleNamespace(
-                printer_queue=preset.printer_queue,
-                copies=getattr(preset, "copies", 1),
-                fiery_options={**(preset.fiery_options or {}), "EFUseMaster": "formC1"},
-                extra_lpr_options=preset.extra_lpr_options or "",
-                media_size=getattr(preset, "media_size", ""),
-                media_type=getattr(preset, "media_type", ""),
-                duplex=getattr(preset, "duplex", ""),
-                color_mode=getattr(preset, "color_mode", ""),
-                tray=getattr(preset, "tray", ""),
-            )
-
-            send_to_fiery_lpr(
+            send_to_fiery(
                 tmp_path,
-                tmp_preset,
+                preset,
                 title=title,
                 print_user=f"Ember - {request.user.username}",
+                sheet_size_pt=sheet_size_pt,
+                extra_attributes={"EFUseMaster": "formC1"},
+                via="lpr",
             )
             messages.success(request, "Address PDF sent to printer.")
         except Exception as exc:
@@ -756,7 +721,7 @@ class MailMergeJobSendAddressesToFieryView(LoginRequiredMixin, View):
         return redirect("mailmerge:detail", pk=pk)
 
 
-class MailMergeJobRecordsView(LoginRequiredMixin, View):
+class MailMergeJobRecordsView(MailMergeAccessMixin, View):
     """JSON endpoint: return parsed CSV records for client-side record preview."""
 
     def get(self, request, pk):
