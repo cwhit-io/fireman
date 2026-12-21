@@ -20,8 +20,7 @@ from apps.impose.models import ImpositionTemplate, ProductCategory
 from .models import PrintJob
 from .services import (
     compute_fiery_name,
-    run_preflight_for_job,
-    validate_and_repair_pdf,
+    validate_pdf_file,
 )
 from .tasks import process_job_task
 
@@ -60,6 +59,12 @@ class JobListView(LoginRequiredMixin, ListView):
                 "imposition_template__sheet_size",
                 "cutter_program",
             )
+            .defer(
+                "preflight_rules_triggered",
+                "preflight_messages",
+                "preflight_images",
+                "preflight_notes",
+            )
         )
         if not self.request.user.is_staff:
             qs = qs.filter(owner=self.request.user)
@@ -77,6 +82,11 @@ class JobListView(LoginRequiredMixin, ListView):
         ctx["saved_jobs"] = _apply_job_search(
             saved_qs.select_related(
                 "imposition_template__sheet_size", "cutter_program", "routing_preset"
+            ).defer(
+                "preflight_rules_triggered",
+                "preflight_messages",
+                "preflight_images",
+                "preflight_notes",
             ),
             query,
         )
@@ -151,8 +161,26 @@ class JobUploadView(LoginRequiredMixin, View):
 
     def post(self, request):
         file = request.FILES.get("file")
+        category_id = request.POST.get("category_id", "").strip() or None
+        template_id = request.POST.get("template_id", "").strip()
+
+        def _error_ctx():
+            return self._template_context(category_id, template_id)
+
+        if not file:
+            messages.error(request, "No file selected.")
+            return render(request, self.template_name, _error_ctx(), status=400)
+
+        max_bytes = settings.MAX_PDF_UPLOAD_BYTES
+        if file.size > max_bytes:
+            max_mb = max_bytes // (1024 * 1024)
+            messages.error(
+                request, f"File is too large. Maximum allowed size is {max_mb} MB."
+            )
+            return render(request, self.template_name, _error_ctx(), status=400)
+
         # Accept image uploads (JPG/PNG) and convert to single-page PDF
-        if file and not file.name.lower().endswith(".pdf"):
+        if not file.name.lower().endswith(".pdf"):
             content_type = getattr(file, "content_type", "").lower()
             if content_type in (
                 "image/jpeg",
@@ -166,31 +194,28 @@ class JobUploadView(LoginRequiredMixin, View):
                 except Exception:
                     # fallback: keep original file and let validation report an error
                     pass
-        category_id = request.POST.get("category_id", "").strip() or None
-        template_id = request.POST.get("template_id", "").strip()
-        ctx = self._template_context(category_id, template_id)
-        if not file:
-            messages.error(request, "No file selected.")
-            return render(request, self.template_name, ctx, status=400)
+
         if not file.name.lower().endswith(".pdf"):
             messages.error(request, "Only PDF files are accepted.")
-            return render(request, self.template_name, ctx, status=400)
+            return render(request, self.template_name, _error_ctx(), status=400)
 
-        max_bytes = settings.MAX_PDF_UPLOAD_BYTES
-        if file.size > max_bytes:
-            max_mb = max_bytes // (1024 * 1024)
-            messages.error(
-                request, f"File is too large. Maximum allowed size is {max_mb} MB."
-            )
-            return render(request, self.template_name, ctx, status=400)
+        if not template_id:
+            messages.error(request, "Please select a template.")
+            return render(request, self.template_name, _error_ctx(), status=400)
+        try:
+            template = ImpositionTemplate.objects.select_related(
+                "cutter_program", "routing_preset"
+            ).get(pk=int(template_id))
+        except (ImpositionTemplate.DoesNotExist, ValueError):
+            messages.error(request, "Selected template not found.")
+            return render(request, self.template_name, _error_ctx(), status=400)
 
-        # Validate and optionally repair the PDF before saving
-        repaired_bytes, pdf_warnings = validate_and_repair_pdf(file)
-        if repaired_bytes is None:
-            # Unrecoverable — show all warnings as errors
+        # Validate directly from the upload handle; only buffer bytes on repair.
+        ok, repaired_bytes, pdf_warnings, meta = validate_pdf_file(file)
+        if not ok:
             for w in pdf_warnings:
                 messages.error(request, w)
-            return render(request, self.template_name, ctx, status=400)
+            return render(request, self.template_name, _error_ctx(), status=400)
 
         # Capture user-provided job options
         pages_are_unique = request.POST.get("pages_are_unique") == "on"
@@ -204,42 +229,24 @@ class JobUploadView(LoginRequiredMixin, View):
             is_double_sided=is_double_sided,
             pages_are_unique=pages_are_unique,
             fit_mode=fit_mode,
+            page_count=meta.get("page_count"),
+            page_width=meta.get("page_width"),
+            page_height=meta.get("page_height"),
+            imposition_template=template,
+            cutter_program=template.cutter_program,
+            routing_preset=template.routing_preset,
             owner=request.user if request.user.is_authenticated else None,
         )
-        # Save the (possibly repaired) PDF
-        job.file.save(file.name, ContentFile(repaired_bytes), save=True)
+        # Save clean uploads directly without copying into a bytes buffer.
+        if repaired_bytes is not None:
+            job.file.save(file.name, ContentFile(repaired_bytes), save=True)
+        else:
+            job.file.save(file.name, file, save=True)
 
-        # Warn the user about any repairs made
         for w in pdf_warnings:
             messages.warning(request, w)
 
-        # Apply the selected template
-        if not template_id:
-            messages.error(request, "Please select a template.")
-            job.delete()
-            return render(request, self.template_name, ctx, status=400)
-        try:
-            template = ImpositionTemplate.objects.select_related(
-                "cutter_program", "routing_preset"
-            ).get(pk=int(template_id))
-            job.imposition_template = template
-            job.cutter_program = template.cutter_program
-            job.routing_preset = template.routing_preset
-            job.save(
-                update_fields=[
-                    "imposition_template",
-                    "cutter_program",
-                    "routing_preset",
-                ]
-            )
-        except (ImpositionTemplate.DoesNotExist, ValueError):
-            messages.error(request, "Selected template not found.")
-            job.delete()
-            return render(request, self.template_name, ctx, status=400)
-
-        # Run preflight first — it may correct the file orientation and overwrite
-        # job.file on disk/DB before the task reads it.
-        run_preflight_for_job(job, pdf_bytes=repaired_bytes)
+        # Preflight runs inside process_job_task so Daphne stays non-blocking.
         process_job_task.delay(str(job.pk))
         messages.success(request, f"Job '{job.name}' submitted successfully.")
         return redirect("jobs:detail", pk=job.pk)
@@ -299,6 +306,7 @@ class JobApplyTemplateView(LoginRequiredMixin, View):
         if fit_mode in PrintJob.FitMode.values:
             job.fit_mode = fit_mode
         job.status = PrintJob.Status.PENDING
+        job.preflight_status = ""
         job.save(
             update_fields=[
                 "imposition_template",
@@ -306,12 +314,10 @@ class JobApplyTemplateView(LoginRequiredMixin, View):
                 "routing_preset",
                 "fit_mode",
                 "status",
+                "preflight_status",
             ]
         )
-        # Run preflight first — it may correct orientation and overwrite job.file
-        # before the task reads it.
-        run_preflight_for_job(job)
-        # Re-process the job (task reads the already-corrected file).
+        # Preflight + imposition run inside process_job_task.
         process_job_task.delay(str(job.pk))
         messages.success(
             request, f"Template '{template.name}' applied — job is being re-processed."
@@ -510,14 +516,25 @@ class JobResendView(LoginRequiredMixin, View):
 
         tmp_path = None
         try:
-            with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
-                with job.imposed_file.open("rb") as f:
-                    tmp.write(f.read())
-                tmp_path = tmp.name
+            import shutil
+
+            try:
+                local_path = job.imposed_file.path
+            except (NotImplementedError, AttributeError, ValueError):
+                local_path = None
+
+            if local_path and os.path.isfile(local_path):
+                send_path = local_path
+            else:
+                with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
+                    with job.imposed_file.open("rb") as f:
+                        shutil.copyfileobj(f, tmp)
+                    tmp_path = tmp.name
+                send_path = tmp_path
 
             job_title = compute_fiery_name(job)
             send_to_fiery_lpr(
-                tmp_path,
+                send_path,
                 job.routing_preset,
                 title=job_title,
                 duplex_override=duplex_override,

@@ -96,11 +96,25 @@ services:
     image: ${APP_IMAGE:-ghcr.io/cwhit-io/fireman:latest}
     build: *app-build
     restart: unless-stopped
-    command: ["celery", "-A", "config", "worker", "-l", "info"]
+    command:
+      [
+        "celery",
+        "-A",
+        "config",
+        "worker",
+        "-l",
+        "info",
+        "--concurrency=2",
+        "--prefetch-multiplier=1",
+        "--max-tasks-per-child=30",
+        "--max-memory-per-child=512000",
+      ]
     env_file:
       - path: ${ENV_FILE:-.env}
         required: false
-    environment: *app-env
+    environment:
+      <<: *app-env
+      MALLOC_ARENA_MAX: "2"
     volumes: *app-volumes
     healthcheck:
       test: ["CMD-SHELL", "celery -A config inspect ping -d celery@$$HOSTNAME --timeout 5"]

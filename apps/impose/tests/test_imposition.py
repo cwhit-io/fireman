@@ -984,3 +984,139 @@ class TestCutMarks:
             f'cell_h should be {expected_cell_h:.2f} pt ({5.75}" incl bleed) '
             f"but got {layout['cell_h']:.2f}"
         )
+
+
+class TestFormXObjectOptimization:
+    """Verify Form XObject sharing, /BBox clipping, and single-embedded barcodes."""
+
+    def test_step_repeat_shares_single_form_xobject_and_image(self):
+        """21-up step-and-repeat must not duplicate image bytes 21 times."""
+        from PIL import Image
+        from pypdf import PdfReader
+        from reportlab.lib.utils import ImageReader
+        from reportlab.pdfgen import canvas as rl_canvas
+
+        from apps.impose.services import impose_step_repeat
+
+        img = Image.effect_noise((300, 300), 40).convert("RGB")
+        img_buf = io.BytesIO()
+        img.save(img_buf, format="JPEG", quality=85)
+        img_buf.seek(0)
+
+        src_buf = io.BytesIO()
+        c = rl_canvas.Canvas(src_buf, pagesize=(252, 144))
+        c.drawImage(ImageReader(img_buf), 0, 0, width=252, height=144)
+        c.showPage()
+        c.save()
+        src_bytes = src_buf.getvalue()
+
+        out = io.BytesIO()
+        impose_step_repeat(
+            io.BytesIO(src_bytes),
+            out,
+            columns=3,
+            rows=7,
+            sheet_width=900,
+            sheet_height=1368,
+            bleed=9,
+        )
+        out_bytes = out.getvalue()
+        # Must stay close to 1x source size, nowhere near 21x.
+        assert len(out_bytes) < len(src_bytes) * 2
+
+        page = PdfReader(io.BytesIO(out_bytes)).pages[0]
+        xobjs = page["/Resources"]["/XObject"]
+        assert len(xobjs) == 1
+        fx = next(iter(xobjs.values())).get_object()
+        assert str(fx["/Subtype"]) == "/Form"
+        assert "/BBox" in fx
+
+    def test_barcode_xobject_shared_across_multiple_sheets(self):
+        """A multi-sheet job embeds the barcode Image XObject once, not per sheet."""
+        from pypdf import PdfReader
+
+        from apps.impose.models import ImpositionTemplate
+        from apps.impose.services import impose_from_template
+
+        buf = io.BytesIO()
+        w = PdfWriter()
+        for _ in range(3):
+            w.add_page(PageObject.create_blank_page(width=288, height=432))
+        w.write(buf)
+
+        tmpl = ImpositionTemplate.objects.create(
+            name="Shared barcode test",
+            sheet_width=936,
+            sheet_height=1368,
+            columns=2,
+            rows=2,
+            barcode_x=18,
+            barcode_y=18,
+            barcode_width=90,
+            barcode_height=25.2,
+            print_barcode=True,
+        )
+        out = io.BytesIO()
+        impose_from_template(
+            tmpl,
+            io.BytesIO(buf.getvalue()),
+            out,
+            pages_are_unique=True,
+            is_double_sided=True,
+            barcode_value="1",
+        )
+        reader = PdfReader(io.BytesIO(out.getvalue()))
+        assert len(reader.pages) == 3
+        bc_refs = {
+            p["/Resources"]["/XObject"].raw_get("/Bc0").idnum for p in reader.pages
+        }
+        assert len(bc_refs) == 1
+        # Total PDF with 3 sheets + barcode stays tiny (single Flate image).
+        assert len(out.getvalue()) < 20_000
+
+    def test_validate_pdf_file_streams_clean_pdf(self):
+        """validate_pdf_file returns repaired_bytes=None and metadata for clean PDFs."""
+        from core.pdf_utils import validate_pdf_file
+
+        pdf = _make_pdf_with_mediabox(288.0, 432.0)
+
+        class _FakeField:
+            def __init__(self, data: bytes):
+                self._buf = io.BytesIO(data)
+
+            def open(self, mode="rb"):
+                self._buf.seek(0)
+                return self._buf
+
+            def seek(self, pos):
+                self._buf.seek(pos)
+
+        ok, repaired, warnings, meta = validate_pdf_file(_FakeField(pdf))
+        assert ok is True
+        assert repaired is None
+        assert warnings == []
+        assert meta["page_count"] == 1
+        assert meta["page_width"] == pytest.approx(288.0)
+        assert meta["page_height"] == pytest.approx(432.0)
+
+    def test_validate_pdf_file_keeps_uploaded_file_open(self):
+        """validate_pdf_file must not close an already-open InMemoryUploadedFile."""
+        from django.core.files.uploadedfile import InMemoryUploadedFile
+
+        from core.pdf_utils import validate_pdf_file
+
+        pdf = _make_pdf_with_mediabox(288.0, 432.0)
+        uploaded = InMemoryUploadedFile(
+            file=io.BytesIO(pdf),
+            field_name="file",
+            name="upload.pdf",
+            content_type="application/pdf",
+            size=len(pdf),
+            charset=None,
+        )
+        ok, repaired, warnings, meta = validate_pdf_file(uploaded)
+        assert ok is True
+        assert repaired is None
+        assert warnings == []
+        assert not uploaded.closed
+        assert uploaded.read() == pdf

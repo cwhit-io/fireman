@@ -651,7 +651,8 @@ class TestBuildAddressSteprepeat:
         page = PdfReader(out).pages[0]
         contents = page.get("/Contents")
         data = contents.get_data() if hasattr(contents, "get_data") else b""
-        assert b"100.000 50.000 Td" in data
+        # ReportLab places text with `1 0 0 1 x y Tm`; pypdf legacy used `x y Td`.
+        assert b"1 0 0 1 100 50 Tm" in data or b"100.000 50.000 Td" in data
 
 
 # ── Integration tests: new views ─────────────────────────────────────────

@@ -291,6 +291,16 @@ CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = TIME_ZONE
+# Tune worker for heavy PDF tasks on modest hosts (avoid backlog + bound RSS).
+# All task callers are fire-and-forget DB updaters (no AsyncResult/.get() reads).
+CELERY_WORKER_PREFETCH_MULTIPLIER = env.int("CELERY_WORKER_PREFETCH_MULTIPLIER", default=1)
+CELERY_WORKER_CONCURRENCY = env.int("CELERY_WORKER_CONCURRENCY", default=2)
+CELERY_WORKER_MAX_TASKS_PER_CHILD = env.int("CELERY_WORKER_MAX_TASKS_PER_CHILD", default=30)
+# Note: Celery expects kilobytes here (512_000 KB ≈ 500 MB).
+CELERY_WORKER_MAX_MEMORY_PER_CHILD = env.int(
+    "CELERY_WORKER_MAX_MEMORY_PER_CHILD", default=512_000
+)
+CELERY_TASK_IGNORE_RESULT = env.bool("CELERY_TASK_IGNORE_RESULT", default=True)
 CELERY_BEAT_SCHEDULE = {
     "purge-old-print-jobs": {
         "task": "apps.jobs.tasks.purge_old_jobs_task",

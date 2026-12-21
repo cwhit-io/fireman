@@ -51,12 +51,18 @@ def send_job_task(job_id: str, duplex_override: str | None = None) -> None:
         logger.info(
             "Sending job %s to %s with title %r", job.pk, preset.printer_queue, title
         )
+        sheet_size_pt = None
+        if job.imposition_template_id and job.imposed_file:
+            tmpl = job.imposition_template
+            if tmpl and tmpl.sheet_width and tmpl.sheet_height:
+                sheet_size_pt = (float(tmpl.sheet_width), float(tmpl.sheet_height))
         send_to_fiery_ipp(
             pdf_file.path,
             preset.printer_queue,
             preset,
             title=title,
             duplex_override=duplex_override,
+            sheet_size_pt=sheet_size_pt,
         )
         job.status = PrintJob.Status.SENT
         job.sent_at = timezone.now()
