@@ -290,6 +290,28 @@ def _proportional_trim_scale(
     return max(scale_x, scale_y)
 
 
+def _will_rotate_for_trim(
+    file_w: float,
+    file_h: float,
+    trim_w_pt: float,
+    trim_h_pt: float,
+    size_tol_pt: float,
+    ar_tol_pct: float,
+) -> bool:
+    """Return True if preflight will rotate the page 90° CW to match trim orientation."""
+    if file_w <= 0 or file_h <= 0 or trim_w_pt <= 0 or trim_h_pt <= 0:
+        return False
+    if _in_expected_trim_range(file_w, file_h, trim_w_pt, trim_h_pt, size_tol_pt):
+        return False
+    if _ar_delta_pct(file_w, file_h, trim_w_pt, trim_h_pt) <= ar_tol_pct:
+        return False
+    return (
+        file_h != file_w
+        and trim_h_pt != trim_w_pt
+        and (file_h > file_w) != (trim_h_pt > trim_w_pt)
+    )
+
+
 def _ar_delta_pct(w1: float, h1: float, w2: float, h2: float) -> float:
     """Return the aspect-ratio difference as a percentage."""
     if h1 == 0 or h2 == 0:
@@ -299,20 +321,47 @@ def _ar_delta_pct(w1: float, h1: float, w2: float, h2: float) -> float:
     return abs(ar1 - ar2) / max(ar1, ar2) * 100.0
 
 
+def _colorspace_is_rgb(cs) -> bool:
+    """Return True if a PDF ColorSpace object represents RGB."""
+    if cs is None:
+        return False
+    if hasattr(cs, "get_object"):
+        cs = cs.get_object()
+    if str(cs) in ("/DeviceRGB", "/sRGB"):
+        return True
+    if hasattr(cs, "__iter__") and not isinstance(cs, str | bytes):
+        cs_parts = list(cs)
+        if not cs_parts:
+            return False
+        head = str(cs_parts[0])
+        if head in ("/DeviceRGB", "/sRGB"):
+            return True
+        if head == "/Indexed" and len(cs_parts) >= 2:
+            return _colorspace_is_rgb(cs_parts[1])
+    return False
+
+
 def _detect_rgb_colorspace(page) -> bool:
-    """Return True if any resource on the page appears to use an RGB colorspace."""
-    try:
-        resources = page.get("/Resources")
+    """Return True if any resource on the page (including Form XObjects) uses RGB."""
+
+    def _scan_resources(resources, visited: set) -> bool:
         if resources is None:
             return False
-        cs_dict = resources.get("/ColorSpace", {})
+        if hasattr(resources, "get_object"):
+            resources = resources.get_object()
+        if not hasattr(resources, "get"):
+            return False
+
+        cs_dict = resources.get("/ColorSpace")
+        if hasattr(cs_dict, "get_object"):
+            cs_dict = cs_dict.get_object()
         for _k, cs in (cs_dict or {}).items():
-            if hasattr(cs, "__iter__"):
-                cs_list = list(cs)
-                if cs_list and str(cs_list[0]) in ("/DeviceRGB", "/sRGB"):
-                    return True
-        # Check inline image XObjects
-        xobj = resources.get("/XObject", {})
+            if _colorspace_is_rgb(cs):
+                return True
+
+        xobj = resources.get("/XObject")
+        if hasattr(xobj, "get_object"):
+            xobj = xobj.get_object()
         for _k, xobj_ref in (xobj or {}).items():
             try:
                 xobj_obj = (
@@ -320,20 +369,29 @@ def _detect_rgb_colorspace(page) -> bool:
                     if hasattr(xobj_ref, "get_object")
                     else xobj_ref
                 )
-                subtype = xobj_obj.get("/Subtype", "")
-                if str(subtype) == "/Image":
-                    cs = xobj_obj.get("/ColorSpace", "")
-                    if str(cs) in ("/DeviceRGB", "/sRGB"):
+                obj_key = (
+                    ("indirect", xobj_ref.idnum, xobj_ref.generation)
+                    if hasattr(xobj_ref, "idnum")
+                    else ("id", id(xobj_obj))
+                )
+                if obj_key in visited:
+                    continue
+                visited.add(obj_key)
+                subtype = str(xobj_obj.get("/Subtype", ""))
+                if subtype == "/Image":
+                    if _colorspace_is_rgb(xobj_obj.get("/ColorSpace")):
                         return True
-                    if hasattr(cs, "__iter__"):
-                        cs_parts = list(cs)
-                        if cs_parts and str(cs_parts[0]) in ("/DeviceRGB", "/sRGB"):
-                            return True
+                elif subtype == "/Form":
+                    if _scan_resources(xobj_obj.get("/Resources"), visited):
+                        return True
             except Exception:
                 continue
+        return False
+
+    try:
+        return _scan_resources(page.get("/Resources"), set())
     except Exception:
-        pass
-    return False
+        return False
 
 
 def _check_image_dpi(
@@ -345,8 +403,9 @@ def _check_image_dpi(
     """
     Return (min_dpi, critical_dpi_below_minimum) for raster images on the page.
 
-    ``page_scale`` is the uniform scale factor applied when the page is
-    proportionally scaled to trim (e.g. ``< 1.0`` when shrinking an oversized
+    Recurses into ``/Subtype /Form`` XObjects with CTM composition and cycle
+    protection. ``page_scale`` is the uniform scale factor applied when the page
+    is proportionally scaled to trim (e.g. ``< 1.0`` when shrinking an oversized
     artboard down to trim).
 
     Returns (None, None) if no raster images are found (pure vector).
@@ -356,20 +415,17 @@ def _check_image_dpi(
     if page_scale <= 0:
         page_scale = 1.0
 
-    try:
-        # Prefer computing rendered size from the page content stream CTM
-        content = page.get_contents()
-        resources = page.get("/Resources") or {}
-        xobjects = resources.get("/XObject") or {}
+    dpi_minimum = _cfg_int("DPI_MINIMUM", 150)
 
-        # CTM stack (a,b,c,d,e,f) — start with identity
+    try:
         import math
+
+        from pypdf.generic import ContentStream
 
         def identity():
             return (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 
         def mul_ctm(m1, m2):
-            # multiply two 3x3 affine matrices stored as 6-tuples
             a1, b1, c1, d1, e1, f1 = m1
             a2, b2, c2, d2, e2, f2 = m2
             a = a1 * a2 + c1 * b2
@@ -383,14 +439,51 @@ def _check_image_dpi(
         def vec_len(a, b):
             return abs(math.hypot(a, b))
 
-        if content is not None:
-            raw_content = content.get_data() if hasattr(content, "get_data") else b""
-            # Skip full content.operations materialization when no image ops exist.
+        def record_image(pix_w: int, pix_h: int, ctm) -> None:
+            nonlocal min_dpi_found, critical_dpi
+            if pix_w <= 0 or pix_h <= 0:
+                return
+            a, b, c, d, _e, _f = ctm
+            rendered_w_pts = vec_len(a, b)
+            rendered_h_pts = vec_len(c, d)
+            if rendered_w_pts <= 0 or rendered_h_pts <= 0:
+                rendered_w_pts = trim_w_pt
+                rendered_h_pts = trim_h_pt
+            else:
+                rendered_w_pts *= page_scale
+                rendered_h_pts *= page_scale
+            if rendered_w_pts <= 0 or rendered_h_pts <= 0:
+                return
+            dpi_x = int(pix_w * 72.0 / rendered_w_pts)
+            dpi_y = int(pix_h * 72.0 / rendered_h_pts)
+            dpi = min(dpi_x, dpi_y)
+            if min_dpi_found is None or dpi < min_dpi_found:
+                min_dpi_found = dpi
+            if dpi < dpi_minimum:
+                if critical_dpi is None or dpi < critical_dpi:
+                    critical_dpi = dpi
+
+        def resolve_dict(obj):
+            if obj is None:
+                return {}
+            return obj.get_object() if hasattr(obj, "get_object") else obj
+
+        pdf_doc = getattr(page, "pdf", None)
+
+        def scan_ops(content_obj, resources_obj, initial_ctm, active_forms: frozenset):
+            if content_obj is None:
+                return
+            resources = resolve_dict(resources_obj)
+            xobjects = resolve_dict(resources.get("/XObject")) if resources else {}
+            raw_content = (
+                content_obj.get_data() if hasattr(content_obj, "get_data") else b""
+            )
             if not xobjects and b"BI" not in raw_content:
-                return None, None
-            ops = content.operations
-            ctm_stack = [identity()]
-            current_ctm = identity()
+                return
+
+            ops = content_obj.operations
+            ctm_stack = [initial_ctm]
+            current_ctm = initial_ctm
 
             for params, op in ops:
                 try:
@@ -400,9 +493,8 @@ def _check_image_dpi(
                         if ctm_stack:
                             current_ctm = ctm_stack.pop()
                         else:
-                            current_ctm = identity()
+                            current_ctm = initial_ctm
                     elif op == b"cm":
-                        # params are six numbers
                         try:
                             nums = [float(n) for n in params]
                             matrix = (
@@ -417,18 +509,12 @@ def _check_image_dpi(
                         except Exception:
                             pass
                     elif op == b"Do":
-                        # params may be a NameObject or list — take first
                         if not params:
                             continue
-                        name = params[0]
-                        # name might be a NameObject like '/Im0' — convert to str key
                         try:
-                            key = str(name)
+                            key = str(params[0])
                         except Exception:
-                            key = None
-                        if key is None:
                             continue
-                        # look up the XObject
                         xobj_ref = xobjects.get(key) or xobjects.get(
                             key.replace("/", "")
                         )
@@ -443,98 +529,101 @@ def _check_image_dpi(
                         if subtype == "/Image":
                             pix_w = int(xobj_obj.get("/Width", 0))
                             pix_h = int(xobj_obj.get("/Height", 0))
-                            if pix_w <= 0 or pix_h <= 0:
+                            record_image(pix_w, pix_h, current_ctm)
+                        elif subtype == "/Form":
+                            form_key = (
+                                ("indirect", xobj_ref.idnum, xobj_ref.generation)
+                                if hasattr(xobj_ref, "idnum")
+                                else ("id", id(xobj_obj))
+                            )
+                            if form_key in active_forms:
                                 continue
-                            # compute rendered width/height in points from CTM
-                            a, b, c, d, e, f = current_ctm
-                            rendered_w_pts = vec_len(a, b)
-                            rendered_h_pts = vec_len(c, d)
-                            # if CTM produced zero, fallback to page trim
-                            if rendered_w_pts <= 0 or rendered_h_pts <= 0:
-                                rendered_w_pts = trim_w_pt
-                                rendered_h_pts = trim_h_pt
-                            else:
-                                rendered_w_pts *= page_scale
-                                rendered_h_pts *= page_scale
-                            dpi_x = int(pix_w * 72.0 / rendered_w_pts)
-                            dpi_y = int(pix_h * 72.0 / rendered_h_pts)
-                            dpi = min(dpi_x, dpi_y)
-                            if min_dpi_found is None or dpi < min_dpi_found:
-                                min_dpi_found = dpi
-                            dpi_minimum = _cfg_int("DPI_MINIMUM", 150)
-                            if dpi < dpi_minimum:
-                                if critical_dpi is None or dpi < critical_dpi:
-                                    critical_dpi = dpi
+                            form_matrix = identity()
+                            raw_matrix = xobj_obj.get("/Matrix")
+                            if raw_matrix is not None:
+                                try:
+                                    m_vals = [float(v) for v in raw_matrix]
+                                    if len(m_vals) == 6:
+                                        form_matrix = tuple(m_vals)
+                                except Exception:
+                                    pass
+                            form_ctm = mul_ctm(current_ctm, form_matrix)
+                            form_resources = xobj_obj.get("/Resources") or resources
+                            try:
+                                form_stream = ContentStream(xobj_obj, pdf_doc)
+                            except Exception:
+                                continue
+                            scan_ops(
+                                form_stream,
+                                form_resources,
+                                form_ctm,
+                                active_forms | {form_key},
+                            )
                     elif op == b"INLINE IMAGE":
-                        # params contains dict with settings incl. 'W' and 'H'
                         try:
-                            settings = params[0]["settings"]
-                            pix_w = int(settings.get("W", 0))
-                            pix_h = int(settings.get("H", 0))
-                            if pix_w <= 0 or pix_h <= 0:
-                                continue
-                            a, b, c, d, e, f = current_ctm
-                            rendered_w_pts = vec_len(a, b)
-                            rendered_h_pts = vec_len(c, d)
-                            if rendered_w_pts <= 0 or rendered_h_pts <= 0:
-                                rendered_w_pts = trim_w_pt
-                                rendered_h_pts = trim_h_pt
-                            else:
-                                rendered_w_pts *= page_scale
-                                rendered_h_pts *= page_scale
-                            dpi_x = int(pix_w * 72.0 / rendered_w_pts)
-                            dpi_y = int(pix_h * 72.0 / rendered_h_pts)
-                            dpi = min(dpi_x, dpi_y)
-                            if min_dpi_found is None or dpi < min_dpi_found:
-                                min_dpi_found = dpi
-                            dpi_minimum = _cfg_int("DPI_MINIMUM", 150)
-                            if dpi < dpi_minimum:
-                                if critical_dpi is None or dpi < critical_dpi:
-                                    critical_dpi = dpi
+                            img_settings = params[0]["settings"]
+                            pix_w = int(img_settings.get("W", 0))
+                            pix_h = int(img_settings.get("H", 0))
+                            record_image(pix_w, pix_h, current_ctm)
                         except Exception:
                             continue
                 except Exception:
-                    # continue parsing other operations on errors
                     continue
-        # If we found nothing via content parsing, fallback to resource scan
-        if min_dpi_found is None:
-            resources = page.get("/Resources")
-            if resources is None:
-                return None, None
-            xobj = resources.get("/XObject", {})
-            if not xobj:
-                return None, None
 
-            for _k, xobj_ref in xobj.items():
-                try:
-                    xobj_obj = (
-                        xobj_ref.get_object()
-                        if hasattr(xobj_ref, "get_object")
-                        else xobj_ref
-                    )
-                    subtype = xobj_obj.get("/Subtype", "")
-                    if str(subtype) != "/Image":
+        content = page.get_contents()
+        if content is not None:
+            scan_ops(content, page.get("/Resources"), identity(), frozenset())
+
+        # If we found nothing via content parsing, fallback to recursive resource scan
+        if min_dpi_found is None:
+
+            def scan_resources_fallback(resources_obj, visited: set) -> None:
+                nonlocal min_dpi_found, critical_dpi
+                resources = resolve_dict(resources_obj)
+                if not resources:
+                    return
+                xobj = resolve_dict(resources.get("/XObject"))
+                if not xobj:
+                    return
+                for _k, xobj_ref in xobj.items():
+                    try:
+                        xobj_obj = (
+                            xobj_ref.get_object()
+                            if hasattr(xobj_ref, "get_object")
+                            else xobj_ref
+                        )
+                        obj_key = (
+                            ("indirect", xobj_ref.idnum, xobj_ref.generation)
+                            if hasattr(xobj_ref, "idnum")
+                            else ("id", id(xobj_obj))
+                        )
+                        if obj_key in visited:
+                            continue
+                        visited.add(obj_key)
+                        subtype = str(xobj_obj.get("/Subtype", ""))
+                        if subtype == "/Image":
+                            pix_w = int(xobj_obj.get("/Width", 0))
+                            pix_h = int(xobj_obj.get("/Height", 0))
+                            if pix_w <= 0 or pix_h <= 0:
+                                continue
+                            rendered_w = trim_w_pt / 72.0
+                            rendered_h = trim_h_pt / 72.0
+                            if rendered_w <= 0 or rendered_h <= 0:
+                                continue
+                            dpi_x = int(pix_w / rendered_w)
+                            dpi_y = int(pix_h / rendered_h)
+                            dpi = min(dpi_x, dpi_y)
+                            if min_dpi_found is None or dpi < min_dpi_found:
+                                min_dpi_found = dpi
+                            if dpi < dpi_minimum:
+                                if critical_dpi is None or dpi < critical_dpi:
+                                    critical_dpi = dpi
+                        elif subtype == "/Form":
+                            scan_resources_fallback(xobj_obj.get("/Resources"), visited)
+                    except Exception:
                         continue
-                    pix_w = int(xobj_obj.get("/Width", 0))
-                    pix_h = int(xobj_obj.get("/Height", 0))
-                    if pix_w <= 0 or pix_h <= 0:
-                        continue
-                    # Use trim dimensions as rendered size estimate
-                    rendered_w = trim_w_pt / 72.0
-                    rendered_h = trim_h_pt / 72.0
-                    if rendered_w <= 0 or rendered_h <= 0:
-                        continue
-                    dpi_x = int(pix_w / rendered_w)
-                    dpi_y = int(pix_h / rendered_h)
-                    dpi = min(dpi_x, dpi_y)
-                    if min_dpi_found is None or dpi < min_dpi_found:
-                        min_dpi_found = dpi
-                    dpi_minimum = _cfg_int("DPI_MINIMUM", 150)
-                    if dpi < dpi_minimum:
-                        if critical_dpi is None or dpi < critical_dpi:
-                            critical_dpi = dpi
-                except Exception:
-                    continue
+
+            scan_resources_fallback(page.get("/Resources"), set())
     except Exception:
         pass
 
@@ -542,52 +631,97 @@ def _check_image_dpi(
 
 
 def _check_safe_zone(
-    page, trim_w_pt: float, trim_h_pt: float, safe_zone_pt: float
+    page,
+    trim_w_pt: float,
+    trim_h_pt: float,
+    safe_zone_pt: float,
+    *,
+    page_scale: float = 1.0,
+    rotated: bool = False,
 ) -> bool:
     """
     Best-effort: check if any text object has its origin within safe_zone_pt
-    of the trim edge.  Returns True if a violation is detected.
+    of the trim edge.  Composes ``cm × tm`` and accounts for R5/R5_ROTATED
+    orientation and scaling.  Returns True if a violation is detected.
     """
+    if page_scale <= 0:
+        page_scale = 1.0
+
     try:
-        # Offset if the trim box is inset within the media box
-        trimbox = page.get("/TrimBox")
-        if trimbox:
-            try:
-                tb = [float(v) for v in trimbox]
-                trim_left = tb[0]
-                trim_bottom = tb[1]
-                trim_right = tb[2]
-                trim_top = tb[3]
-            except Exception:
-                trim_left = 0.0
-                trim_bottom = 0.0
-                trim_right = trim_w_pt
-                trim_top = trim_h_pt
-        else:
-            trim_left = 0.0
-            trim_bottom = 0.0
-            trim_right = trim_w_pt
-            trim_top = trim_h_pt
+        mb = page.mediabox
+        mb_left = float(mb.left)
+        mb_bottom = float(mb.bottom)
+        mb_w = float(mb.width)
+        mb_h = float(mb.height)
+
+        use_explicit_trimbox = False
+        trim_left = 0.0
+        trim_bottom = 0.0
+        trim_right = trim_w_pt
+        trim_top = trim_h_pt
+
+        if not rotated:
+            trimbox = page.get("/TrimBox")
+            if trimbox:
+                try:
+                    tb = [float(v) for v in trimbox]
+                    if len(tb) == 4 and tb[2] > tb[0] and tb[3] > tb[1]:
+                        trim_left, trim_bottom, trim_right, trim_top = tb
+                        use_explicit_trimbox = True
+                except Exception:
+                    pass
+
+        eff_w = mb_h if rotated else mb_w
+        eff_h = mb_w if rotated else mb_h
+        offset_x = (trim_w_pt - eff_w * page_scale) / 2.0
+        offset_y = (trim_h_pt - eff_h * page_scale) / 2.0
 
         # Single visitor-based extraction pass to check safe-zone violations.
         violations = [False]
 
         def visitor_text(text, cm, tm, fontDict, fontSize):
-            if not text or not text.strip():
+            if violations[0] or not text or not text.strip():
                 return
             if tm is None:
                 return
-            # tm is a 6-element list: [a, b, c, d, e, f] where e=x, f=y
             try:
-                x = float(tm[4])
-                y = float(tm[5])
-                if (
-                    x < trim_left + safe_zone_pt
-                    or x > trim_right - safe_zone_pt
-                    or y < trim_bottom + safe_zone_pt
-                    or y > trim_top - safe_zone_pt
-                ):
-                    violations[0] = True
+                tx = float(tm[4])
+                ty = float(tm[5])
+                if cm is not None:
+                    x = float(cm[0]) * tx + float(cm[2]) * ty + float(cm[4])
+                    y = float(cm[1]) * tx + float(cm[3]) * ty + float(cm[5])
+                else:
+                    x = tx
+                    y = ty
+
+                if use_explicit_trimbox:
+                    scaled_w = (trim_right - trim_left) * page_scale
+                    scaled_h = (trim_top - trim_bottom) * page_scale
+                    px = (x - trim_left) * page_scale
+                    py = (y - trim_bottom) * page_scale
+                    if (
+                        px < safe_zone_pt
+                        or px > scaled_w - safe_zone_pt
+                        or py < safe_zone_pt
+                        or py > scaled_h - safe_zone_pt
+                    ):
+                        violations[0] = True
+                else:
+                    if rotated:
+                        rx = y - mb_bottom
+                        ry = mb_w - (x - mb_left)
+                    else:
+                        rx = x - mb_left
+                        ry = y - mb_bottom
+                    px = rx * page_scale + offset_x
+                    py = ry * page_scale + offset_y
+                    if (
+                        px < safe_zone_pt
+                        or px > trim_w_pt - safe_zone_pt
+                        or py < safe_zone_pt
+                        or py > trim_h_pt - safe_zone_pt
+                    ):
+                        violations[0] = True
             except Exception:
                 pass
 
@@ -702,7 +836,17 @@ def run_preflight(
             )
 
     # ── 3. Safe zone (Rule 10) ────────────────────────────────────────────
-    if _check_safe_zone(page, trim_w_pt, trim_h_pt, safe_zone_pt):
+    will_rotate = _will_rotate_for_trim(
+        file_w, file_h, trim_w_pt, trim_h_pt, size_tol_pt, ar_tol_pct
+    )
+    if _check_safe_zone(
+        page,
+        trim_w_pt,
+        trim_h_pt,
+        safe_zone_pt,
+        page_scale=dpi_scale,
+        rotated=will_rotate,
+    ):
         result.add(
             "R10",
             status="warn",
@@ -719,6 +863,7 @@ def run_preflight(
     in_expected_range = _in_expected_trim_range(
         file_w, file_h, trim_w_pt, trim_h_pt, size_tol_pt
     )
+    ignore_declared_boxes = False
 
     if not in_expected_range:
         ar_delta = _ar_delta_pct(file_w, file_h, trim_w_pt, trim_h_pt)
@@ -730,6 +875,7 @@ def run_preflight(
                 note=f"Scaled to trim ({trim_w_pt:.1f}×{trim_h_pt:.1f}pt). AR delta={ar_delta:.2f}%.",
             )
             result.modified = True
+            ignore_declared_boxes = True
             # Pretend file is now at trim size for bleed evaluation
             file_w, file_h = trim_w_pt, trim_h_pt
             excess_w = excess_h = 0.0
@@ -748,10 +894,40 @@ def run_preflight(
                 )
                 result.modified = True
                 result.corrected_bytes = rotated
+                # Stale pre-rotation /BleedBox and /TrimBox were stripped from rotated PDF
+                ignore_declared_boxes = True
                 # After rotation the page is now file_h wide × file_w tall
                 file_w, file_h = file_h, file_w
                 excess_w = file_w - trim_w_pt
                 excess_h = file_h - trim_h_pt
+
+                # Re-run size / AR evaluation on the post-rotation dimensions
+                if not _in_expected_trim_range(
+                    file_w, file_h, trim_w_pt, trim_h_pt, size_tol_pt
+                ):
+                    rot_ar_delta = _ar_delta_pct(file_w, file_h, trim_w_pt, trim_h_pt)
+                    if rot_ar_delta <= ar_tol_pct:
+                        result.add(
+                            "R5",
+                            status="warn",
+                            note=(
+                                f"Scaled to trim ({trim_w_pt:.1f}×{trim_h_pt:.1f}pt). "
+                                f"AR delta={rot_ar_delta:.2f}%."
+                            ),
+                        )
+                        file_w, file_h = trim_w_pt, trim_h_pt
+                        excess_w = excess_h = 0.0
+                    else:
+                        result.add(
+                            "R6",
+                            status="warn",
+                            note=(
+                                f"AR mismatch {rot_ar_delta:.2f}% > {ar_tol_pct}%. "
+                                "Scaled to fill."
+                            ),
+                        )
+                        result.output_size = (trim_w_pt, trim_h_pt)
+                        return result
             else:
                 # Rotation failed — fall through to R6
                 result.add(
@@ -777,9 +953,12 @@ def run_preflight(
     # Per-side overage: average of W and H per-side values
     overage_per_side = (excess_w + excess_h) / 4.0
 
-    # Rule 7: BleedBox exists but delta < BLEED_PT - 2pt
-    bleed_box = page.get("/BleedBox")
-    trim_box = page.get("/TrimBox")
+    # Rule 7: BleedBox exists and declares thin bleed (0 < delta < BLEED_PT - 2pt).
+    # Ignore stale pre-rotation / pre-scale boxes; when BleedBox == TrimBox
+    # (min_bleed_declared <= 0), fall through to overage rules (R1/R2/etc.).
+    r7_triggered = False
+    bleed_box = None if ignore_declared_boxes else page.get("/BleedBox")
+    trim_box = None if ignore_declared_boxes else page.get("/TrimBox")
     if bleed_box and trim_box:
         try:
             bb = [float(v) for v in bleed_box]
@@ -797,9 +976,11 @@ def run_preflight(
                     note=f"BleedBox delta {min_bleed_declared:.1f}pt < required {bleed_pt}pt.",
                 )
                 result.modified = True
+                r7_triggered = True
         except Exception:
             pass
-    else:
+
+    if not r7_triggered:
         # Evaluate overage rules
         if abs(overage_per_side) <= size_tol_pt:
             # Rule 1: Exact trim, no bleed — wording depends on the placement
@@ -808,6 +989,14 @@ def run_preflight(
                 "R1_CENTER" if fit_mode == "center" else "R1",
                 status="warn",
                 note=f"No bleed: overage={overage_per_side:.1f}pt. Scaling content up.",
+            )
+            result.modified = True
+        elif size_tol_pt < overage_per_side < bleed_pt - 2:
+            # Rule 7: Thin bleed (< required bleed - 2pt)
+            result.add(
+                "R7",
+                status="warn",
+                note=f"Thin bleed: overage={overage_per_side:.1f}pt < required {bleed_pt}pt.",
             )
             result.modified = True
         elif bleed_pt - 2 <= overage_per_side <= bleed_pt + 2:

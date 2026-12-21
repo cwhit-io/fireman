@@ -25,10 +25,16 @@ def send_job_task(job_id: str, duplex_override: str | None = None) -> dict | Non
     preset's duplex for this send only.
     """
     from apps.jobs.models import PrintJob
+    from apps.jobs.services import compute_fiery_name
     from apps.routing.services import get_fiery_transport, send_to_fiery
 
     try:
-        job = PrintJob.objects.get(pk=job_id)
+        job = PrintJob.objects.select_related(
+            "imposition_template",
+            "imposition_template__cutter_program",
+            "cutter_program",
+            "routing_preset",
+        ).get(pk=job_id)
     except PrintJob.DoesNotExist:
         return None
 
@@ -46,11 +52,7 @@ def send_job_task(job_id: str, duplex_override: str | None = None) -> dict | Non
     job.save(update_fields=["status"])
 
     try:
-        from pathlib import Path
-
-        preset_name = preset.name
-        raw_name = Path(job.name).stem if job.name else f"job-{job.pk}"
-        title = f"{preset_name}_{raw_name}"
+        title = compute_fiery_name(job)
         transport = get_fiery_transport()
         logger.info(
             "Sending job %s via %s to %s with title %r",
@@ -85,7 +87,15 @@ def send_job_task(job_id: str, duplex_override: str | None = None) -> dict | Non
         job.status = PrintJob.Status.SENT
         job.sent_at = timezone.now()
         job.printer_job_name = title
-        job.save(update_fields=["status", "sent_at", "printer_job_name"])
+        job.printer_job_id = None
+        job.save(
+            update_fields=[
+                "status",
+                "sent_at",
+                "printer_job_name",
+                "printer_job_id",
+            ]
+        )
         return {
             "job_id": str(job.pk),
             "status": job.status,

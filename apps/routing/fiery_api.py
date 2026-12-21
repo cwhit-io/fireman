@@ -46,23 +46,21 @@ DEFAULT_UPLOAD_TIMEOUT = 120.0
 # Strict allowlist for exact Fiery job IDs (e.g. "A00244361.6B2993A6.1289").
 _JOB_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
-# Attribute keys that control queue/print action and must never bypass Hold.
+# Attribute keys (normalized with whitespace/hyphens/underscores collapsed)
+# that control queue/print action and must never bypass Hold.
 _HOLD_QUEUE_KEYS = frozenset(
     {
         "queue",
         "action",
-        "job action",
-        "job_action",
         "jobaction",
     }
 )
-_DISALLOWED_EFRASTER_VALUES = frozenset(
+# Allowlist of EFRaster values known to stay on the Hold queue.
+_HOLD_SAFE_EFRASTER_VALUES = frozenset(
     {
-        "false",
-        "print",
-        "printndelete",
-        "direct",
-        "normal",
+        "hold",
+        "true",
+        "ripnhold",
     }
 )
 
@@ -156,8 +154,8 @@ def _sanitize_text(text: str, secrets: Iterable[str] = ()) -> str:
     return cleaned
 
 
-def _normalize_attr_key(raw_key: str) -> str:
-    """Unwrap optional ``attributes[...]`` notation and strip whitespace."""
+def _unwrap_attr_key(raw_key: str) -> str:
+    """Unwrap optional ``attributes[...]`` notation and strip outer whitespace."""
     key = raw_key.strip()
     match = _ATTR_WRAPPER_RE.match(key)
     if match:
@@ -165,14 +163,20 @@ def _normalize_attr_key(raw_key: str) -> str:
     return key
 
 
+def _normalize_attr_key(raw_key: str) -> str:
+    """Unwrap ``attributes[...]`` and collapse whitespace, hyphens, and underscores."""
+    key = _unwrap_attr_key(raw_key)
+    return re.sub(r"[\s_-]+", "", key).lower()
+
+
 def _is_hold_override(raw_key: str, raw_value: Any) -> bool:
     """Return True if *raw_key*/*raw_value* attempts to bypass the Hold queue."""
-    key_norm = _normalize_attr_key(raw_key).lower()
+    key_norm = _normalize_attr_key(raw_key)
     val_norm = str(raw_value).strip().lower()
     if key_norm in _HOLD_QUEUE_KEYS:
         return val_norm != "hold"
     if key_norm == "efraster":
-        return val_norm in _DISALLOWED_EFRASTER_VALUES
+        return val_norm not in _HOLD_SAFE_EFRASTER_VALUES
     return False
 
 
@@ -212,8 +216,10 @@ def _parse_extra_lpr_options(
         if not line or line.startswith("#"):
             continue
 
-        # Fast path: single bare "key=val" line without -o prefix.
-        if not line.startswith("-o") and "=" in line and " -o" not in line:
+        # Fast path: single bare "key=val" line (exactly one '=') without -o prefix.
+        # Multi-pair lines fall through to shlex splitting so a second pair such
+        # as "InputSlot=Tray5 queue=print" cannot bypass Hold validation.
+        if not line.startswith("-o") and line.count("=") == 1 and " -o" not in line:
             key, val = line.split("=", 1)
             parsed.append((key.strip(), val.strip(), line))
             continue
@@ -258,12 +264,13 @@ def _map_single_option(
     warnings: list[str],
 ) -> None:
     """Map one PPD/CUPS key-value pair into *attributes*, appending warnings if blocked/unmapped."""
-    key = _normalize_attr_key(raw_key)
+    key = _unwrap_attr_key(raw_key)
     val = str(raw_val).strip()
     if not key or not val:
         return
 
     key_lower = key.lower()
+    key_norm = _normalize_attr_key(key)
 
     # Hold-only safety check: never allow a preset or extra_lpr_options entry to
     # switch the destination queue/action away from Hold.
@@ -272,7 +279,7 @@ def _map_single_option(
             f"Blocked Hold override ({raw_entry!r}): Fiery API submissions are Hold-only."
         )
         return
-    if key_lower in _HOLD_QUEUE_KEYS:
+    if key_norm in _HOLD_QUEUE_KEYS:
         # Redundant explicit Hold setting; submit_pdf_to_hold forces these unconditionally.
         return
 
@@ -525,7 +532,11 @@ class FieryClient:
         return tuple(s for s in (self._password, self._api_key, *cookie_vals) if s)
 
     def __enter__(self) -> FieryClient:
-        self.login()
+        try:
+            self.login()
+        except Exception:
+            self.close()
+            raise
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
@@ -740,7 +751,7 @@ class FieryClient:
             if not isinstance(extra_attributes, dict):
                 raise FieryValidationError("extra_attributes must be a dict.")
             for raw_key, raw_val in extra_attributes.items():
-                key = _normalize_attr_key(str(raw_key))
+                key = _unwrap_attr_key(str(raw_key))
                 if not key:
                     raise FieryValidationError(
                         "extra_attributes keys must be non-empty strings."
@@ -749,7 +760,7 @@ class FieryClient:
                     raise FieryValidationError(
                         f"submit_pdf_to_hold is Hold-only; disallowed attribute {key}={raw_val!r}."
                     )
-                if key.lower() in _HOLD_QUEUE_KEYS:
+                if _normalize_attr_key(key) in _HOLD_QUEUE_KEYS:
                     continue
                 attributes[key] = str(raw_val)
 
@@ -824,11 +835,15 @@ class FieryClient:
             raise FieryValidationError("attributes must be a non-empty dictionary.")
         cleaned: dict[str, Any] = {}
         for k, v in attributes.items():
-            key = str(k).strip()
+            key = _unwrap_attr_key(str(k))
             if not key:
                 raise FieryValidationError("attribute keys must be non-empty strings.")
             if v is None:
                 raise FieryValidationError(f"attribute {key!r} value must not be None.")
+            if _is_hold_override(key, v):
+                raise FieryValidationError(
+                    f"update_job_attributes is Hold-only; disallowed attribute {key}={v!r}."
+                )
             cleaned[key] = v
 
         payload = self._request(

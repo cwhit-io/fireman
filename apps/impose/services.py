@@ -105,12 +105,106 @@ def infer_trim_from_mediabox(
     return (media_w, media_h, media_left, media_bottom)
 
 
+_IDENTITY_MATRIX: tuple[float, float, float, float, float, float] = (
+    1.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+)
+
+
+def _get_page_normalization(
+    page,
+) -> tuple[tuple[float, float, float, float, float, float], float, float, float, float]:
+    """Return ``(matrix, eff_w, eff_h, eff_left, eff_bottom)`` normalizing ``/Rotate`` and ``/UserUnit``.
+
+    ``matrix`` maps coordinates from raw page Form space into upright default
+    PDF points (1/72 in). When the page has no rotation and default UserUnit
+    (1.0), returns the identity matrix and preserves the raw MediaBox origin.
+    """
+    media = page.mediabox
+    x0 = float(media.left)
+    y0 = float(media.bottom)
+    x1 = float(media.right)
+    y1 = float(media.top)
+    rw = x1 - x0
+    rh = y1 - y0
+
+    rot = int(getattr(page, "rotation", 0) or 0) % 360
+    try:
+        raw_uu = page.get("/UserUnit")
+        u = float(raw_uu) if raw_uu is not None else 1.0
+    except (TypeError, ValueError):
+        u = 1.0
+    if u <= 0:
+        u = 1.0
+
+    if rot == 0 and u == 1.0:
+        return (_IDENTITY_MATRIX, rw, rh, x0, y0)
+    if rot == 0:
+        return ((u, 0.0, 0.0, u, -u * x0, -u * y0), rw * u, rh * u, 0.0, 0.0)
+    if rot == 90:
+        return ((0.0, -u, u, 0.0, -u * y0, u * x1), rh * u, rw * u, 0.0, 0.0)
+    if rot == 180:
+        return ((-u, 0.0, 0.0, -u, u * x1, u * y1), rw * u, rh * u, 0.0, 0.0)
+    if rot == 270:
+        return ((0.0, u, -u, 0.0, u * y1, -u * x0), rh * u, rw * u, 0.0, 0.0)
+    # Non-standard rotation angle: fall back to unrotated scaling.
+    if u == 1.0:
+        return (_IDENTITY_MATRIX, rw, rh, x0, y0)
+    return ((u, 0.0, 0.0, u, -u * x0, -u * y0), rw * u, rh * u, 0.0, 0.0)
+
+
+def _get_effective_page_box(page) -> tuple[float, float, float, float]:
+    """Return ``(eff_w, eff_h, eff_left, eff_bottom)`` in upright PDF points."""
+    _, eff_w, eff_h, eff_left, eff_bottom = _get_page_normalization(page)
+    return (eff_w, eff_h, eff_left, eff_bottom)
+
+
+def _transform_rect(
+    matrix: tuple[float, float, float, float, float, float],
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+) -> tuple[float, float, float, float]:
+    """Transform an axis-aligned rectangle through an affine matrix."""
+    a, b, c, d, e, f = matrix
+    nx0 = a * x0 + c * y0 + e
+    ny0 = b * x0 + d * y0 + f
+    nx1 = a * x1 + c * y1 + e
+    ny1 = b * x1 + d * y1 + f
+    return (min(nx0, nx1), min(ny0, ny1), max(nx0, nx1), max(ny0, ny1))
+
+
+def _inv_transform_rect(
+    matrix: tuple[float, float, float, float, float, float],
+    X0: float,
+    Y0: float,
+    X1: float,
+    Y1: float,
+) -> tuple[float, float, float, float]:
+    """Map an axis-aligned rectangle back through ``matrix``'s inverse."""
+    a, b, c, d, e, f = matrix
+    det = a * d - b * c
+    if det == 0:
+        return (X0, Y0, X1, Y1)
+    ix0 = (d * (X0 - e) - c * (Y0 - f)) / det
+    iy0 = (-b * (X0 - e) + a * (Y0 - f)) / det
+    ix1 = (d * (X1 - e) - c * (Y1 - f)) / det
+    iy1 = (-b * (X1 - e) + a * (Y1 - f)) / det
+    return (min(ix0, ix1), min(iy0, iy1), max(ix0, ix1), max(iy0, iy1))
+
+
 def detect_source_trim(page) -> tuple[float, float, float, float]:
     """Detect the trim size and its position within a page's MediaBox.
 
-    Returns ``(trim_w, trim_h, trim_left, trim_bottom)`` — all in PDF points.
-    *trim_left* and *trim_bottom* are the absolute PDF coordinates of the
-    trim box's bottom-left corner (the same coordinate space as MediaBox).
+    Returns ``(trim_w, trim_h, trim_left, trim_bottom)`` — all in upright PDF
+    points (accounting for ``/Rotate`` and ``/UserUnit``).  *trim_left* and
+    *trim_bottom* are in the same normalized coordinate space as
+    :func:`_get_effective_page_box`.
 
     Detection order:
 
@@ -119,20 +213,23 @@ def detect_source_trim(page) -> tuple[float, float, float, float]:
     2. Otherwise :func:`infer_trim_from_mediabox` (standard size, inferred
        bleed, or full-MediaBox fallback).
     """
-    media = page.mediabox
-    media_w = float(media.width)
-    media_h = float(media.height)
-    media_left = float(media.left)
-    media_bottom = float(media.bottom)
+    matrix, media_w, media_h, media_left, media_bottom = _get_page_normalization(page)
 
     # 1. Explicit TrimBox ──────────────────────────────────────────────────
     if "/TrimBox" in page:
         tb = page.trimbox
-        tb_w = float(tb.width)
-        tb_h = float(tb.height)
+        tb_l, tb_b, tb_r, tb_t = _transform_rect(
+            matrix,
+            float(tb.left),
+            float(tb.bottom),
+            float(tb.right),
+            float(tb.top),
+        )
+        tb_w = tb_r - tb_l
+        tb_h = tb_t - tb_b
         # Only use when it genuinely differs from the MediaBox.
         if abs(tb_w - media_w) > _BOX_TOL_PT or abs(tb_h - media_h) > _BOX_TOL_PT:
-            return (tb_w, tb_h, float(tb.left), float(tb.bottom))
+            return (tb_w, tb_h, tb_l, tb_b)
 
     return infer_trim_from_mediabox(media_w, media_h, media_left, media_bottom)
 
@@ -598,14 +695,30 @@ def _page_to_form_xobject(
     fx[NameObject("/Type")] = NameObject("/XObject")
     fx[NameObject("/Subtype")] = NameObject("/Form")
     fx[NameObject("/FormType")] = NumberObject(1)
-    fx[NameObject("/BBox")] = ArrayObject(
-        [
-            FloatObject(clip_x),
-            FloatObject(clip_y),
-            FloatObject(clip_x + clip_w),
-            FloatObject(clip_y + clip_h),
-        ]
-    )
+
+    matrix, *_ = _get_page_normalization(src_page)
+    if matrix != _IDENTITY_MATRIX:
+        bx0, by0, bx1, by1 = _inv_transform_rect(
+            matrix, clip_x, clip_y, clip_x + clip_w, clip_y + clip_h
+        )
+        fx[NameObject("/BBox")] = ArrayObject(
+            [
+                FloatObject(bx0),
+                FloatObject(by0),
+                FloatObject(bx1),
+                FloatObject(by1),
+            ]
+        )
+        fx[NameObject("/Matrix")] = ArrayObject([FloatObject(v) for v in matrix])
+    else:
+        fx[NameObject("/BBox")] = ArrayObject(
+            [
+                FloatObject(clip_x),
+                FloatObject(clip_y),
+                FloatObject(clip_x + clip_w),
+                FloatObject(clip_y + clip_h),
+            ]
+        )
 
     resources = _get_page_resources(src_page)
     cloned_resources = (
@@ -682,16 +795,16 @@ def _place_source_on_sheet(
         src_trim_w, src_trim_h, src_trim_left, src_trim_bottom = detect_source_trim(
             src_page
         )
-        media = src_page.mediabox
+        media_w, media_h, media_left, media_bottom = _get_effective_page_box(src_page)
         meta = (
             src_trim_w,
             src_trim_h,
             src_trim_left,
             src_trim_bottom,
-            float(media.width),
-            float(media.height),
-            float(media.left),
-            float(media.bottom),
+            media_w,
+            media_h,
+            media_left,
+            media_bottom,
         )
         src_meta[src_idx] = meta
 
@@ -1153,7 +1266,7 @@ def impose_from_template(
 
     reader = PdfReader(input_pdf)
     if not reader.pages:
-        return
+        raise ValueError("Input PDF contains no pages.")
 
     writer = PdfWriter()
 

@@ -534,7 +534,11 @@ def build_artwork_gangup(
     from pypdf import PageObject, PdfReader, PdfWriter
     from pypdf.generic import NameObject
 
-    from apps.impose.services import _finalize_sheet, _page_to_form_xobject
+    from apps.impose.services import (
+        _finalize_sheet,
+        _get_effective_page_box,
+        _page_to_form_xobject,
+    )
 
     reader = PdfReader(artwork_pdf)
     if not reader.pages:
@@ -546,10 +550,7 @@ def build_artwork_gangup(
     writer = PdfWriter()
 
     for src_idx, src in enumerate(reader.pages):
-        src_w = float(src.mediabox.width)
-        src_h = float(src.mediabox.height)
-        src_left = float(src.mediabox.left)
-        src_bottom = float(src.mediabox.bottom)
+        src_w, src_h, src_left, src_bottom = _get_effective_page_box(src)
 
         fx_ref = _page_to_form_xobject(writer, src, src_left, src_bottom, src_w, src_h)
         fx_name = NameObject(f"/Fm{src_idx}")
@@ -693,10 +694,11 @@ def _build_cell_transforms(
     margin_top: float,
     margin_bottom: float,
     bleed: float,
-) -> list[tuple[float, float, float, float, float, float]]:
-    """Precompute ``(addr_x, addr_y, bc_x, bc_y, tray_x, tray_y)`` per cell."""
+) -> list[tuple[float, float, float, float, float, float, bool, float]]:
+    """Precompute ``(addr_x, addr_y, bc_x, bc_y, tray_x, tray_y, rotated, scale)`` per cell."""
     from apps.impose.services import compute_artwork_placement, infer_trim_from_mediabox
 
+    del font_size, effective_barcode_font_size  # kept for signature compatibility
     tray_independent = tray_x is not None and tray_y is not None
     cell_w = (sheet_w - margin_left - margin_right) / cols
     cell_h = (sheet_h - margin_top - margin_bottom) / rows
@@ -710,7 +712,7 @@ def _build_cell_transforms(
             infer_trim_from_mediabox(card_w, card_h)
         )
 
-    transforms: list[tuple[float, float, float, float, float, float]] = []
+    transforms: list[tuple[float, float, float, float, float, float, bool, float]] = []
     for idx in range(cols * rows):
         col = idx % cols
         row = idx // cols
@@ -733,6 +735,8 @@ def _build_cell_transforms(
                 cell_trim_bottom=cell_trim_bottom,
                 bleed=bleed,
             )
+            rotated = False
+            scale = placement.scale
             sx, sy = placement.map_point(addr_x, addr_y)
             sbx, sby = placement.map_point(_bx, _by)
             if tray_independent:
@@ -762,21 +766,14 @@ def _build_cell_transforms(
                     else (cell_w - placed_w) / 2
                 )
                 target_left = cell_trim_left + center_x
+                # 90° CW: card (x, y) -> sheet (target_left + y*scale, target_bottom + (card_w - x)*scale)
                 sx = target_left + addr_y * scale
-                sy = (
-                    target_bottom
-                    + (card_w - addr_x - (font_size or _FONT_SIZE)) * scale
-                )
+                sy = target_bottom + (card_w - addr_x) * scale
                 sbx = target_left + _by * scale
-                sby = (
-                    target_bottom + (card_w - _bx - effective_barcode_font_size) * scale
-                )
+                sby = target_bottom + (card_w - _bx) * scale
                 stx = (target_left + tray_y * scale) if tray_independent else 0.0
                 sty = (
-                    (
-                        target_bottom
-                        + (card_w - tray_x - (font_size or _FONT_SIZE)) * scale
-                    )
+                    (target_bottom + (card_w - tray_x) * scale)
                     if tray_independent
                     else 0.0
                 )
@@ -802,7 +799,7 @@ def _build_cell_transforms(
                 stx = (target_left + tray_x * scale) if tray_independent else 0.0
                 sty = (target_bottom + tray_y * scale) if tray_independent else 0.0
 
-        transforms.append((sx, sy, sbx, sby, stx, sty))
+        transforms.append((sx, sy, sbx, sby, stx, sty, rotated, scale))
     return transforms
 
 
@@ -938,14 +935,14 @@ def build_address_steprepeat(
 
     for sheet_start in range(0, len(records), per_sheet):
         c.setFont(effective_font_name, effective_font_size)
-        sheet_barcodes: list[tuple[str, float, float]] = []
+        sheet_barcodes: list[tuple[str, float, float, bool, float]] = []
 
         for idx in range(per_sheet):
             rec_idx = sheet_start + idx
             if rec_idx >= len(records):
                 break
             record = records[rec_idx]
-            sx, sy, sbx, sby, stx, sty = cell_transforms[idx]
+            sx, sy, sbx, sby, stx, sty, rotated, scale = cell_transforms[idx]
 
             slot_lines, tray_val = _get_record_address_lines(
                 record,
@@ -955,30 +952,99 @@ def build_address_steprepeat(
                 template_ast=template_ast,
             )
 
-            for slot_idx, line in slot_lines:
-                c.drawString(sx, sy + slot_idx * effective_line_height, line)
+            if rotated:
+                c.saveState()
+                c.translate(sx, sy)
+                c.rotate(-90)
+                if scale != 1.0:
+                    c.scale(scale, scale)
+                for slot_idx, line in slot_lines:
+                    c.drawString(0, slot_idx * effective_line_height, line)
+                c.restoreState()
+            elif scale != 1.0:
+                c.saveState()
+                c.translate(sx, sy)
+                c.scale(scale, scale)
+                for slot_idx, line in slot_lines:
+                    c.drawString(0, slot_idx * effective_line_height, line)
+                c.restoreState()
+            else:
+                for slot_idx, line in slot_lines:
+                    c.drawString(sx, sy + slot_idx * effective_line_height, line)
 
             if tray_independent and tray_val:
-                if effective_tray_font_size != effective_font_size:
-                    c.setFont(effective_font_name, effective_tray_font_size)
-                c.drawString(stx, sty, tray_val)
-                if effective_tray_font_size != effective_font_size:
-                    c.setFont(effective_font_name, effective_font_size)
+                if rotated or scale != 1.0:
+                    c.saveState()
+                    c.translate(stx, sty)
+                    if rotated:
+                        c.rotate(-90)
+                    if scale != 1.0:
+                        c.scale(scale, scale)
+                    if effective_tray_font_size != effective_font_size:
+                        c.setFont(effective_font_name, effective_tray_font_size)
+                    c.drawString(0, 0, tray_val)
+                    c.restoreState()
+                else:
+                    if effective_tray_font_size != effective_font_size:
+                        c.setFont(effective_font_name, effective_tray_font_size)
+                    c.drawString(stx, sty, tray_val)
+                    if effective_tray_font_size != effective_font_size:
+                        c.setFont(effective_font_name, effective_font_size)
 
             if barcode_font_ready:
                 btext = record.get(_BARCODE_FIELD, "").strip()
                 if btext:
-                    sheet_barcodes.append((btext, sbx, sby))
+                    sheet_barcodes.append((btext, sbx, sby, rotated, scale))
 
         if sheet_barcodes:
             c.setFont("USPSIMBStandard", effective_barcode_font_size)
-            for btext, sbx, sby in sheet_barcodes:
-                c.drawString(sbx, sby, btext)
+            for btext, sbx, sby, bc_rotated, bc_scale in sheet_barcodes:
+                if bc_rotated or bc_scale != 1.0:
+                    c.saveState()
+                    c.translate(sbx, sby)
+                    if bc_rotated:
+                        c.rotate(-90)
+                    if bc_scale != 1.0:
+                        c.scale(bc_scale, bc_scale)
+                    c.drawString(0, 0, btext)
+                    c.restoreState()
+                else:
+                    c.drawString(sbx, sby, btext)
 
         c.showPage()
 
     c.save()
     return len(records)
+
+
+def interleave_blank_pages(
+    input_pdf: IO[bytes],
+    output_pdf: IO[bytes],
+    *,
+    merge_page: int = 1,
+) -> int:
+    """Write a duplex-ready copy of *input_pdf* with a blank page paired per sheet.
+
+    * ``merge_page == 1`` (address on front) → ``[page, blank, page, blank, …]``
+    * ``merge_page != 1`` (address on back)  → ``[blank, page, blank, page, …]``
+
+    Returns the number of source pages processed.
+    """
+    from pypdf import PdfReader, PdfWriter
+
+    reader = PdfReader(input_pdf)
+    writer = PdfWriter()
+    for page in reader.pages:
+        mb = page.mediabox
+        w, h = float(mb.width), float(mb.height)
+        if merge_page == 1:
+            writer.add_page(page)
+            writer.add_blank_page(width=w, height=h)
+        else:
+            writer.add_blank_page(width=w, height=h)
+            writer.add_page(page)
+    writer.write(output_pdf)
+    return len(reader.pages)
 
 
 def _apply_text_stream_to_page(
@@ -1073,7 +1139,7 @@ def merge_postcards(
         NameObject,
     )
 
-    from apps.impose.services import _page_to_form_xobject
+    from apps.impose.services import _get_effective_page_box, _page_to_form_xobject
     from apps.impose.utils import parse_imposition_template
 
     if hasattr(artwork_pdf, "seek"):
@@ -1100,9 +1166,7 @@ def merge_postcards(
     tray_y_pt = tray_y_in * _PT_PER_IN if tray_y_in is not None else None
 
     # Dimensions of the address page (needed for X from-right conversion)
-    addr_page_media = artwork_reader.pages[merge_page_idx].mediabox
-    card_w = float(addr_page_media.width)
-    card_h = float(addr_page_media.height)
+    card_w, card_h, _, _ = _get_effective_page_box(artwork_reader.pages[merge_page_idx])
 
     # Resolve X positions (from-right → PDF left-edge in points)
     addr_x_pt = (card_w - addr_x_in * _PT_PER_IN) if addr_x_in is not None else None
@@ -1128,14 +1192,13 @@ def merge_postcards(
 
     # Embed each artwork page once as a Form XObject so embedded images/fonts
     # are shared across all recipients instead of duplicated per record.
-    artwork_xobjs: list[tuple[NameObject, object, float, float]] = []
+    artwork_xobjs: list[tuple[NameObject, object, float, float, float, float]] = []
     for p_idx, src_page in enumerate(artwork_reader.pages):
-        mb = src_page.mediabox
-        pw, ph = float(mb.width), float(mb.height)
-        fx_ref = _page_to_form_xobject(
-            writer, src_page, float(mb.left), float(mb.bottom), pw, ph
+        pw, ph, mb_left, mb_bottom = _get_effective_page_box(src_page)
+        fx_ref = _page_to_form_xobject(writer, src_page, mb_left, mb_bottom, pw, ph)
+        artwork_xobjs.append(
+            (NameObject(f"/Art{p_idx}"), fx_ref, pw, ph, mb_left, mb_bottom)
         )
-        artwork_xobjs.append((NameObject(f"/Art{p_idx}"), fx_ref, pw, ph))
 
     # Shared collision-free Type1 font resource for address text.
     base_font = f"/{font_name}" if font_name else "/Helvetica"
@@ -1192,11 +1255,16 @@ def merge_postcards(
     pages_written = 0
     for rec_idx, record in enumerate(records):
         for page_idx in range(num_artwork_pages):
-            art_name, art_ref, pw, ph = artwork_xobjs[page_idx]
+            art_name, art_ref, pw, ph, mb_left, mb_bottom = artwork_xobjs[page_idx]
             page = PageObject.create_blank_page(width=pw, height=ph)
             xobj_dict = DictionaryObject({art_name: art_ref})
             resources = DictionaryObject({NameObject("/XObject"): xobj_dict})
-            content_parts: list[bytes] = [f"q\n{art_name} Do\nQ".encode()]
+            if mb_left or mb_bottom:
+                content_parts: list[bytes] = [
+                    f"q\n1 0 0 1 {-mb_left:.4f} {-mb_bottom:.4f} cm\n{art_name} Do\nQ".encode()
+                ]
+            else:
+                content_parts = [f"q\n{art_name} Do\nQ".encode()]
 
             if page_idx == merge_page_idx:
                 stream = _address_text_stream(

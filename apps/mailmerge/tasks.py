@@ -128,6 +128,11 @@ def process_mail_merge_task(job_id: str) -> None:
         job.gangup_cols = cols
         job.gangup_rows = rows
 
+        old_gangup_name = job.gangup_file.name if job.gangup_file else ""
+        gangup_storage = job.gangup_file.storage
+        old_addr_name = job.address_pdf_file.name if job.address_pdf_file else ""
+        addr_storage = job.address_pdf_file.storage
+
         gangup_tmp_path = None
         try:
             with tempfile.NamedTemporaryFile(
@@ -184,11 +189,6 @@ def process_mail_merge_task(job_id: str) -> None:
                             gangup_tmp,
                         )
 
-            if job.gangup_file and job.gangup_file.name:
-                try:
-                    job.gangup_file.delete(save=False)
-                except Exception:
-                    pass
             with open(gangup_tmp_path, "rb") as fh_save:
                 job.gangup_file.save(
                     f"{safe_name}_gangup.pdf", File(fh_save), save=False
@@ -264,11 +264,6 @@ def process_mail_merge_task(job_id: str) -> None:
                     bleed=addr_bleed,
                 )
 
-            if job.address_pdf_file and job.address_pdf_file.name:
-                try:
-                    job.address_pdf_file.delete(save=False)
-                except Exception:
-                    pass
             with open(addr_tmp_path, "rb") as fh_save:
                 job.address_pdf_file.save(
                     f"{safe_name}_addresses.pdf", File(fh_save), save=False
@@ -290,6 +285,17 @@ def process_mail_merge_task(job_id: str) -> None:
                 "status",
             ]
         )
+        # Unlink previous files only after new outputs are persisted.
+        if old_gangup_name and old_gangup_name != job.gangup_file.name:
+            try:
+                gangup_storage.delete(old_gangup_name)
+            except Exception:
+                pass
+        if old_addr_name and old_addr_name != job.address_pdf_file.name:
+            try:
+                addr_storage.delete(old_addr_name)
+            except Exception:
+                pass
     except Exception as exc:
         logger.exception("Mail-merge failed for job %s", job_id)
         job.status = MailMergeJob.Status.ERROR
@@ -395,17 +401,19 @@ def generate_merged_pdf_task(job_id: str) -> None:
                         address_template=cfg_address_template_merged,
                     )
             safe_name = job.name or f"mailmerge_{job.pk}"
+            old_output_name = job.output_file.name if job.output_file else ""
+            output_storage = job.output_file.storage
 
-            if job.output_file and job.output_file.name:
-                try:
-                    job.output_file.delete(save=False)
-                except Exception:
-                    pass
             with open(tmp_path, "rb") as fh_save:
                 job.output_file.save(
                     f"{safe_name}_merged.pdf", File(fh_save), save=False
                 )
             job.save(update_fields=["output_file"])
+            if old_output_name and old_output_name != job.output_file.name:
+                try:
+                    output_storage.delete(old_output_name)
+                except Exception:
+                    pass
         finally:
             if tmp_path:
                 try:

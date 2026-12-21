@@ -84,3 +84,9 @@ def process_job_task(job_id: str) -> None:
         generate_job_thumbnail(job)
     except Exception:
         logger.exception("Thumbnail generation failed for job %s", job.pk)
+
+    # Without an imposition template, return to PENDING instead of staying
+    # stuck in PROCESSING (which would otherwise poll forever in the UI).
+    if not job.imposition_template_id:
+        job.status = PrintJob.Status.PENDING
+        job.save(update_fields=["status", "updated_at"])

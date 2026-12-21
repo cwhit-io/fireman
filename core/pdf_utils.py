@@ -59,7 +59,13 @@ def validate_pdf_file(
                 pass
             try:
                 reader = PdfReader(fh, strict=True)
-                _ = len(reader.pages)
+                if len(reader.pages) == 0:
+                    return (
+                        False,
+                        None,
+                        ["PDF contains no pages."],
+                        empty_meta,
+                    )
                 meta = _extract_reader_metadata(reader)
                 try:
                     fh.seek(0)
