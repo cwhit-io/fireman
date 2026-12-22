@@ -73,6 +73,21 @@
     {% endif %}
   </div>
 
+  {% if job.is_legacy_unassigned %}
+  <div class="alert alert-warning mb-6">
+    <div>
+      <p class="font-semibold">Legacy job without a product option</p>
+      <p class="text-sm">
+        This job predates the requirement that new mail-merge uploads choose a
+        product and layout option. Its product, cutter profile, and paper stock
+        stay unassigned as an accepted auto-compute / legacy error exception
+        (for example job 6a59a5b4-… with 0 address records). Pick a product
+        option on Edit before sending it to the printer.
+      </p>
+    </div>
+  </div>
+  {% endif %}
+
   {% if job.status == "error" and job.error_message %}
   <div class="alert alert-error mb-6">
     <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -188,7 +203,7 @@ window.MAILMERGE_IMB_FONT_URL = '{% static "fonts/usps/USPSIMBStandard.ttf" %}';
   <div class="max-w-3xl mx-auto px-4 py-3 flex gap-3 items-center justify-end flex-wrap">
     <span class="text-sm opacity-60 mr-auto">
       {% if job.has_printer_target %}
-        Printer: <strong>{{ job.printer_display_name }}</strong>
+        Paper / preset: <strong>{{ job.printer_display_name }}</strong>
         {% if job.artwork_page_count and job.artwork_page_count > 1 %}
           &nbsp;&middot;&nbsp;
           {% if job.merge_page == 1 %}Addresses on front{% else %}Addresses on back{% endif %}

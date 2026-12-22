@@ -22,6 +22,8 @@ backfills only fill new columns/rows and never overwrite existing values:
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
+
 POINTS_PER_INCH = 72.0
 
 PRESET_FIELDS = (
@@ -34,6 +36,57 @@ PRESET_FIELDS = (
     "printer_queue",
     "hold",
 )
+
+
+def _opt_decimal(value):
+    if value is None or value == "":
+        return None
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _norm_dim_pair(width, height):
+    """Orientation-normalized (min, max) point pair, else None."""
+    w = _opt_decimal(width)
+    h = _opt_decimal(height)
+    if w is None or h is None:
+        return None
+    return (min(w, h), max(w, h))
+
+
+def _obj_dims(obj, width_field, height_field):
+    return _norm_dim_pair(
+        getattr(obj, width_field, None), getattr(obj, height_field, None)
+    )
+
+
+def _dims_close(first, second, tolerance_pt=0.01) -> bool:
+    if first is None or second is None:
+        return False
+    return abs(first[0] - second[0]) <= Decimal(str(tolerance_pt)) and abs(
+        first[1] - second[1]
+    ) <= Decimal(str(tolerance_pt))
+
+
+def _model_has_field(model, field_name: str) -> bool:
+    try:
+        return any(
+            getattr(field, "name", None) == field_name
+            for field in model._meta.get_fields()
+        )
+    except Exception:  # noqa: BLE001 - fake/minimal legacy model objects
+        return hasattr(model, field_name)
+
+
+def _require_legacy_fields(model, fields, function_name: str) -> None:
+    missing = [field for field in fields if not _model_has_field(model, field)]
+    if missing:
+        raise RuntimeError(
+            f"{function_name} is a legacy migration-only helper; "
+            f"{model!r} no longer has {', '.join(missing)}."
+        )
 
 
 def _dims_label(width, height) -> str:
@@ -54,6 +107,11 @@ def backfill_cutter_profile_dimensions(cutter_profile_model) -> dict:
 
     Only NULL columns are written, so re-running never clobbers edits.
     """
+    _require_legacy_fields(
+        cutter_profile_model,
+        ("cut_size", "sheet_size"),
+        "backfill_cutter_profile_dimensions",
+    )
     updated = 0
     for profile in cutter_profile_model.objects.all().iterator():
         changes = {}
@@ -79,6 +137,9 @@ def backfill_cutter_profile_dimensions(cutter_profile_model) -> dict:
 
 def backfill_paper_stock_dimensions(paper_stock_model) -> dict:
     """Fill sheet_width/sheet_height from the sheet_size FK where NULL."""
+    _require_legacy_fields(
+        paper_stock_model, ("sheet_size",), "backfill_paper_stock_dimensions"
+    )
     updated = 0
     for stock in paper_stock_model.objects.all().iterator():
         changes = {}
@@ -105,6 +166,16 @@ def fold_printer_profile_presets(paper_stock_model, printer_profile_model) -> di
     paper links or prices are invented. Re-running copies the same values, so
     the fold is idempotent.
     """
+    _require_legacy_fields(
+        paper_stock_model,
+        ("sheet_size",),
+        "fold_printer_profile_presets",
+    )
+    _require_legacy_fields(
+        printer_profile_model,
+        ("paper_stock", "active"),
+        "fold_printer_profile_presets",
+    )
     folded = 0
     skipped_debug = 0
     for stock in paper_stock_model.objects.all().iterator():
@@ -155,10 +226,11 @@ def backfill_product_allow_mailmerge(
     """Move mail-merge eligibility from templates onto Products (idempotent).
 
     Every ImpositionTemplate flagged ``allow_mailmerge`` marks the Product
-    whose final dimensions match its paired CutterProfile's cut dimensions
-    (exact match first, then a 0.01 pt tolerance for Duplo mm rounding).
-    Products are only ever flagged True, never cleared, so re-running is a
-    no-op once applied.
+    whose final dimensions match its paired CutterProfile's cut dimensions.
+    Matching is orientation-normalized (180° swapped width/height counts as
+    the same finished size): exact match first, then a 0.01 pt tolerance for
+    Duplo mm rounding. Products are only ever flagged True, never cleared, so
+    re-running is a no-op once applied.
     """
     flagged = 0
     already = 0
@@ -175,11 +247,13 @@ def backfill_product_allow_mailmerge(
         dims = _profile_cut_dims(profile)
         if dims is None:
             continue
+        norm_dims = _norm_dim_pair(dims[0], dims[1])
         match = next(
             (
                 product
                 for product in products
-                if (product.final_width, product.final_height) == dims
+                if _norm_dim_pair(product.final_width, product.final_height)
+                == norm_dims
             ),
             None,
         )
@@ -188,9 +262,11 @@ def backfill_product_allow_mailmerge(
                 (
                     product
                     for product in products
-                    if abs(float(product.final_width) - float(dims[0])) <= tolerance_pt
-                    and abs(float(product.final_height) - float(dims[1]))
-                    <= tolerance_pt
+                    if _dims_close(
+                        _norm_dim_pair(product.final_width, product.final_height),
+                        norm_dims,
+                        tolerance_pt,
+                    )
                 ),
                 None,
             )
@@ -224,6 +300,13 @@ def backfill_products(
     from the matching Size when no template category exists, else NULL
     (ambiguous). Existing Products are left untouched.
     """
+    _require_legacy_fields(cutter_profile_model, ("cut_size",), "backfill_products")
+    _require_legacy_fields(size_model, ("width", "height"), "backfill_products")
+    _require_legacy_fields(
+        template_model,
+        ("cutter_profile", "product_category"),
+        "backfill_products",
+    )
     created = 0
     existing = 0
     # order_by() clears the model's default ordering: with Meta.ordering set,
@@ -276,3 +359,166 @@ def backfill_products(
         else:
             existing += 1
     return {"products_created": created, "products_existing": existing}
+
+
+# ── Migration-safe Option A curation helpers ───────────────────────────────
+
+
+def deactivate_zero_option_products(
+    product_model,
+    cutter_profile_model,
+    paper_stock_model,
+) -> dict:
+    """Deactivate/unpublish active Products that derive zero options.
+
+    Matching is orientation-normalized for both cut and sheet dimensions.
+    Rows are never deleted; IDs are returned for planning/audit output.
+    """
+    profiles = [
+        profile
+        for profile in cutter_profile_model.objects.all().iterator()
+        if getattr(profile, "active", True)
+        and _obj_dims(profile, "cut_width", "cut_height") is not None
+        and _obj_dims(profile, "sheet_width", "sheet_height") is not None
+    ]
+    stocks = [
+        stock
+        for stock in paper_stock_model.objects.all().iterator()
+        if getattr(stock, "active", True)
+        and _obj_dims(stock, "sheet_width", "sheet_height") is not None
+    ]
+    stock_norms = {_obj_dims(stock, "sheet_width", "sheet_height") for stock in stocks}
+    deactivated = []
+    for product in product_model.objects.all().iterator():
+        if not getattr(product, "is_active", True):
+            continue
+        final_dims = _obj_dims(product, "final_width", "final_height")
+        if final_dims is None:
+            continue
+        has_option = any(
+            _obj_dims(profile, "cut_width", "cut_height") == final_dims
+            and _obj_dims(profile, "sheet_width", "sheet_height") in stock_norms
+            for profile in profiles
+        )
+        if has_option:
+            continue
+        changes = {"is_active": False}
+        if getattr(product, "is_published", False):
+            changes["is_published"] = False
+        product_model.objects.filter(pk=product.pk).update(**changes)
+        deactivated.append(product.pk)
+    return {
+        "products_deactivated": len(deactivated),
+        "product_ids": deactivated,
+    }
+
+
+def deactivate_zero_option_profiles(
+    cutter_profile_model,
+    product_model,
+    paper_stock_model,
+    *,
+    job_model=None,
+    mailmerge_job_model=None,
+) -> dict:
+    """Deactivate active CutterProfiles that derive zero options.
+
+    A dimension-bearing active profile is kept only when at least one active
+    Product matches its orientation-normalized cut size AND at least one
+    active PaperStock matches its orientation-normalized sheet size. Profiles
+    referenced by a PrintJob or MailMergeJob are skipped for job history
+    safety. Profiles without cut/sheet dimensions are inert and left alone.
+    """
+    active_products = [
+        product
+        for product in product_model.objects.all().iterator()
+        if getattr(product, "is_active", True)
+        and _obj_dims(product, "final_width", "final_height") is not None
+    ]
+    product_norms = {
+        _obj_dims(product, "final_width", "final_height") for product in active_products
+    }
+    stock_norms = {
+        _obj_dims(stock, "sheet_width", "sheet_height")
+        for stock in paper_stock_model.objects.all().iterator()
+        if getattr(stock, "active", True)
+        and _obj_dims(stock, "sheet_width", "sheet_height") is not None
+    }
+    deactivated = []
+    skipped_jobs = []
+    for profile in cutter_profile_model.objects.all().iterator():
+        if not getattr(profile, "active", True):
+            continue
+        cut_dims = _obj_dims(profile, "cut_width", "cut_height")
+        sheet_dims = _obj_dims(profile, "sheet_width", "sheet_height")
+        if cut_dims is None or sheet_dims is None:
+            continue
+        if cut_dims in product_norms and sheet_dims in stock_norms:
+            continue
+        referenced = False
+        if (
+            job_model is not None
+            and job_model.objects.filter(cutter_profile_id=profile.pk).exists()
+        ):
+            referenced = True
+        if (
+            mailmerge_job_model is not None
+            and mailmerge_job_model.objects.filter(
+                cutter_profile_id=profile.pk
+            ).exists()
+        ):
+            referenced = True
+        if referenced:
+            skipped_jobs.append(profile.pk)
+            continue
+        cutter_profile_model.objects.filter(pk=profile.pk).update(active=False)
+        deactivated.append(profile.pk)
+    return {
+        "profiles_deactivated": len(deactivated),
+        "profile_ids": deactivated,
+        "profiles_skipped_for_jobs": skipped_jobs,
+    }
+
+
+def repoint_job_product_fks(job_model, product_model) -> dict:
+    """Repoint jobs from deactivated duplicate Products to canonical ones.
+
+    A job whose Product is inactive is moved to the active Product with the
+    same orientation-normalized final size, when one exists. Only the
+    ``product`` FK is changed: cutter_profile, paper_stock and JobSpec stay
+    intact. Jobs with no active canonical match are left untouched and
+    reported.
+    """
+    products = list(product_model.objects.all().iterator())
+    active_by_dims = {}
+    for product in sorted(products, key=lambda item: item.pk):
+        if not getattr(product, "is_active", True):
+            continue
+        dims = _obj_dims(product, "final_width", "final_height")
+        if dims is not None and dims not in active_by_dims:
+            active_by_dims[dims] = product
+    product_by_id = {product.pk: product for product in products}
+    repointed = []
+    unresolved = []
+    for job in job_model.objects.all().iterator():
+        product_id = getattr(job, "product_id", None)
+        if product_id is None:
+            continue
+        product = product_by_id.get(product_id)
+        if product is not None and getattr(product, "is_active", True):
+            continue
+        if product is None:
+            unresolved.append(job.pk)
+            continue
+        dims = _obj_dims(product, "final_width", "final_height")
+        canonical = active_by_dims.get(dims)
+        if canonical is None:
+            unresolved.append(job.pk)
+            continue
+        job_model.objects.filter(pk=job.pk).update(product_id=canonical.pk)
+        repointed.append({"job_id": job.pk, "from": product_id, "to": canonical.pk})
+    return {
+        "jobs_repointed": len(repointed),
+        "repointed": repointed,
+        "unresolved_job_ids": unresolved,
+    }

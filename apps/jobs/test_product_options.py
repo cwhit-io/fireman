@@ -483,3 +483,117 @@ class TestProductJobResend:
         job.refresh_from_db()
         assert job.status == PrintJob.Status.SENT
         assert job.job_spec["geometry"]["cut_width"] == 432.0
+
+
+# ---------------------------------------------------------------------------
+# Zero-option product exclusion + legacy label copy
+# ---------------------------------------------------------------------------
+
+
+class TestZeroOptionProductsAndLegacyLabels:
+    def test_upload_and_detail_pickers_exclude_zero_option_products(self, client, user):
+        from apps.impose.models import Product, ProductCategory
+
+        client.force_login(user)
+        category = ProductCategory.objects.create(name="Unused Zero Category")
+        zero = Product.objects.create(
+            name="Zero Option Product",
+            final_width=Decimal("111"),
+            final_height=Decimal("111"),
+            category=category,
+            is_active=True,
+        )
+        product, profile, stock = _make_product_with_option(
+            "Has Option Product", final_w=432, final_h=648
+        )
+
+        upload = client.get(reverse("jobs:upload")).content.decode()
+        assert "Has Option Product" in upload
+        assert "Zero Option Product" not in upload
+        assert "Unused Zero Category" not in upload
+
+        job = PrintJob.objects.create(
+            name="zero-check.pdf", owner=user, status=PrintJob.Status.PENDING
+        )
+        detail = client.get(reverse("jobs:detail", kwargs={"pk": job.pk}))
+        body = detail.content.decode()
+        names = [item["product"].name for item in detail.context["product_items"]]
+        assert "Has Option Product" in names
+        assert zero.name not in names
+        assert zero.name not in body
+        # The positive product's option is present in the apply-option picker.
+        assert f"{profile.pk}:{stock.pk}" in body
+
+    def test_api_products_excludes_zero_option_and_detail_404s(
+        self, client, api_auth_headers
+    ):
+        from apps.impose.models import Product
+
+        zero = Product.objects.create(
+            name="API Zero Product",
+            final_width=Decimal("121"),
+            final_height=Decimal("121"),
+        )
+        product, _profile, _stock = _make_product_with_option(
+            "API Option Product", final_w=432, final_h=648
+        )
+        response = client.get("/api/impose/products", **api_auth_headers)
+        assert response.status_code == 200
+        ids = [item["id"] for item in response.json()]
+        assert product.pk in ids
+        assert zero.pk not in ids
+
+        assert (
+            client.get(
+                f"/api/impose/products/{zero.pk}", **api_auth_headers
+            ).status_code
+            == 404
+        )
+        assert (
+            client.get(
+                f"/api/impose/products/{product.pk}", **api_auth_headers
+            ).status_code
+            == 200
+        )
+
+    def test_job_list_and_detail_use_option_copy(self, client, user):
+        client.force_login(user)
+        product, profile, stock = _make_product_with_option(
+            "Label Product", final_w=432, final_h=648
+        )
+        job = PrintJob.objects.create(
+            name="labels.pdf",
+            owner=user,
+            product=product,
+            cutter_profile=profile,
+            paper_stock=stock,
+            uses_product_option=True,
+            product_option_label="Label Product — option",
+            job_spec={"print": {"printer_profile_name": "13×19 Stock Preset"}},
+        )
+        listing = client.get(reverse("jobs:list")).content.decode()
+        assert "Product / Option" in listing
+        assert "Product / Template" not in listing
+
+        detail = client.get(
+            reverse("jobs:detail", kwargs={"pk": job.pk})
+        ).content.decode()
+        assert "Print Preset" in detail
+        assert "Printer Profile" not in detail
+        assert "Change Product Option" in detail
+        assert "Change Template" not in detail
+
+        legacy = PrintJob.objects.create(
+            name="legacy-stock.pdf",
+            owner=user,
+            product=product,
+            cutter_profile=profile,
+            paper_stock=stock,
+            uses_product_option=False,
+            job_spec={"print": {"printer_profile_name": "13×19 Stock Preset"}},
+        )
+        legacy_body = client.get(
+            reverse("jobs:detail", kwargs={"pk": legacy.pk})
+        ).content.decode()
+        assert "Stock default" in legacy_body
+        assert "Template default" not in legacy_body

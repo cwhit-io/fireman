@@ -257,6 +257,28 @@ class TestUploadView:
         assert f'value="{mm_setup["product"].pk}"' in body
         assert f"{mm_setup['profile'].pk}:{mm_setup['stock'].pk}" in body
         assert "impose_template_id" not in body
+        # Product + option are required on new uploads.
+        assert "None (auto-compute gang-up grid)" not in body
+        assert (
+            '<span class="label-text font-medium">Product '
+            '<span class="text-base-content/40">(optional)</span></span>' not in body
+        )
+        assert 'name="product_id"' in body and "required" in body
+
+    def test_post_without_product_or_option_returns_400(
+        self, client, django_user_model, mm_setup
+    ):
+        _staff(client, django_user_model)
+        response = client.post(
+            reverse("mailmerge:upload"),
+            {
+                "artwork_file": _artwork_upload(),
+                "csv_file": _csv_upload(),
+            },
+        )
+        assert response.status_code == 400
+        assert "Pick both a product and a layout option" in response.content.decode()
+        assert MailMergeJob.objects.count() == 0
 
 
 class TestEditView:
@@ -278,7 +300,9 @@ class TestEditView:
         assert job.cutter_profile_id == mm_setup["profile"].pk
         assert job.paper_stock_id == mm_setup["stock"].pk
 
-    def test_edit_clears_product_option(self, client, django_user_model, mm_setup):
+    def test_edit_cannot_clear_existing_product_option(
+        self, client, django_user_model, mm_setup
+    ):
         _staff(client, django_user_model)
         job = MailMergeJob.objects.create(
             name="Clear Me",
@@ -290,12 +314,42 @@ class TestEditView:
             response = client.post(
                 reverse("mailmerge:edit", kwargs={"pk": job.pk}),
                 {"name": "Clear Me", "product_id": "", "option": ""},
+                follow=True,
+            )
+        assert response.status_code == 200
+        assert "Pick both a product and a layout option." in response.content.decode()
+        job.refresh_from_db()
+        assert job.product_id == mm_setup["product"].pk
+        assert job.cutter_profile_id == mm_setup["profile"].pk
+        assert job.paper_stock_id == mm_setup["stock"].pk
+
+    def test_edit_legacy_unassigned_job_keeps_null_fks(
+        self, client, django_user_model, mm_setup
+    ):
+        _staff(client, django_user_model)
+        job = MailMergeJob.objects.create(
+            name="PDFMailer1511563.pdf",
+            status=MailMergeJob.Status.ERROR,
+            record_count=0,
+            error_message="CSV file contains no address records.",
+        )
+        assert job.is_legacy_unassigned is True
+        with mock.patch("apps.mailmerge.views.process_mail_merge_task.delay"):
+            response = client.post(
+                reverse("mailmerge:edit", kwargs={"pk": job.pk}),
+                {
+                    "name": "PDFMailer1511563.pdf",
+                    "product_id": "",
+                    "option": "",
+                },
             )
         assert response.status_code == 302
         job.refresh_from_db()
-        assert job.product_id is None
-        assert job.cutter_profile_id is None
-        assert job.paper_stock_id is None
+        assert (
+            job.product_id,
+            job.cutter_profile_id,
+            job.paper_stock_id,
+        ) == (None, None, None)
 
 
 class TestGangupThroughOption:
@@ -474,6 +528,7 @@ class TestModelProperties:
     def test_option_label_empty_without_selection(self):
         job = MailMergeJob.objects.create(name="Bare")
         assert job.option_label == ""
+        assert job.is_legacy_unassigned is True
 
     def test_detail_page_shows_option_label(self, client, django_user_model, mm_setup):
         _staff(client, django_user_model)
@@ -488,3 +543,25 @@ class TestModelProperties:
         ).content.decode()
         assert "Product option" in body
         assert mm_setup["profile"].name in body
+
+    def test_legacy_unassigned_error_job_documented_in_ui(
+        self, client, django_user_model, mm_setup
+    ):
+        _staff(client, django_user_model)
+        job = MailMergeJob.objects.create(
+            name="PDFMailer1511563.pdf",
+            status=MailMergeJob.Status.ERROR,
+            record_count=0,
+            error_message="CSV file contains no address records.",
+        )
+        body = client.get(
+            reverse("mailmerge:detail", kwargs={"pk": job.pk})
+        ).content.decode()
+        assert "Legacy job without a product option" in body
+        assert "6a59a5b4" in body
+        job.refresh_from_db()
+        assert (
+            job.product_id,
+            job.cutter_profile_id,
+            job.paper_stock_id,
+        ) == (None, None, None)

@@ -1,9 +1,8 @@
-"""Idempotent Option A backfill pairing legacy MailMergeJobs with product fields.
+"""Legacy migration-only Option A backfill for MailMergeJobs (mailmerge 0015).
 
 Called from the mailmerge migration with *historical* model classes
-(``apps.get_model(...)``) and from tests with the real models, so this module
-must not import any app models at module level (mirroring
-``apps/jobs/product_backfill.py``).
+(``apps.get_model(...)``), so this module must not import any app models at
+module level (mirroring ``apps/jobs/product_backfill.py``).
 
 The backfill only fills still-NULL reference fields on jobs that resolve
 through a legacy ImpositionTemplate (``impose_template`` FK):
@@ -17,6 +16,10 @@ through a legacy ImpositionTemplate (``impose_template`` FK):
 
 Existing values are never overwritten, so re-running is a no-op. Jobs without
 a template keep their safe NULLs (auto-compute gang-up grid).
+
+MailMergeJob.impose_template is dropped. Runtime callers with the live models
+are guarded out with a RuntimeError before any dropped field is touched; only
+the historical migration state can run this.
 """
 
 from __future__ import annotations
@@ -35,6 +38,42 @@ def _opt_decimal(value: Any):
         return Decimal(str(value))
     except (InvalidOperation, ValueError):
         return None
+
+
+def _norm_dim_pair(width: Any, height: Any):
+    w = _opt_decimal(width)
+    h = _opt_decimal(height)
+    if w is None or h is None:
+        return None
+    return (min(w, h), max(w, h))
+
+
+def _dims_close(first, second, tolerance_pt=DIM_TOLERANCE_PT) -> bool:
+    if first is None or second is None:
+        return False
+    tolerance = _opt_decimal(tolerance_pt)
+    return (
+        abs(first[0] - second[0]) <= tolerance
+        and abs(first[1] - second[1]) <= tolerance
+    )
+
+
+def _model_has_field(model, field_name: str) -> bool:
+    try:
+        return any(
+            getattr(field, "name", None) == field_name
+            for field in model._meta.get_fields()
+        )
+    except Exception:  # noqa: BLE001 - fake/minimal legacy model objects
+        return hasattr(model, field_name)
+
+
+def _require_legacy_job_model(job_model, function_name: str) -> None:
+    if not _model_has_field(job_model, "impose_template"):
+        raise RuntimeError(
+            f"{function_name} is a legacy migration-only helper; "
+            "MailMergeJob.impose_template is retired."
+        )
 
 
 def _column_dims(obj: Any, width_field: str, height_field: str):
@@ -81,24 +120,27 @@ def _real_models():
 
 
 def build_product_index(product_model=None) -> dict:
-    """Map (final_width, final_height) -> product for exact-dimension matching."""
+    """Map orientation-normalized final dims -> product."""
     if product_model is None:
         product_model, _ = _real_models()
     index = {}
     for product in product_model.objects.all().iterator():
-        index[(product.final_width, product.final_height)] = product
+        dims = _norm_dim_pair(product.final_width, product.final_height)
+        if dims is not None:
+            index[dims] = product
     return index
 
 
 def _match_product(product_model, product_index: dict, dims) -> Any:
-    """Exact final-dims match first, then the 0.01 pt tolerance match."""
-    product = product_index.get(dims)
+    """Orientation-normalized exact match first, then 0.01 pt tolerance."""
+    norm_dims = _norm_dim_pair(dims[0], dims[1])
+    product = product_index.get(norm_dims)
     if product is not None:
         return product
     for candidate in product_model.objects.all().iterator():
-        if (
-            abs(float(candidate.final_width) - float(dims[0])) <= DIM_TOLERANCE_PT
-            and abs(float(candidate.final_height) - float(dims[1])) <= DIM_TOLERANCE_PT
+        if _dims_close(
+            _norm_dim_pair(candidate.final_width, candidate.final_height),
+            norm_dims,
         ):
             return candidate
     return None
@@ -126,6 +168,11 @@ def backfill_mailmerge_job_product_fields(
     Returns the list of field names changed. Only empty fields are filled, so
     the function is idempotent.
     """
+    if not hasattr(job, "impose_template_id"):
+        raise RuntimeError(
+            "backfill_mailmerge_job_product_fields is a legacy "
+            "migration-only helper; MailMergeJob.impose_template is retired."
+        )
     if not getattr(job, "impose_template_id", None):
         return []
     template = job.impose_template
@@ -159,7 +206,12 @@ def backfill_mailmerge_job_product_fields(
         if stock is not None and profile is not None:
             sheet = cutter_sheet_dims(profile)
             stock_sheet = stock_sheet_dims(stock)
-            if sheet is not None and stock_sheet is not None and sheet == stock_sheet:
+            if (
+                sheet is not None
+                and stock_sheet is not None
+                and _norm_dim_pair(sheet[0], sheet[1])
+                == _norm_dim_pair(stock_sheet[0], stock_sheet[1])
+            ):
                 job.paper_stock = stock
                 changed.append("paper_stock")
 
@@ -175,6 +227,7 @@ def backfill_all_mailmerge_jobs(
     paper_stock_model=None,
 ) -> dict:
     """Backfill every legacy mail-merge job; used by the migration."""
+    _require_legacy_job_model(job_model, "backfill_all_mailmerge_jobs")
     if product_model is None or paper_stock_model is None:
         real_product, real_stock = _real_models()
         product_model = product_model or real_product

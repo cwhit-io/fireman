@@ -47,16 +47,25 @@ def _profile_cut_dims(profile) -> tuple | None:
 
 
 def _match_product(product_model, dims) -> Any:
-    """Exact final-dims match first, then the 0.01 pt tolerance match."""
+    """Orientation-normalized exact match first, then 0.01 pt tolerance."""
+    norm_dims = (min(dims[0], dims[1]), max(dims[0], dims[1]))
     product = product_model.objects.filter(
         is_active=True, final_width=dims[0], final_height=dims[1]
     ).first()
+    if product is None:
+        product = product_model.objects.filter(
+            is_active=True, final_width=dims[1], final_height=dims[0]
+        ).first()
     if product is not None:
         return product
     for candidate in product_model.objects.filter(is_active=True).iterator():
+        candidate_dims = (
+            min(candidate.final_width, candidate.final_height),
+            max(candidate.final_width, candidate.final_height),
+        )
         if (
-            abs(candidate.final_width - dims[0]) <= DIM_TOLERANCE_PT
-            and abs(candidate.final_height - dims[1]) <= DIM_TOLERANCE_PT
+            abs(candidate_dims[0] - norm_dims[0]) <= DIM_TOLERANCE_PT
+            and abs(candidate_dims[1] - norm_dims[1]) <= DIM_TOLERANCE_PT
         ):
             return candidate
     return None

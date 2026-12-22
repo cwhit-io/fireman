@@ -166,6 +166,19 @@ class MailMergeJob(models.Model):
         return None
 
     @property
+    def is_legacy_unassigned(self) -> bool:
+        """True for legacy auto-compute/error jobs with no product option.
+
+        Before Product+option became required on new uploads, a mail-merge job
+        could be saved without a selection. The one dev-1 legacy error job
+        ``6a59a5b4-...`` (``PDFMailer1511563.pdf``, status error, 0 address
+        records) keeps its NULL product/cutter_profile/paper_stock FKs as an
+        accepted legacy auto-compute/error exception. No product assignment
+        is invented for it; new uploads must choose a product + option.
+        """
+        return not (self.product_id or self.cutter_profile_id or self.paper_stock_id)
+
+    @property
     def option_label(self) -> str:
         """Human-readable label of the selected product option, else ""."""
         if self.product_id and self.cutter_profile_id:

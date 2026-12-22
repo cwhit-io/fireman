@@ -59,11 +59,11 @@
              x-init="filterMmOptions()">
           <div class="form-control">
             <label class="label" for="product_id">
-              <span class="label-text font-medium">Product <span class="text-base-content/40">(optional)</span></span>
+              <span class="label-text font-medium">Product <span class="text-error">*</span></span>
             </label>
-            <select name="product_id" id="product_id" class="select select-bordered w-full"
+            <select name="product_id" id="product_id" class="select select-bordered w-full" required
                     x-model="product" @change="option = ''; filterMmOptions()">
-              <option value="">— None (auto-compute gang-up grid) —</option>
+              <option value="">— Select a product —</option>
               {% for p in products %}
               <option value="{{ p.id }}">{{ p.name }} ({{ p.label }})</option>
               {% endfor %}
@@ -71,9 +71,9 @@
           </div>
           <div class="form-control" x-show="product" x-cloak>
             <label class="label" for="mm_option">
-              <span class="label-text font-medium">Layout &amp; stock</span>
+              <span class="label-text font-medium">Layout &amp; stock <span class="text-error">*</span></span>
             </label>
-            <select name="option" id="mm_option" class="select select-bordered w-full"
+            <select name="option" id="mm_option" class="select select-bordered w-full" required
                     x-model="option" x-ref="mmOption">
               <option value="">— Choose a layout &amp; stock —</option>
               {% for o in product_options %}

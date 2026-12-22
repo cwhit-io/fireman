@@ -13,6 +13,7 @@ pytestmark = pytest.mark.django_db
 
 
 def _product(**fields):
+    from apps.cutter.models import CutterProfile
     from apps.impose.models import Product
 
     defaults = {
@@ -21,7 +22,19 @@ def _product(**fields):
         "final_height": Decimal("504.000"),
     }
     defaults.update(fields)
-    return Product.objects.create(**defaults)
+    product = Product.objects.create(**defaults)
+    # Products with zero derived options are excluded from the API, so give
+    # each product a valid cutter profile on the seeded 13×19 stock.
+    CutterProfile.objects.create(
+        name=f"API Cutter for {product.pk}",
+        sheet_width=Decimal("936.000"),
+        sheet_height=Decimal("1368.000"),
+        cut_width=product.final_width,
+        cut_height=product.final_height,
+        columns=1,
+        rows=1,
+    )
+    return product
 
 
 def _stock(**fields):
@@ -67,6 +80,31 @@ class TestImposeTemplateAliases:
         response = client.post("/api/impose/templates", **api_auth_headers)
         assert response.status_code == 410
         assert "retired" in response.json()["detail"]
+
+    def test_zero_option_product_excluded_from_list_and_read(
+        self, client, api_auth_headers
+    ):
+        from apps.impose.models import Product
+
+        zero = Product.objects.create(
+            name="Zero Option",
+            final_width=Decimal("111.000"),
+            final_height=Decimal("111.000"),
+        )
+        listed = client.get("/api/impose/products", **api_auth_headers)
+        assert zero.pk not in [item["id"] for item in listed.json()]
+        assert (
+            client.get(
+                f"/api/impose/products/{zero.pk}", **api_auth_headers
+            ).status_code
+            == 404
+        )
+        assert (
+            client.get(
+                f"/api/impose/templates/{zero.pk}", **api_auth_headers
+            ).status_code
+            == 404
+        )
 
 
 class TestRoutingPrinterProfileAliases:

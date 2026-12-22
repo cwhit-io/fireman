@@ -1593,15 +1593,7 @@ class TestJobsApiUpload:
 class TestEffectiveGeometryInJobUI:
     def test_upload_product_card_uses_product_final_size(self, client, user):
         """The upload picker labels products with their final cut dimensions."""
-        from decimal import Decimal
-
-        from apps.impose.models import Product
-
-        Product.objects.create(
-            name="Drift Card",
-            final_width=Decimal("396"),
-            final_height=Decimal("612"),
-        )
+        _make_product_with_option("Drift Card", final_w=396, final_h=612)
         client.force_login(user)
         body = client.get(reverse("jobs:upload")).content.decode()
         assert "5.5 × 8.5 in" in body

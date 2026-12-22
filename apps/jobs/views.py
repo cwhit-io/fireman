@@ -78,7 +78,7 @@ def _preview_grid_for_job(job) -> dict | None:
 
 def _matching_paper_stocks_for_profile(profile):
     """Active sheet stocks whose sheet dims match the cutter profile's sheet."""
-    from apps.impose.options import cutter_sheet_dims, stock_sheet_dims
+    from apps.impose.options import cutter_sheet_dims, dims_match, stock_sheet_dims
 
     if profile is None:
         return PaperStock.objects.none()
@@ -88,7 +88,7 @@ def _matching_paper_stocks_for_profile(profile):
     qs = PaperStock.objects.filter(active=True, kind=PaperStock.Kind.SHEET).order_by(
         "id"
     )
-    return [stock for stock in qs if stock_sheet_dims(stock) == sheet]
+    return [stock for stock in qs if dims_match(stock_sheet_dims(stock), sheet)]
 
 
 class JobListView(LoginRequiredMixin, ListView):
@@ -220,6 +220,7 @@ class JobUploadView(LoginRequiredMixin, View):
 
         products = Product.objects.filter(is_active=True).select_related("category")
         items = []
+        category_ids: set[int] = set()
         for product in products.order_by("name"):
             groups = [
                 SimpleNamespace(
@@ -230,6 +231,11 @@ class JobUploadView(LoginRequiredMixin, View):
                 )
                 for group in derive_option_groups(product)
             ]
+            # Zero-option products are not selectable: exclude them from the
+            # upload picker and the job-detail apply-option picker. Admins
+            # still see them (with a warning) on the Product admin.
+            if not groups:
+                continue
             default = default_option(product) if groups else None
             items.append(
                 {
@@ -242,21 +248,15 @@ class JobUploadView(LoginRequiredMixin, View):
                     ),
                 }
             )
-        categories = (
-            ProductCategory.objects.annotate(
-                product_count=models.Count(
-                    "products", filter=models.Q(products__is_active=True)
-                ),
-                sort_last=models.Case(
-                    models.When(name__iexact="Other", then=models.Value(1)),
-                    default=models.Value(0),
-                    output_field=models.IntegerField(),
-                ),
-            )
-            .filter(product_count__gt=0)
-            .order_by("sort_last", "name")
+            if product.category_id:
+                category_ids.add(product.category_id)
+        categories = list(
+            ProductCategory.objects.filter(pk__in=category_ids).order_by("name")
         )
-        category_total = categories.count() + 1
+        categories.sort(
+            key=lambda category: (category.name.lower() == "other", category.name)
+        )
+        category_total = len(categories) + 1
         return {
             "product_items": items,
             "product_categories": categories,
