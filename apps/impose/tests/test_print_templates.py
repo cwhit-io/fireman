@@ -3,7 +3,7 @@ from decimal import Decimal
 import pytest
 from django.urls import reverse
 
-from apps.impose.models import Product, Size
+from apps.impose.models import Product
 from apps.impose.views import _category_icon
 
 
@@ -26,13 +26,17 @@ def test_category_icon_keyword_match(name, icon):
 
 
 def test_preview_box_keeps_proportions_within_36px():
-    landscape = Size(name="L", width=Decimal("252"), height=Decimal("144"))
+    landscape = Product(
+        name="L", final_width=Decimal("252"), final_height=Decimal("144")
+    )
     assert landscape.preview_box == (36, 21)
 
-    portrait = Size(name="P", width=Decimal("144"), height=Decimal("252"))
+    portrait = Product(
+        name="P", final_width=Decimal("144"), final_height=Decimal("252")
+    )
     assert portrait.preview_box == (21, 36)
 
-    degenerate = Size(name="D", width=Decimal("0"), height=Decimal("0"))
+    degenerate = Product(name="D", final_width=Decimal("0"), final_height=Decimal("0"))
     assert degenerate.preview_box == (36, 36)
 
 
@@ -56,24 +60,13 @@ def test_product_preview_box_portrait_shape():
     assert product.preview_box == (23, 36)
 
 
-@pytest.mark.django_db
-def test_public_template_pdf_download_works_for_size(client):
-    """Legacy Size-keyed PDF URL keeps working for existing bookmarks."""
-    size, _ = Size.objects.get_or_create(
-        width=Decimal("288"),
-        height=Decimal("432"),
-        defaults={
-            "name": "4x6 Postcard",
-            "size_type": Size.SizeType.CUT,
-            "is_published": True,
-        },
-    )
+def test_legacy_size_keyed_pdf_url_redirects_to_products_page(client):
+    """Bookmarked Size-keyed PDF URLs redirect instead of 404ing (Size retired)."""
     response = client.get(
         reverse(
             "impose:template_pdf",
-            kwargs={"pk": size.pk, "orientation": "portrait"},
+            kwargs={"pk": 1, "orientation": "portrait"},
         )
     )
-    assert response.status_code == 200
-    assert response["Content-Type"] == "application/pdf"
-    assert response.content.startswith(b"%PDF")
+    assert response.status_code == 302
+    assert response.url == reverse("impose:print_templates")

@@ -7,7 +7,7 @@ from django.urls import reverse
 
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
-from apps.impose.models import Product, ProductCategory, Size
+from apps.impose.models import Product, ProductCategory
 from apps.routing.models import PrinterProfile
 
 pytestmark = pytest.mark.django_db
@@ -22,9 +22,9 @@ def _staff(client, django_user_model, username="optiona-admin"):
 
 
 def test_retired_models_are_unregistered():
-    # ImpositionTemplate no longer exists as a model (dropped in lane G);
-    # Size and PrinterProfile remain until their own drop migrations.
-    for model in (Size, PrinterProfile):
+    # ImpositionTemplate and Size no longer exist as models (dropped in
+    # lane G); PrinterProfile remains until its own drop migration.
+    for model in (PrinterProfile,):
         assert model not in admin.site._registry
     for model in (Product, ProductCategory, PaperStock, CutterProfile):
         assert model in admin.site._registry
@@ -196,15 +196,15 @@ def test_recent_history_skips_retired_models(client, django_user_model):
     from django.contrib.contenttypes.models import ContentType
 
     staff = _staff(client, django_user_model)
-    size_type = ContentType.objects.get_for_model(Size)
+    retired_type = ContentType.objects.get_for_model(PrinterProfile)
     LogEntry.objects.create(
         user=staff,
-        content_type=size_type,
+        content_type=retired_type,
         object_id="1",
-        object_repr="Old size",
+        object_repr="Old printer profile",
         action_flag=2,
         change_message="Changed",
     )
     html = client.get(reverse("admin:index")).content.decode()
-    assert "Old size" not in html
+    assert "Old printer profile" not in html
     assert 'href="None"' not in html

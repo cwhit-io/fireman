@@ -1,6 +1,8 @@
 """Ensure the retired legacy models/fields are gone and Option A is the only
 print structure (Product + CutterProfile + PaperStock + ProductCategory)."""
 
+from types import SimpleNamespace
+
 import pytest
 
 pytestmark = pytest.mark.django_db
@@ -12,6 +14,7 @@ def test_legacy_models_are_gone():
     labels = {m._meta.label for m in apps.get_models()}
     for retired in (
         "impose.PrintSize",
+        "impose.Size",
         "cutter.CutterProgram",
         "routing.RoutingPreset",
         "impose.ImpositionTemplate",
@@ -83,24 +86,18 @@ def test_every_job_with_an_option_resolves_a_job_spec():
     from apps.cutter.models import CutterProfile
     from apps.estimates.models import PaperStock
     from apps.impose.jobspec import JobSpecError, job_spec_from_job
-    from apps.impose.models import Product, Size
+    from apps.impose.models import Product
     from apps.jobs.models import PrintJob
 
     stock = PaperStock.objects.get(key="13x19-60-omnilux")
-    sheet, _ = Size.objects.get_or_create(
-        width=Decimal("936"),
-        height=Decimal("1368"),
-        defaults={"name": "Structure Sheet"},
-    )
-    cut, _ = Size.objects.get_or_create(
-        width=Decimal("288"),
-        height=Decimal("432"),
-        defaults={"name": "Structure Cut"},
-    )
+    sheet = SimpleNamespace(width=Decimal("936"), height=Decimal("1368"))
+    cut = SimpleNamespace(width=Decimal("288"), height=Decimal("432"))
     profile = CutterProfile.objects.create(
         name="Structure Cutter",
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=sheet.width,
+        sheet_height=sheet.height,
+        cut_width=cut.width,
+        cut_height=cut.height,
         bleed=Decimal("0"),
         columns=2,
         rows=2,

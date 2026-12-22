@@ -8,13 +8,14 @@ estimates/0006 (rehearsed on a dev-1 data copy).
 """
 
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 from django.urls import reverse
 
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import Estimate
-from apps.impose.models import Product, ProductCategory, Size
+from apps.impose.models import Product, ProductCategory
 
 pytestmark = pytest.mark.django_db
 
@@ -27,28 +28,24 @@ STOCK_KEY = "13x19-60-omnilux"
 def product_setup(db):
     """A Product with two derived layout options on 13×19 stock."""
     category, _ = ProductCategory.objects.get_or_create(name="Postcard")
-    sheet, _ = Size.objects.get_or_create(
-        width=SHEET_W,
-        height=SHEET_H,
-        defaults={"name": "13 × 19 in", "size_type": Size.SizeType.SHEET},
-    )
-    cut, _ = Size.objects.get_or_create(
-        width=CUT_W,
-        height=CUT_H,
-        defaults={"name": "4 × 6 in", "size_type": Size.SizeType.CUT},
-    )
+    sheet = SimpleNamespace(width=SHEET_W, height=SHEET_H)
+    cut = SimpleNamespace(width=CUT_W, height=CUT_H)
     profile_a = CutterProfile.objects.create(
         name="S13_4x6_6up_A",
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=sheet.width,
+        sheet_height=sheet.height,
+        cut_width=cut.width,
+        cut_height=cut.height,
         bleed=Decimal("0"),
         columns=3,
         rows=2,
     )
     profile_b = CutterProfile.objects.create(
         name="S13_4x6_4up_B",
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=sheet.width,
+        sheet_height=sheet.height,
+        cut_width=cut.width,
+        cut_height=cut.height,
         bleed=Decimal("0"),
         columns=2,
         rows=2,
@@ -131,15 +128,13 @@ class TestProductOptionFormPath:
 
     def test_option_is_validated_against_the_product(self, client, user, product_setup):
         # A cutter profile whose cut dims do not match the product.
-        other_cut, _ = Size.objects.get_or_create(
-            width=Decimal("252"),
-            height=Decimal("144"),
-            defaults={"name": "3.5 × 2 in", "size_type": Size.SizeType.CUT},
-        )
+        other_cut = SimpleNamespace(width=Decimal("252"), height=Decimal("144"))
         other = CutterProfile.objects.create(
             name="Other Product Cutter",
-            sheet_size=product_setup["sheet"],
-            cut_size=other_cut,
+            sheet_width=product_setup["sheet"].width,
+            sheet_height=product_setup["sheet"].height,
+            cut_width=other_cut.width,
+            cut_height=other_cut.height,
             bleed=Decimal("0"),
             columns=1,
             rows=1,
@@ -216,20 +211,14 @@ class TestProductOptionFormPath:
 
     def test_product_without_options_is_rejected(self, client, user, product_setup):
         # A product whose cutter profiles share no sheet with any active stock.
-        lonely_sheet, _ = Size.objects.get_or_create(
-            width=Decimal("648"),
-            height=Decimal("864"),
-            defaults={"name": "9 × 12 in", "size_type": Size.SizeType.SHEET},
-        )
-        lonely_cut, _ = Size.objects.get_or_create(
-            width=Decimal("200"),
-            height=Decimal("300"),
-            defaults={"name": "Lonely cut", "size_type": Size.SizeType.CUT},
-        )
+        lonely_sheet = SimpleNamespace(width=Decimal("648"), height=Decimal("864"))
+        lonely_cut = SimpleNamespace(width=Decimal("200"), height=Decimal("300"))
         CutterProfile.objects.create(
             name="Lonely Cutter",
-            sheet_size=lonely_sheet,
-            cut_size=lonely_cut,
+            sheet_width=lonely_sheet.width,
+            sheet_height=lonely_sheet.height,
+            cut_width=lonely_cut.width,
+            cut_height=lonely_cut.height,
             bleed=Decimal("0"),
             columns=1,
             rows=1,

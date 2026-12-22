@@ -7,7 +7,6 @@ from pypdf import PageObject, PdfReader, PdfWriter
 
 from apps.cutter.models import CutterProfile
 from apps.impose.jobspec import resolve_geometry
-from apps.impose.models import Size
 from apps.impose.services import (
     get_template_effective_margins,
     impose_from_template,
@@ -25,21 +24,14 @@ def _pdf(width=100, height=100):
     return buf.getvalue()
 
 
-def _size(name, width, height):
-    size, _ = Size.objects.get_or_create(
-        width=Decimal(str(width)),
-        height=Decimal(str(height)),
-        defaults={"name": name},
-    )
-    return size
-
-
 def _template_with_profile(**profile_overrides):
     profile_values = {
         "name": "Impos Profile",
         "duplo_code": "001",
-        "sheet_size": _size("Impos Sheet", 936, 1368),
-        "cut_size": _size("Impos Cut", 432, 648),
+        "sheet_width": Decimal("936"),
+        "sheet_height": Decimal("1368"),
+        "cut_width": Decimal("432"),
+        "cut_height": Decimal("648"),
         "bleed": Decimal("9"),
         "columns": 2,
         "rows": 2,
@@ -91,8 +83,10 @@ def test_layout_and_resolver_read_profile_geometry():
 def test_impose_uses_profile_geometry_grid_and_gutter_placement():
     template, _profile = _template_with_profile(
         name="Gutter Impos Profile",
-        sheet_size=_size("Gutter Sheet", 300, 100),
-        cut_size=_size("Gutter Cut", 100, 100),
+        sheet_width=Decimal("300"),
+        sheet_height=Decimal("100"),
+        cut_width=Decimal("100"),
+        cut_height=Decimal("100"),
         bleed=Decimal("0"),
         columns=2,
         rows=1,

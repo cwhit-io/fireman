@@ -1,124 +1,39 @@
-"""Stage 1 foundation tests: additive backfills and the Product model."""
+"""Foundation tests: preset folding, Product model, allow_mailmerge backfill.
+
+The Size-FK dimension backfills (backfill_cutter_profile_dimensions /
+backfill_paper_stock_dimensions) are migration-frozen helpers that read the
+retired FKs through historical models; they can no longer run against live
+models, so their tests were removed in lane G slice D. They are verified by
+the fresh-database migrate run and the dev-1 data-copy rehearsal instead.
+"""
 
 from decimal import Decimal
 
 import pytest
 from django.db import IntegrityError, transaction
 
-from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
-from apps.impose.models import Product, Size
-from apps.impose.product_backfill import (
-    backfill_cutter_profile_dimensions,
-    backfill_paper_stock_dimensions,
-    fold_printer_profile_presets,
-)
+from apps.impose.models import Product
+from apps.impose.product_backfill import fold_printer_profile_presets
 from apps.routing.models import PrinterProfile
 
 pytestmark = pytest.mark.django_db
 
 
-def make_size(width, height, name, **fields):
-    size, _ = Size.objects.get_or_create(
-        width=Decimal(str(width)),
-        height=Decimal(str(height)),
-        defaults={"name": name},
-    )
-    size.name = name
-    for key, value in fields.items():
-        setattr(size, key, value)
-    size.save()
-    return size
+def make_stock(key, name, **fields):
+    return PaperStock.objects.create(key=key, name=name, **fields)
 
 
-def make_profile(name, cut_size=None, sheet_size=None, **fields):
-    return CutterProfile.objects.create(
-        name=name, cut_size=cut_size, sheet_size=sheet_size, **fields
-    )
-
-
-def make_stock(key, name, sheet_size=None, **fields):
-    return PaperStock.objects.create(
-        key=key, name=name, sheet_size=sheet_size, **fields
-    )
-
-
-# ── CutterProfile dimension columns ────────────────────────────────────────
-
-
-def test_cutter_dimension_backfill_fills_null_columns_from_fks():
-    cut = make_size(360, 504, "5 × 7 in")
-    sheet = make_size(864, 1296, "12 × 18 in")
-    profile = make_profile("P1", cut_size=cut, sheet_size=sheet)
-
-    result = backfill_cutter_profile_dimensions(CutterProfile)
-
-    profile.refresh_from_db()
-    assert profile.cut_width == Decimal("360.000")
-    assert profile.cut_height == Decimal("504.000")
-    assert profile.sheet_width == Decimal("864.000")
-    assert profile.sheet_height == Decimal("1296.000")
-    assert result["cutter_profiles_updated"] >= 1
-
-
-def test_cutter_dimension_backfill_is_idempotent_and_never_clobbers():
-    cut = make_size(360, 504, "5 × 7 in")
-    sheet = make_size(864, 1296, "12 × 18 in")
-    profile = make_profile("P1", cut_size=cut, sheet_size=sheet)
-    backfill_cutter_profile_dimensions(CutterProfile)
-
-    # A manual edit on a filled column must survive a re-run.
-    profile.cut_width = Decimal("123.000")
-    profile.save(update_fields=["cut_width"])
-    backfill_cutter_profile_dimensions(CutterProfile)
-    profile.refresh_from_db()
-    assert profile.cut_width == Decimal("123.000")
-    assert profile.sheet_width == Decimal("864.000")
-
-
-def test_cutter_dimension_backfill_skips_profiles_without_fks():
-    profile = make_profile("NoFKs")
-    backfill_cutter_profile_dimensions(CutterProfile)
-    profile.refresh_from_db()
-    assert profile.cut_width is None
-    assert profile.sheet_width is None
-
-
-# ── PaperStock dimension columns ───────────────────────────────────────────
-
-
-def test_paper_stock_dimension_backfill_fills_from_fk():
-    sheet = make_size(864, 1296, "12 × 18 in")
-    stock = make_stock("test-12x18-a", "Test 12x18 A", sheet_size=sheet)
-
-    backfill_paper_stock_dimensions(PaperStock)
-
-    stock.refresh_from_db()
-    assert stock.sheet_width == Decimal("864.000")
-    assert stock.sheet_height == Decimal("1296.000")
-
-
-def test_paper_stock_dimension_backfill_skips_envelopes():
-    stock = make_stock("test-env", "Test envelope", kind=PaperStock.Kind.ENVELOPE)
-    backfill_paper_stock_dimensions(PaperStock)
-    stock.refresh_from_db()
-    assert stock.sheet_width is None
-    assert stock.sheet_height is None
-
-
-def test_migration_backfilled_stock_columns_match_fks():
-    """The estimates.0005 migration backfilled the seeded stocks' columns."""
-    for stock in PaperStock.objects.filter(sheet_size__isnull=False):
-        assert stock.sheet_width == stock.sheet_size.width
-        assert stock.sheet_height == stock.sheet_size.height
-
-
-# ── PrinterProfile preset fold ─────────────────────────────────────────────
+# ── PrinterProfile preset folding ──────────────────────────────────────────
 
 
 def test_fold_copies_preset_from_mapped_profile():
-    sheet = make_size(936, 1368, "13 × 19 in")
-    stock = make_stock("test-13x19-fold", "Test 13x19 Fold", sheet_size=sheet)
+    stock = make_stock(
+        "test-13x19-fold",
+        "Test 13x19 Fold",
+        sheet_width=Decimal("936"),
+        sheet_height=Decimal("1368"),
+    )
     PrinterProfile.objects.create(
         name="Test 13x19 Cover",
         paper_stock=stock,

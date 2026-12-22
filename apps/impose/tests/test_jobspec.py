@@ -1,5 +1,6 @@
 from dataclasses import FrozenInstanceError
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
@@ -12,7 +13,6 @@ from apps.impose.jobspec import (
     resolve_option_job_spec,
     resolve_profile_geometry,
 )
-from apps.impose.models import Size
 from apps.impose.services import (
     get_template_effective_margins,
     profile_imposition_target,
@@ -282,11 +282,7 @@ LIVE_17_TEMPLATES = [
 
 
 def _size(name, width, height):
-    size, _ = Size.objects.get_or_create(
-        width=Decimal(str(width)),
-        height=Decimal(str(height)),
-        defaults={"name": name},
-    )
+    size = SimpleNamespace(width=Decimal(str(width)), height=Decimal(str(height)))
     return size
 
 
@@ -309,8 +305,10 @@ def _make_profile(
     return CutterProfile.objects.create(
         name=name,
         duplo_code=duplo,
-        sheet_size=sheet_size,
-        cut_size=cut_size,
+        sheet_width=sheet_size.width,
+        sheet_height=sheet_size.height,
+        cut_width=cut_size.width,
+        cut_height=cut_size.height,
         bleed=Decimal(str(bleed)),
         margin_left=Decimal(str(margins[0])),
         margin_right=Decimal(str(margins[1])),
@@ -421,14 +419,16 @@ def test_resolver_carries_cutter_line_lists_and_profile_duplo():
     assert spec.geometry.perforation_lines == ({"y": 200},)
 
 
-def test_profile_cut_size_works_through_cutter_profile_size_without_printsize():
+def test_profile_cut_dimensions_drive_job_spec_geometry():
     sheet_size = _size("13x19", 936, 1368)
     cut_size = _size("6x9", 432, 648)
     profile = CutterProfile.objects.create(
         name="S13_6x9_4up_Half_Crease_Bleed Profile",
         duplo_code="049",
-        sheet_size=sheet_size,
-        cut_size=cut_size,
+        sheet_width=sheet_size.width,
+        sheet_height=sheet_size.height,
+        cut_width=cut_size.width,
+        cut_height=cut_size.height,
         bleed=Decimal("9"),
         columns=2,
         rows=2,
@@ -437,8 +437,8 @@ def test_profile_cut_size_works_through_cutter_profile_size_without_printsize():
         barcode_width=Decimal("57.6"),
         barcode_height=Decimal("18"),
     )
-    assert profile.cut_size.pk == cut_size.pk
-    assert cut_size.name == "6x9"
+    assert profile.cut_width == Decimal("432")
+    assert profile.cut_height == Decimal("648")
     spec = resolve_option_job_spec(cutter_profile=profile)
     assert spec.geometry.cut_width == 432.0
     assert spec.geometry.cut_height == 648.0
@@ -456,8 +456,10 @@ def test_17_live_shaped_profiles_resolved_geometry_matches_legacy(row):
     profile = CutterProfile.objects.create(
         name=f"Live Profile {row['name']}",
         duplo_code=row["template_duplo"],
-        sheet_size=sheet_size,
-        cut_size=cut_size,
+        sheet_width=sheet_size.width,
+        sheet_height=sheet_size.height,
+        cut_width=cut_size.width,
+        cut_height=cut_size.height,
         bleed=Decimal(str(row["bleed"])),
         margin_left=Decimal(str(row["profile_margins"][0])),
         margin_right=Decimal(str(row["profile_margins"][1])),

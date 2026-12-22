@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
@@ -34,30 +36,22 @@ def _make_product_with_option(
 ):
     """Create a Product with exactly one derived option (profile + stock).
 
-    The cutter profile carries the cut/sheet Size FKs (geometry resolution)
-    which the Stage 1 dimension readers fall back to for option pairing.
+    The cutter profile carries its geometry in the denormalized dimension
+    columns (the Size FKs are retired).
     """
     from decimal import Decimal
 
     from apps.cutter.models import CutterProfile
     from apps.estimates.models import PaperStock
-    from apps.impose.models import Product, Size
+    from apps.impose.models import Product
 
-    sheet, _ = Size.objects.get_or_create(
-        width=Decimal(str(sheet_w)),
-        height=Decimal(str(sheet_h)),
-        defaults={"name": f"Test Sheet {sheet_w}x{sheet_h}"},
-    )
-    cut, _ = Size.objects.get_or_create(
-        width=Decimal(str(final_w)),
-        height=Decimal(str(final_h)),
-        defaults={"name": f"Test Cut {final_w}x{final_h}"},
-    )
     _TEMPLATE_SEQ["n"] += 1
     profile = CutterProfile.objects.create(
         name=f"{name} Cutter {_TEMPLATE_SEQ['n']}",
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=Decimal(str(sheet_w)),
+        sheet_height=Decimal(str(sheet_h)),
+        cut_width=Decimal(str(final_w)),
+        cut_height=Decimal(str(final_h)),
         bleed=Decimal("0"),
         columns=columns,
         rows=rows,
@@ -1652,17 +1646,17 @@ class TestEffectiveGeometryInJobUI:
 
         from apps.cutter.models import CutterProfile
         from apps.estimates.models import PaperStock
-        from apps.impose.models import Product, Size
+        from apps.impose.models import Product
         from apps.jobs.models import PrintJob
 
-        cut, _ = Size.objects.get_or_create(
-            width=Decimal("396"), height=Decimal("612"), defaults={"name": "Detail Cut"}
-        )
-        sheet = Size.objects.get(width=Decimal("936.000"), height=Decimal("1368.000"))
+        cut = SimpleNamespace(width=Decimal("396"), height=Decimal("612"))
+        sheet = SimpleNamespace(width=Decimal("936.000"), height=Decimal("1368.000"))
         profile = CutterProfile.objects.create(
             name="Detail Cutter",
-            sheet_size=sheet,
-            cut_size=cut,
+            sheet_width=sheet.width,
+            sheet_height=sheet.height,
+            cut_width=cut.width,
+            cut_height=cut.height,
             bleed=9,
             columns=2,
             rows=2,

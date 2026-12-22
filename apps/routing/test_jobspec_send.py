@@ -8,7 +8,7 @@ from django.urls import reverse
 
 from apps.estimates.models import PaperStock
 from apps.impose.jobspec import resolve_option_job_spec
-from apps.impose.models import Product, Size
+from apps.impose.models import Product
 from apps.jobs.models import PrintJob
 from apps.routing import services as routing_services
 from apps.routing.fiery_api import (
@@ -49,19 +49,15 @@ def _build_spec(name="Spec Option", *, pcmid="123", with_profile=True):
     stock.fiery_print_size = "13x19"
     stock.fiery_dimension = "936.0 1368.0"
     stock.save()
-    sheet = stock.sheet_size
-    cut, _ = Size.objects.get_or_create(
-        width=Decimal("252.000"),
-        height=Decimal("144.000"),
-        defaults={"name": "Spec Cut Card"},
-    )
     from apps.cutter.models import CutterProfile
 
     cutter = CutterProfile.objects.create(
         name=f"Cutter {name}",
         duplo_code="003",
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=stock.sheet_width,
+        sheet_height=stock.sheet_height,
+        cut_width=Decimal("252.000"),
+        cut_height=Decimal("144.000"),
         bleed=Decimal("9"),
         columns=3,
         rows=8,
@@ -356,7 +352,7 @@ def test_resend_uses_persisted_snapshot_after_profile_changes(
 
 
 def test_resolve_profile_stock_deterministic_decisions():
-    stocks = list(PaperStock.objects.select_related("sheet_size").order_by("id"))
+    stocks = list(PaperStock.objects.order_by("id"))
     cover = resolve_profile_stock(
         {"EFMediaType": "Plain", "EFPrintSize": "13x19", "EFMediaWeight": "301_350"},
         stocks,
@@ -387,18 +383,14 @@ def test_send_job_task_requires_resolvable_jobspec_and_profile():
 
 def test_profile_without_paper_stock_is_supported_with_warning():
     stock = PaperStock.objects.get(key="13x19-60-omnilux")
-    sheet = stock.sheet_size
-    cut, _ = Size.objects.get_or_create(
-        width=Decimal("432.000"),
-        height=Decimal("648.000"),
-        defaults={"name": "Stockless Cut"},
-    )
     from apps.cutter.models import CutterProfile
 
     cutter = CutterProfile.objects.create(
         name="Stockless Cutter",
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=stock.sheet_width,
+        sheet_height=stock.sheet_height,
+        cut_width=Decimal("432.000"),
+        cut_height=Decimal("648.000"),
         bleed=Decimal("9"),
         columns=2,
         rows=2,
@@ -438,23 +430,20 @@ def test_send_job_task_accepts_product_option_job_with_stock_preset(tmp_path, se
     stock.hold = True
     stock.duplex = "duplex_long"
     stock.save()
-    sheet = stock.sheet_size
     cutter = CutterProfile.objects.create(
         name="Option Send Cutter",
-        sheet_size=sheet,
-        cut_size=sheet,
-        sheet_width=sheet.width,
-        sheet_height=sheet.height,
-        cut_width=sheet.width,
-        cut_height=sheet.height,
+        sheet_width=stock.sheet_width,
+        sheet_height=stock.sheet_height,
+        cut_width=stock.sheet_width,
+        cut_height=stock.sheet_height,
         bleed=Decimal("0"),
         columns=1,
         rows=1,
     )
     product = Product.objects.create(
         name="Option Send Product",
-        final_width=sheet.width,
-        final_height=sheet.height,
+        final_width=stock.sheet_width,
+        final_height=stock.sheet_height,
     )
     pdf = _sample_pdf(tmp_path, "option.pdf")
     job = PrintJob.objects.create(

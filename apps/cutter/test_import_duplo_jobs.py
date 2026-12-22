@@ -135,8 +135,8 @@ def test_import_creates_updates_and_preserves_pairings(tmp_path):
     assert existing.notes == "keep notes"
     assert existing.barcode_x == Decimal("18.000")
     assert existing.duplo_code == "001"
-    assert existing.sheet_size.width == Decimal("936.000")
-    assert existing.cut_size.width == Decimal("432.000")
+    assert existing.sheet_width == Decimal("936.000")
+    assert existing.cut_width == Decimal("432.000")
     assert (existing.columns, existing.rows) == (2, 2)
     assert existing.duplo_settings["job_name"] == "SYNTHETIC_ONE"
     created = CutterProfile.objects.get(duplo_code="003")
@@ -170,7 +170,7 @@ def test_import_dry_run_does_not_save_and_reports_geometry_fix(tmp_path):
     assert len(summary["geometry_fixed"]) == 1
     existing.refresh_from_db()
     assert existing.columns == 1
-    assert existing.sheet_size_id is None
+    assert existing.sheet_width is None
 
     out2 = call_command_stdout("import_duplo_jobs", str(am_path), "--json")
     summary2 = json.loads(out2)
@@ -178,7 +178,7 @@ def test_import_dry_run_does_not_save_and_reports_geometry_fix(tmp_path):
     assert len(summary2["geometry_fixed"]) == 1
     existing.refresh_from_db()
     assert (existing.columns, existing.rows) == (2, 2)
-    assert existing.sheet_size.width == Decimal("936.000")
+    assert existing.sheet_width == Decimal("936.000")
 
 
 def test_import_csv_cross_check_and_errors(tmp_path):
@@ -213,17 +213,15 @@ def test_import_csv_cross_check_and_errors(tmp_path):
         call_command("import_duplo_jobs", str(bad_path))
 
 
-def test_import_does_not_publish_new_technically_derived_sizes(tmp_path):
+def test_import_writes_technically_derived_dimension_columns(tmp_path):
+    """A sheet width that matches no clean size still imports as columns."""
     import struct
-
-    from apps.cutter.duplo import _get_or_create_size
-    from apps.impose.models import Size
 
     CutterProfile.objects.all().delete()
     raw = bytearray(
         synthetic_duplo_record(job_number=1, job_name="SYNTHETIC_NEW_SHEET")
     )
-    struct.pack_into("<H", raw, 0x006, 3300)  # 13.0in minus 0.2mm -> new Size
+    struct.pack_into("<H", raw, 0x006, 3300)  # 13.0in minus 0.2mm
     am_path = tmp_path / "jobs.Am646"
     am_path.write_bytes(bytes(raw))
 
@@ -232,19 +230,10 @@ def test_import_does_not_publish_new_technically_derived_sizes(tmp_path):
     )
     assert summary["created"] == 1
     profile = CutterProfile.objects.get(duplo_code="001")
-    assert profile.sheet_size.is_published is False
-    assert profile.sheet_size.size_type == Size.SizeType.SHEET
-
-    new_sheet = _get_or_create_size(
-        Decimal("777.000"), Decimal("888.000"), size_type="sheet"
-    )
-    assert new_sheet.is_published is False
-    assert new_sheet.size_type == Size.SizeType.SHEET
-    new_cut = _get_or_create_size(
-        Decimal("111.000"), Decimal("222.000"), size_type="cut"
-    )
-    assert new_cut.is_published is False
-    assert new_cut.size_type == Size.SizeType.CUT
+    # 330.0 mm -> 935.496 pt after clean-point rounding, stored on the
+    # column (no Size row involved).
+    assert profile.sheet_width == Decimal("935.496")
+    assert abs(profile.sheet_height - Decimal("1368")) < Decimal("0.01")
 
 
 def test_import_preserves_nonzero_existing_bleed(tmp_path):

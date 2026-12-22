@@ -4,7 +4,7 @@ from django import forms
 from django.forms import formset_factory
 
 from apps.cutter.models import CutterProfile
-from apps.impose.forms import SizeSelect
+from apps.impose.forms import InchesDecimalField, points_to_inches_text
 from apps.impose.models import Product, ProductCategory
 
 from .models import PaperStock
@@ -96,7 +96,14 @@ class EstimateHeaderForm(forms.Form):
 
 
 class PaperStockAdminForm(forms.ModelForm):
-    """Admin form for local paper identity + pricing (Fiery attrs are readonly)."""
+    """Admin form for local paper identity + pricing (Fiery attrs are readonly).
+
+    Press sheet dimensions are entered in inches and stored as point columns
+    (the Size FK picker is retired).
+    """
+
+    sheet_width = InchesDecimalField(label="Sheet width (in)")
+    sheet_height = InchesDecimalField(label="Sheet height (in)")
 
     class Meta:
         model = PaperStock
@@ -105,7 +112,8 @@ class PaperStockAdminForm(forms.ModelForm):
             "name",
             "kind",
             "active",
-            "sheet_size",
+            "sheet_width",
+            "sheet_height",
             "core",
             "cmp_item",
             "carton",
@@ -122,14 +130,14 @@ class PaperStockAdminForm(forms.ModelForm):
         self.fields[
             "kind"
         ].help_text = "Sheets need a press sheet size; envelopes leave it blank."
-        self.fields["sheet_size"].widget = SizeSelect()
-        self.fields["sheet_size"].widget.choices = self.fields["sheet_size"].choices
-        self.fields["sheet_size"].label = "Sheet size"
-        self.fields[
-            "sheet_size"
-        ].help_text = (
-            "Press sheet geometry in points. Must match a paired cutter profile."
-        )
+        for name in ("sheet_width", "sheet_height"):
+            # Stored values are points; show inches in the input.
+            value = self.initial.get(name)
+            if value is not None and not self.is_bound:
+                self.initial[name] = points_to_inches_text(value)
+            self.fields[
+                name
+            ].help_text = "Press sheet geometry. Must match a paired cutter profile."
         self.fields["price_per_m"].label = "Price per 1,000"
         self.fields[
             "price_per_m"

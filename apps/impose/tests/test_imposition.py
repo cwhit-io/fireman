@@ -36,27 +36,16 @@ def _make_template(
     from decimal import Decimal
 
     from apps.cutter.models import CutterProfile
-    from apps.impose.models import Size
     from apps.impose.services import profile_imposition_target
 
-    sheet, _ = Size.objects.get_or_create(
-        width=Decimal(str(sheet_w)),
-        height=Decimal(str(sheet_h)),
-        defaults={"name": f"Impose Sheet {sheet_w}x{sheet_h}"},
-    )
-    cut = None
-    if cut_w is not None and cut_h is not None:
-        cut, _ = Size.objects.get_or_create(
-            width=Decimal(str(cut_w)),
-            height=Decimal(str(cut_h)),
-            defaults={"name": f"Impose Cut {cut_w}x{cut_h}"},
-        )
     _TEMPLATE_SEQ["n"] += 1
     profile = CutterProfile.objects.create(
         name=f"{name} Cutter {_TEMPLATE_SEQ['n']}",
         duplo_code=duplo_code,
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=Decimal(str(sheet_w)),
+        sheet_height=Decimal(str(sheet_h)),
+        cut_width=Decimal(str(cut_w)) if cut_w is not None else None,
+        cut_height=Decimal(str(cut_h)) if cut_h is not None else None,
         bleed=Decimal(str(bleed)),
         columns=columns,
         rows=rows,

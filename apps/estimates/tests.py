@@ -1,4 +1,5 @@
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 from django.urls import reverse
@@ -376,23 +377,17 @@ class TestEstimatePages:
     @pytest.fixture(autouse=True)
     def _letter_option(self):
         from apps.cutter.models import CutterProfile
-        from apps.impose.models import Product, ProductCategory, Size
+        from apps.impose.models import Product, ProductCategory
 
         category, _ = ProductCategory.objects.get_or_create(name="Letter")
-        sheet, _ = Size.objects.get_or_create(
-            width=Decimal("612"),
-            height=Decimal("792"),
-            defaults={"name": "Letter", "size_type": Size.SizeType.SHEET},
-        )
-        cut, _ = Size.objects.get_or_create(
-            width=Decimal("306"),
-            height=Decimal("396"),
-            defaults={"name": "Letter Half", "size_type": Size.SizeType.CUT},
-        )
+        sheet = SimpleNamespace(width=Decimal("612"), height=Decimal("792"))
+        cut = SimpleNamespace(width=Decimal("306"), height=Decimal("396"))
         profile = CutterProfile.objects.create(
             name="Letter 1-up Cutter",
-            sheet_size=sheet,
-            cut_size=cut,
+            sheet_width=sheet.width,
+            sheet_height=sheet.height,
+            cut_width=cut.width,
+            cut_height=cut.height,
             bleed=0,
             columns=1,
             rows=1,
@@ -617,23 +612,17 @@ class TestTypeAndSize:
     def _option(self, columns=2, rows=4):
         """Postcard category + 4x6 product + one cutter profile option."""
         from apps.cutter.models import CutterProfile
-        from apps.impose.models import Product, ProductCategory, Size
+        from apps.impose.models import Product, ProductCategory
 
         category, _ = ProductCategory.objects.get_or_create(name="Postcard")
-        sheet, _ = Size.objects.get_or_create(
-            width=Decimal("936"),
-            height=Decimal("1368"),
-            defaults={"name": "13 × 19 in", "size_type": Size.SizeType.SHEET},
-        )
-        cut, _ = Size.objects.get_or_create(
-            width=Decimal("288"),
-            height=Decimal("432"),
-            defaults={"name": "4 × 6 in", "size_type": Size.SizeType.CUT},
-        )
+        sheet = SimpleNamespace(width=Decimal("936"), height=Decimal("1368"))
+        cut = SimpleNamespace(width=Decimal("288"), height=Decimal("432"))
         profile = CutterProfile.objects.create(
             name=f"S13_4x6_{columns}x{rows}_Cutter",
-            sheet_size=sheet,
-            cut_size=cut,
+            sheet_width=sheet.width,
+            sheet_height=sheet.height,
+            cut_width=cut.width,
+            cut_height=cut.height,
             bleed=Decimal("9"),
             columns=columns,
             rows=rows,

@@ -16,7 +16,7 @@ from apps.cutter.duplo_geometry import (
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
 from apps.impose.jobspec import job_spec_from_job
-from apps.impose.models import Product, Size
+from apps.impose.models import Product
 from apps.jobs.models import PrintJob
 from apps.jobs.services import impose_job_to_storage
 from apps.routing.models import PrinterProfile
@@ -37,15 +37,11 @@ def _minimal_pdf_bytes():
 
 
 def _size(width, height, name):
-    size = Size.objects.filter(
+    """Dimension values in points (the Size table is retired)."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
         width=Decimal(f"{width:.3f}"), height=Decimal(f"{height:.3f}")
-    ).first()
-    if size is not None:
-        return size
-    return Size.objects.create(
-        name=name,
-        width=Decimal(f"{width:.3f}"),
-        height=Decimal(f"{height:.3f}"),
     )
 
 
@@ -56,8 +52,10 @@ def _option_26_28(name, code, cut_w, cut_h):
     profile = CutterProfile.objects.create(
         name=(f"Stage3 {name}")[:30],
         duplo_code=code,
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=sheet.width,
+        sheet_height=sheet.height,
+        cut_width=cut.width,
+        cut_height=cut.height,
         bleed=Decimal("9.000"),
         columns=2,
         rows=2,
@@ -82,8 +80,10 @@ def _full_paired_option():
     profile = CutterProfile.objects.create(
         name="Stage3 Full 13x19 Synthetic",
         duplo_code="003",
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=sheet.width,
+        sheet_height=sheet.height,
+        cut_width=cut.width,
+        cut_height=cut.height,
         bleed=Decimal("0.000"),
         margin_top=Decimal("27.000"),
         margin_right=Decimal("27.000"),

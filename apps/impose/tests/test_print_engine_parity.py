@@ -1,13 +1,14 @@
 import json
 from decimal import Decimal
 from io import StringIO
+from types import SimpleNamespace
 
 import pytest
 from django.core.management import call_command
 
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import Estimate, PaperStock
-from apps.impose.models import Product, Size
+from apps.impose.models import Product
 from apps.jobs.models import PrintJob
 
 pytestmark = pytest.mark.django_db
@@ -45,16 +46,16 @@ def test_parity_command_reports_clean_baseline_and_documented_exceptions():
 def test_parity_command_flags_unresolved_estimate_stock_and_job_spec_errors():
     stock_13x19 = PaperStock.objects.get(key="13x19-60-omnilux")
     stock_letter = PaperStock.objects.get(key="8.5x11-60-omnilux")
-    sheet = stock_13x19.sheet_size
-    cut, _ = Size.objects.get_or_create(
-        width=Decimal("288"),
-        height=Decimal("432"),
-        defaults={"name": "Parity 4x6 cut", "size_type": Size.SizeType.CUT},
+    sheet = SimpleNamespace(
+        width=stock_13x19.sheet_width, height=stock_13x19.sheet_height
     )
+    cut = SimpleNamespace(width=Decimal("288"), height=Decimal("432"))
     cutter = CutterProfile.objects.create(
         name="Parity Cutter",
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=sheet.width,
+        sheet_height=sheet.height,
+        cut_width=cut.width,
+        cut_height=cut.height,
         columns=1,
         rows=1,
     )
@@ -89,21 +90,21 @@ def test_parity_command_matches_golden_layout_for_a_profile():
 
     entry = _golden_entries()[0]
     profile_data = entry["cutter_profile"]
-    sheet, _ = Size.objects.get_or_create(
+    sheet = SimpleNamespace(
         width=Decimal(str(profile_data["sheet_width"])),
         height=Decimal(str(profile_data["sheet_height"])),
-        defaults={"name": "Parity Golden Sheet"},
     )
-    cut, _ = Size.objects.get_or_create(
+    cut = SimpleNamespace(
         width=Decimal(str(profile_data["cut_width"])),
         height=Decimal(str(profile_data["cut_height"])),
-        defaults={"name": "Parity Golden Cut"},
     )
     CutterProfile.objects.create(
         name=profile_data["name"],
         duplo_code=profile_data["duplo_code"],
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=sheet.width,
+        sheet_height=sheet.height,
+        cut_width=cut.width,
+        cut_height=cut.height,
         bleed=Decimal(str(profile_data["bleed"])),
         margin_top=Decimal(str(profile_data["margin_top"])),
         margin_right=Decimal(str(profile_data["margin_right"])),

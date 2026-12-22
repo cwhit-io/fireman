@@ -374,33 +374,50 @@ def resolve_profile_geometry(
 
     Shared by template/JobSpec resolution, imposition, barcode stamping, and
     the Duplo codec so every runtime path uses the same geometry math.
+
+    Dimensions come from the denormalized columns (authoritative since the
+    Size drop). The ``sheet_size``/``cut_size`` FK fallback exists only for
+    historical models in old migrations (impose 0024 runs at cutter 0005
+    state, before the dimension columns exist); it is inert on live models,
+    where those fields no longer exist.
     """
     warnings: list[str] = []
     if profile is None:
         raise JobSpecError("No CutterProfile is available for geometry.")
 
-    sheet = _related(profile, "sheet_size")
-    cut = _related(profile, "cut_size")
     sheet_dims = (
-        (
-            _opt_float(getattr(sheet, "width", None)),
-            _opt_float(getattr(sheet, "height", None)),
-        )
-        if sheet is not None
-        else None
+        _opt_float(getattr(profile, "sheet_width", None)),
+        _opt_float(getattr(profile, "sheet_height", None)),
     )
+    if sheet_dims[0] is None or sheet_dims[1] is None:
+        # Historical-migration fallback only (see docstring).
+        sheet = _related(profile, "sheet_size")
+        sheet_dims = (
+            (
+                _opt_float(getattr(sheet, "width", None)),
+                _opt_float(getattr(sheet, "height", None)),
+            )
+            if sheet is not None
+            else (None, None)
+        )
     cut_dims = (
-        (
-            _opt_float(getattr(cut, "width", None)),
-            _opt_float(getattr(cut, "height", None)),
-        )
-        if cut is not None
-        else None
+        _opt_float(getattr(profile, "cut_width", None)),
+        _opt_float(getattr(profile, "cut_height", None)),
     )
-    if sheet_dims is None or sheet_dims[0] is None or sheet_dims[1] is None:
-        raise JobSpecError("CutterProfile has no press sheet dimensions.")
-    if cut_dims is not None and (cut_dims[0] is None or cut_dims[1] is None):
+    if cut_dims[0] is None or cut_dims[1] is None:
+        cut = _related(profile, "cut_size")
+        cut_dims = (
+            (
+                _opt_float(getattr(cut, "width", None)),
+                _opt_float(getattr(cut, "height", None)),
+            )
+            if cut is not None
+            else (None, None)
+        )
+    if cut_dims == (None, None):
         cut_dims = None
+    if sheet_dims[0] is None or sheet_dims[1] is None:
+        raise JobSpecError("CutterProfile has no press sheet dimensions.")
 
     bleed = float(_opt_float(getattr(profile, "bleed", 0)) or 0.0)
     margin_top = float(_opt_float(getattr(profile, "margin_top", 0)) or 0.0)
@@ -538,7 +555,6 @@ def resolve_profile_geometry(
 def _media_from_stock(stock: Any) -> MediaSpec:
     if stock is None:
         return MediaSpec()
-    sheet_size = _related(stock, "sheet_size")
     return MediaSpec(
         paper_stock_id=_opt_int(getattr(stock, "pk", None)),
         paper_stock_key=str(getattr(stock, "key", "") or ""),
@@ -552,8 +568,8 @@ def _media_from_stock(stock: Any) -> MediaSpec:
         print_size=str(getattr(stock, "fiery_print_size", "") or ""),
         dimension=str(getattr(stock, "fiery_dimension", "") or ""),
         weight_gsm=_opt_float(getattr(stock, "fiery_weight_gsm", None)),
-        sheet_width_pt=_opt_float(getattr(sheet_size, "width", None)),
-        sheet_height_pt=_opt_float(getattr(sheet_size, "height", None)),
+        sheet_width_pt=_opt_float(getattr(stock, "sheet_width", None)),
+        sheet_height_pt=_opt_float(getattr(stock, "sheet_height", None)),
     )
 
 
@@ -672,20 +688,13 @@ def _finalize_job_spec(
 
 
 def _stock_sheet_dims(stock: Any) -> tuple[float, float] | None:
-    """Press sheet (width, height) in points from a PaperStock.
+    """Press sheet (width, height) in points from a PaperStock's columns.
 
-    Prefers the Stage 1 denormalized columns, falling back to the sheet_size
-    FK (which stays authoritative until the cutover lane).
+    Column-only since the Size drop; every migration that reaches this reader
+    runs after the estimates 0005 column backfill.
     """
     width = _opt_float(getattr(stock, "sheet_width", None))
     height = _opt_float(getattr(stock, "sheet_height", None))
-    if width is not None and height is not None:
-        return (width, height)
-    sheet_size = _related(stock, "sheet_size")
-    if sheet_size is None:
-        return None
-    width = _opt_float(getattr(sheet_size, "width", None))
-    height = _opt_float(getattr(sheet_size, "height", None))
     if width is None or height is None:
         return None
     return (width, height)

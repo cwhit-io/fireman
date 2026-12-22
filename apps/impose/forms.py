@@ -2,7 +2,7 @@
 
 Geometry is edited on the cutter profile and paper stock admin screens; this
 module provides the shared inch-entry decimal field, points formatting
-helpers, and the Size select widget used by those forms.
+helpers used by those forms.
 """
 
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -77,19 +77,3 @@ class InchesDecimalField(forms.DecimalField):
         # ``value`` is already in points here; model max_digits covers the
         # stored range, so just run the standard DecimalField validation.
         super().validate(value)
-
-
-class SizeSelect(forms.Select):
-    """Select that exposes unified Size dimensions to preview/admin scripts."""
-
-    def create_option(
-        self, name, value, label, selected, index, subindex=None, attrs=None
-    ):
-        option = super().create_option(
-            name, value, label, selected, index, subindex=subindex, attrs=attrs
-        )
-        instance = getattr(value, "instance", None)
-        if instance is not None:
-            option["attrs"]["data-width-in"] = _decimal_text(instance.width_in)
-            option["attrs"]["data-height-in"] = _decimal_text(instance.height_in)
-        return option

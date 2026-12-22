@@ -9,7 +9,6 @@ import json
 import pytest
 
 from apps.cutter.preview import build_cutter_preview_payload
-from apps.impose.models import Size
 from apps.impose.preview import (
     build_preview_payload,
     lines_from_duplo_layout,
@@ -40,22 +39,6 @@ def _base_values(**overrides):
     }
     values.update(overrides)
     return values
-
-
-def _make_sizes():
-    # Dimensions are unique-constrained and standard sizes are seeded by
-    # migrations, so reuse whatever row already exists for these dimensions.
-    sheet, _ = Size.objects.get_or_create(
-        width=936,
-        height=1368,
-        defaults={"name": "13x19 sheet", "size_type": Size.SizeType.SHEET},
-    )
-    cut, _ = Size.objects.get_or_create(
-        width=252,
-        height=144,
-        defaults={"name": "3.5x2 cut", "size_type": Size.SizeType.CUT},
-    )
-    return sheet, cut
 
 
 def test_transverse_crease_drawn_from_lead_edge():
@@ -130,11 +113,12 @@ def test_lines_from_duplo_layout_flattens_entries():
 
 
 def test_cutter_payload_honours_explicit_crease_override():
-    sheet, cut = _make_sizes()
     values = {
         "name": "Cutter form",
-        "sheet_size": str(sheet.pk),
-        "cut_size": str(cut.pk),
+        "sheet_width": "13",
+        "sheet_height": "19",
+        "cut_width": "3.5",
+        "cut_height": "2",
         "bleed": str(BLEED_IN),
         "columns": "3",
         "rows": "2",
@@ -148,11 +132,12 @@ def test_cutter_payload_honours_explicit_crease_override():
 
 
 def test_cutter_payload_svg_includes_crease_overlays():
-    sheet, cut = _make_sizes()
     values = {
         "name": "Cutter form",
-        "sheet_size": str(sheet.pk),
-        "cut_size": str(cut.pk),
+        "sheet_width": "13",
+        "sheet_height": "19",
+        "cut_width": "3.5",
+        "cut_height": "2",
         "bleed": str(BLEED_IN),
         "columns": "3",
         "rows": "2",

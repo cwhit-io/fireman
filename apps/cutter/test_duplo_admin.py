@@ -10,7 +10,6 @@ from django.urls import reverse
 from apps.cutter.duplo import parse_duplo_file
 from apps.cutter.models import CutterProfile
 from apps.cutter.test_duplo_codec import synthetic_duplo_record
-from apps.impose.models import Size
 
 pytestmark = pytest.mark.django_db
 
@@ -23,31 +22,21 @@ def _login(client, django_user_model):
     return staff
 
 
-def _sizes():
-    sheet = Size.objects.filter(
-        width=Decimal("936.000"), height=Decimal("1368.000")
-    ).first()
-    if sheet is None:
-        sheet = Size.objects.create(
-            name="13 × 19 in", width=Decimal("936.000"), height=Decimal("1368.000")
-        )
-    cut = Size.objects.filter(
-        width=Decimal("432.000"), height=Decimal("648.000")
-    ).first()
-    if cut is None:
-        cut = Size.objects.create(
-            name="6 × 9 in", width=Decimal("432.000"), height=Decimal("648.000")
-        )
-    return sheet, cut
+def _geometry():
+    """Column kwargs for a 13 × 19 in sheet with a 6 × 9 in cut cell."""
+    return {
+        "sheet_width": Decimal("936.000"),
+        "sheet_height": Decimal("1368.000"),
+        "cut_width": Decimal("432.000"),
+        "cut_height": Decimal("648.000"),
+    }
 
 
 def _profile(**overrides):
-    sheet, cut = _sizes()
     values = {
         "name": "Stage3 Duplo Cutter",
         "duplo_code": "003",
-        "sheet_size": sheet,
-        "cut_size": cut,
+        **_geometry(),
         "bleed": Decimal("0.000"),
         "margin_top": Decimal("27.000"),
         "margin_right": Decimal("27.000"),
@@ -68,12 +57,13 @@ def _profile(**overrides):
 
 
 def _preview_post(**overrides):
-    sheet, cut = _sizes()
     data = {
         "name": "SYNTHETIC_6x9_4UP",
         "duplo_code": "003",
-        "sheet_size": str(sheet.pk),
-        "cut_size": str(cut.pk),
+        "sheet_width": "13",
+        "sheet_height": "19",
+        "cut_width": "6",
+        "cut_height": "9",
         "bleed": "0",
         "columns": "2",
         "rows": "2",
@@ -176,7 +166,8 @@ def test_layout_preview_returns_duplo_payload_and_updates_checks(
     assert any("invalid JSON" in error for error in bad_json["duplo"]["errors"])
 
     missing_cut = client.post(
-        preview_url, _preview_post(cut_size="", crease_lines="[]")
+        preview_url,
+        _preview_post(cut_width="", cut_height="", crease_lines="[]"),
     ).json()
     assert missing_cut["duplo"]["available"] is False
     assert missing_cut["duplo"]["ok"] is False
@@ -270,10 +261,6 @@ def test_import_jm646_creates_and_populates_profile(client, django_user_model):
     assert response.status_code == 200
     profile = CutterProfile.objects.get(name="Stage3 Synthetic Imported")
     assert profile.duplo_code == "003"
-    assert profile.sheet_size.width == Decimal("936.000")
-    assert profile.sheet_size.height == Decimal("1368.000")
-    assert profile.cut_size.width == Decimal("432.000")
-    assert profile.cut_size.height == Decimal("648.000")
     assert (profile.columns, profile.rows) == (2, 2)
     assert profile.margin_top == Decimal("27.000")
     assert profile.gutter_horizontal == Decimal("18.000")
@@ -283,7 +270,7 @@ def test_import_jm646_creates_and_populates_profile(client, django_user_model):
         {"position": 351.0, "source": "duplo_jm646"},
         {"position": 1017.0, "source": "duplo_jm646"},
     ]
-    # Dimension columns mirror the imported Size FKs for option pairing.
+    # Dimension columns are written straight from the decoded record.
     assert profile.sheet_width == Decimal("936.000")
     assert profile.sheet_height == Decimal("1368.000")
     assert profile.cut_width == Decimal("432.000")

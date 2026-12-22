@@ -30,7 +30,6 @@ from reportlab.lib.utils import ImageReader  # noqa: E402
 from reportlab.pdfgen import canvas as rl_canvas  # noqa: E402
 
 from apps.cutter.models import CutterProfile  # noqa: E402
-from apps.impose.models import Size  # noqa: E402
 from apps.impose.services import (  # noqa: E402
     impose_double_sided_nup,
     impose_from_template,
@@ -120,8 +119,10 @@ def main() -> None:
 
     bench_profile = CutterProfile(
         name="bench-8up",
-        sheet_size=Size(name="bench-sheet", width=936, height=1368),
-        cut_size=Size(name="bench-cut", width=288, height=432),
+        sheet_width=936,
+        sheet_height=1368,
+        cut_width=288,
+        cut_height=432,
         bleed=9,
         columns=2,
         rows=2,

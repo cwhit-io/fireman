@@ -203,16 +203,18 @@ def test_resend_replaces_old_ids(client, django_user_model):
     stock = PaperStock.objects.get(key="13x19-60-omnilux")
     cutter = CutterProfile.objects.create(
         name="Resend Cutter",
-        sheet_size=stock.sheet_size,
-        cut_size=stock.sheet_size,
+        sheet_width=stock.sheet_width,
+        sheet_height=stock.sheet_height,
+        cut_width=stock.sheet_width,
+        cut_height=stock.sheet_height,
         columns=1,
         rows=1,
         bleed=Decimal("0"),
     )
     profile = PrinterProfile.objects.create(name="Resend Profile", paper_stock=stock)
     product, _ = Product.objects.get_or_create(
-        final_width=stock.sheet_size.width,
-        final_height=stock.sheet_size.height,
+        final_width=stock.sheet_width,
+        final_height=stock.sheet_height,
         defaults={"name": "Resend Product"},
     )
     job = PrintJob.objects.create(

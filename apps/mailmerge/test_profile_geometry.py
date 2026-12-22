@@ -7,7 +7,7 @@ from pypdf import PageObject, PdfReader, PdfWriter
 
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
-from apps.impose.models import Product, Size
+from apps.impose.models import Product
 from apps.mailmerge.models import MailMergeJob
 from apps.mailmerge.tasks import process_mail_merge_task
 
@@ -23,16 +23,8 @@ def _pdf(width, height):
 
 
 def test_mail_merge_uses_cutter_profile_sheet_grid_and_margins():
-    sheet, _ = Size.objects.get_or_create(
-        width=Decimal("792"), height=Decimal("1224"), defaults={"name": "11x17"}
-    )
-    cut, _ = Size.objects.get_or_create(
-        width=Decimal("396"), height=Decimal("612"), defaults={"name": "5.5x8.5"}
-    )
     profile = CutterProfile.objects.create(
         name="Mailmerge Profile",
-        sheet_size=sheet,
-        cut_size=cut,
         sheet_width=Decimal("792"),
         sheet_height=Decimal("1224"),
         cut_width=Decimal("396"),

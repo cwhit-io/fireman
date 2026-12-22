@@ -82,28 +82,22 @@ class PaperStock(models.Model):
     name = models.CharField(max_length=200)
     kind = models.CharField(max_length=12, choices=Kind.choices, default=Kind.SHEET)
     active = models.BooleanField(default=True)
-    sheet_size = models.ForeignKey(
-        "impose.Size",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="paper_stocks",
-        help_text="Press sheet dimensions. Envelopes leave this blank.",
-    )
-    # ── Denormalized sheet dimensions (Stage 1; backfilled from sheet_size) ─
+    # ── Press sheet dimensions (points) ────────────────────────────────────
+    # Authoritative since the Size drop (lane G slice D); backfilled from the
+    # retired sheet_size FK by estimates 0005. Envelopes leave these blank.
     sheet_width = models.DecimalField(
         max_digits=8,
         decimal_places=3,
         null=True,
         blank=True,
-        help_text="Press sheet width in points (backfilled from sheet_size).",
+        help_text="Press sheet width in points.",
     )
     sheet_height = models.DecimalField(
         max_digits=8,
         decimal_places=3,
         null=True,
         blank=True,
-        help_text="Press sheet height in points (backfilled from sheet_size).",
+        help_text="Press sheet height in points.",
     )
 
     # ── Print preset (Stage 1; folded from the mapped PrinterProfile) ───────
@@ -223,13 +217,14 @@ class PaperStock(models.Model):
         super().clean()
         if self.price_per_m is not None and self.price_per_m < 0:
             raise ValidationError({"price_per_m": "Price cannot be negative."})
-        if self.kind == self.Kind.SHEET and self.sheet_size_id is None:
+        has_sheet = self.sheet_width is not None and self.sheet_height is not None
+        if self.kind == self.Kind.SHEET and not has_sheet:
             raise ValidationError(
-                {"sheet_size": "Sheet stocks need a sheet size in points."}
+                {"sheet_width": "Sheet stocks need a sheet size in points."}
             )
-        if self.kind == self.Kind.ENVELOPE and self.sheet_size_id is not None:
+        if self.kind == self.Kind.ENVELOPE and has_sheet:
             raise ValidationError(
-                {"sheet_size": "Envelope stocks should not have a press sheet size."}
+                {"sheet_width": "Envelope stocks should not have a press sheet size."}
             )
 
     @property
@@ -248,17 +243,19 @@ class PaperStock(models.Model):
 
     @property
     def sheet_width_pt(self):
-        return self.sheet_size.width if self.sheet_size_id else None
+        return self.sheet_width
 
     @property
     def sheet_height_pt(self):
-        return self.sheet_size.height if self.sheet_size_id else None
+        return self.sheet_height
 
     @property
     def sheet_size_label(self):
-        if self.sheet_size_id:
-            return self.sheet_size.label
-        return "—"
+        if self.sheet_width is None or self.sheet_height is None:
+            return "—"
+        from apps.impose.options import dims_label
+
+        return dims_label(self.sheet_width, self.sheet_height)
 
     @property
     def sync_status(self) -> str:

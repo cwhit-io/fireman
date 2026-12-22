@@ -592,8 +592,10 @@ class TestTransportFeatureFlagAndHealth:
         stock = PaperStock.objects.get(key="13x19-60-omnilux")
         cutter = CutterProfile.objects.create(
             name="Brochure Cutter",
-            sheet_size=stock.sheet_size,
-            cut_size=stock.sheet_size,
+            sheet_width=stock.sheet_width,
+            sheet_height=stock.sheet_height,
+            cut_width=stock.sheet_width,
+            cut_height=stock.sheet_height,
             columns=1,
             rows=1,
         )
@@ -601,8 +603,8 @@ class TestTransportFeatureFlagAndHealth:
             name="Gloss", printer_queue="fiery_hold", copies=1
         )
         product, _ = Product.objects.get_or_create(
-            final_width=stock.sheet_size.width,
-            final_height=stock.sheet_size.height,
+            final_width=stock.sheet_width,
+            final_height=stock.sheet_height,
             defaults={"name": "Brochure Product"},
         )
         job = PrintJob.objects.create(
@@ -730,8 +732,10 @@ class TestTransportFeatureFlagAndHealth:
         stock = PaperStock.objects.get(key="13x19-60-omnilux")
         cutter = CutterProfile.objects.create(
             name="Flyer Cutter",
-            sheet_size=stock.sheet_size,
-            cut_size=stock.sheet_size,
+            sheet_width=stock.sheet_width,
+            sheet_height=stock.sheet_height,
+            cut_width=stock.sheet_width,
+            cut_height=stock.sheet_height,
             columns=1,
             rows=1,
         )
@@ -739,8 +743,8 @@ class TestTransportFeatureFlagAndHealth:
             name="Plain", printer_queue="fiery_hold", copies=1
         )
         product, _ = Product.objects.get_or_create(
-            final_width=stock.sheet_size.width,
-            final_height=stock.sheet_size.height,
+            final_width=stock.sheet_width,
+            final_height=stock.sheet_height,
             defaults={"name": "Flyer Product"},
         )
         job = PrintJob.objects.create(

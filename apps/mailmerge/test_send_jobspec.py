@@ -27,23 +27,20 @@ def _pdf_bytes(width=432, height=288):
 def _option_setup(with_profile=True):
     """A mail-merge eligible product option on 13×19 stock."""
     stock = PaperStock.objects.get(key="13x19-60-omnilux")
-    sheet = stock.sheet_size
     cutter = CutterProfile.objects.create(
         name="Mailmerge Send Cutter",
-        sheet_size=sheet,
-        cut_size=sheet,
-        sheet_width=sheet.width,
-        sheet_height=sheet.height,
-        cut_width=sheet.width,
-        cut_height=sheet.height,
+        sheet_width=stock.sheet_width,
+        sheet_height=stock.sheet_height,
+        cut_width=stock.sheet_width,
+        cut_height=stock.sheet_height,
         bleed=Decimal("0"),
         columns=1,
         rows=1,
     )
     product = Product.objects.create(
         name="Mailmerge Send Product",
-        final_width=sheet.width,
-        final_height=sheet.height,
+        final_width=stock.sheet_width,
+        final_height=stock.sheet_height,
         allow_mailmerge=True,
     )
     printer = (

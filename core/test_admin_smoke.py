@@ -18,7 +18,7 @@ from django.utils import timezone
 from apps.cutter.duplo import parse_duplo_file
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
-from apps.impose.models import Product, ProductCategory, Size
+from apps.impose.models import Product, ProductCategory
 from apps.jobs.models import PrintJob
 from apps.mailmerge.models import AddressBlockConfig
 from apps.routing.models import PrinterProfile
@@ -36,37 +36,27 @@ def _staff(client: Client):
 
 
 def _sample():
-    sheet, _ = Size.objects.get_or_create(
-        width=Decimal("936.000"),
-        height=Decimal("1368.000"),
-        defaults={
-            "name": "Admin 13 × 19 in",
-            "size_type": Size.SizeType.SHEET,
-            "is_published": True,
-        },
-    )
-    cut, _ = Size.objects.get_or_create(
-        width=Decimal("432.000"),
-        height=Decimal("648.000"),
-        defaults={
-            "name": "Admin 6 × 9 in",
-            "size_type": Size.SizeType.CUT,
-            "is_published": True,
-        },
-    )
+    from types import SimpleNamespace
+
+    # Dimension values in points (the Size table is retired).
+    sheet = SimpleNamespace(width=Decimal("936.000"), height=Decimal("1368.000"))
+    cut = SimpleNamespace(width=Decimal("432.000"), height=Decimal("648.000"))
     category = ProductCategory.objects.create(name="Smoke Category")
     stock = PaperStock.objects.create(
         key="smoke-stock",
         name="Smoke 13×19 Stock",
         kind=PaperStock.Kind.SHEET,
-        sheet_size=sheet,
+        sheet_width=sheet.width,
+        sheet_height=sheet.height,
         price_per_m=Decimal("42.00"),
     )
     cutter = CutterProfile.objects.create(
         name="Smoke Cutter",
         duplo_code="003",
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=sheet.width,
+        sheet_height=sheet.height,
+        cut_width=cut.width,
+        cut_height=cut.height,
         bleed=Decimal("0"),
         margin_top=Decimal("27.000"),
         margin_right=Decimal("27.000"),
@@ -201,7 +191,12 @@ def test_custom_admin_view_and_action_flows(client: Client, monkeypatch):
     preview_url = reverse("admin:cutter_cutterprofile_layout_preview")
     response = client.get(
         preview_url,
-        {"sheet_size": str(sample["sheet"].pk), "cut_size": str(sample["cut"].pk)},
+        {
+            "sheet_width": "13",
+            "sheet_height": "19",
+            "cut_width": "6",
+            "cut_height": "9",
+        },
     )
     assert response.status_code == 200
     assert "svg" in response.json()

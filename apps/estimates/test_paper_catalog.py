@@ -308,7 +308,8 @@ def test_sync_upserts_only_matched_identity_and_never_touches_pricing():
         "core": target.core,
         "notes": target.notes,
         "active": target.active,
-        "sheet_size_id": target.sheet_size_id,
+        "sheet_width": target.sheet_width,
+        "sheet_height": target.sheet_height,
     }
     other = PaperStock.objects.get(key="13x19-60-omnilux")
     other.fiery_pcmid = "keep-existing"

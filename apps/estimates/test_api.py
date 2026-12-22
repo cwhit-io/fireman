@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 from django.test import override_settings
 from django.urls import reverse
@@ -29,23 +31,17 @@ def letter_option():
     from decimal import Decimal
 
     from apps.cutter.models import CutterProfile
-    from apps.impose.models import Product, ProductCategory, Size
+    from apps.impose.models import Product, ProductCategory
 
     category, _ = ProductCategory.objects.get_or_create(name="Letter")
-    sheet, _ = Size.objects.get_or_create(
-        width=Decimal("612"),
-        height=Decimal("792"),
-        defaults={"name": "Letter", "size_type": Size.SizeType.SHEET},
-    )
-    cut, _ = Size.objects.get_or_create(
-        width=Decimal("306"),
-        height=Decimal("396"),
-        defaults={"name": "API Letter Half", "size_type": Size.SizeType.CUT},
-    )
+    sheet = SimpleNamespace(width=Decimal("612"), height=Decimal("792"))
+    cut = SimpleNamespace(width=Decimal("306"), height=Decimal("396"))
     profile = CutterProfile.objects.create(
         name="API Letter 1-up Cutter",
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=sheet.width,
+        sheet_height=sheet.height,
+        cut_width=cut.width,
+        cut_height=cut.height,
         bleed=0,
         columns=1,
         rows=1,

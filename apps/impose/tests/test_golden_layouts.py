@@ -2,6 +2,7 @@
 
 import json
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
@@ -11,7 +12,6 @@ from apps.impose.management.commands.print_engine_parity import (
     GOLDEN_PATH,
     _golden_mismatches,
 )
-from apps.impose.models import Size
 
 pytestmark = pytest.mark.django_db
 
@@ -24,23 +24,23 @@ def _golden_entries():
 @pytest.mark.parametrize("entry", _golden_entries(), ids=lambda e: e["name"])
 def test_golden_profile_geometry_matches_ground_truth_layout(entry):
     profile_data = entry["cutter_profile"]
-    sheet, _ = Size.objects.get_or_create(
+    sheet = SimpleNamespace(
         width=Decimal(str(profile_data["sheet_width"])),
         height=Decimal(str(profile_data["sheet_height"])),
-        defaults={"name": f"Golden Sheet {entry['name']}"},
     )
     cut = None
     if profile_data["cut_width"] is not None:
-        cut, _ = Size.objects.get_or_create(
+        cut = SimpleNamespace(
             width=Decimal(str(profile_data["cut_width"])),
             height=Decimal(str(profile_data["cut_height"])),
-            defaults={"name": f"Golden Cut {entry['name']}"},
         )
     profile = CutterProfile.objects.create(
         name=f"Golden Cutter {entry['name']}",
         duplo_code=profile_data["duplo_code"],
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=sheet.width,
+        sheet_height=sheet.height,
+        cut_width=cut.width,
+        cut_height=cut.height,
         bleed=Decimal(str(profile_data["bleed"])),
         margin_top=Decimal(str(profile_data["margin_top"])),
         margin_right=Decimal(str(profile_data["margin_right"])),

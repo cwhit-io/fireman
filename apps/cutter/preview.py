@@ -3,24 +3,10 @@
 import json
 from decimal import Decimal
 
-from apps.impose.models import Size
 from apps.impose.preview import build_preview_payload, lines_from_duplo_layout
 
 from .duplo import merged_profile_duplo_settings
 from .duplo_geometry import validate_duplo_profile
-from .forms import GEOMETRY_FIELDS
-
-
-def _resolve_size(raw):
-    if raw is None or raw == "":
-        return None
-    if isinstance(raw, Size):
-        return raw
-    try:
-        pk = int(str(raw).strip())
-    except (TypeError, ValueError):
-        return None
-    return Size.objects.filter(pk=pk).first()
 
 
 def _to_float(value):
@@ -51,19 +37,15 @@ def _text(value):
 
 
 def build_cutter_preview_payload(values, *, geometry_changed=False) -> dict:
-    """Return ``{"svg", "metrics", "warnings"}`` for CutterProfile form state."""
-    sheet = _resolve_size(values.get("sheet_size"))
-    cut = _resolve_size(values.get("cut_size"))
-    if sheet is not None:
-        sheet_w, sheet_h = sheet.width_in, sheet.height_in
-    else:
-        sheet_w = _to_float(values.get("sheet_width"))
-        sheet_h = _to_float(values.get("sheet_height"))
-    if cut is not None:
-        cut_w, cut_h = cut.width_in, cut.height_in
-    else:
-        cut_w = _to_float(values.get("cut_width"))
-        cut_h = _to_float(values.get("cut_height"))
+    """Return ``{"svg", "metrics", "warnings"}`` for CutterProfile form state.
+
+    Dimension values are inches under the ``sheet_width`` / ``sheet_height`` /
+    ``cut_width`` / ``cut_height`` keys (the Size FK pickers are retired).
+    """
+    sheet_w = _to_float(values.get("sheet_width"))
+    sheet_h = _to_float(values.get("sheet_height"))
+    cut_w = _to_float(values.get("cut_width"))
+    cut_h = _to_float(values.get("cut_height"))
 
     bleed = _to_float(values.get("bleed")) or 0.0
     columns = _to_int(values.get("columns"), 1)
@@ -102,8 +84,6 @@ def build_cutter_preview_payload(values, *, geometry_changed=False) -> dict:
     }
     duplo = build_duplo_preview_payload(
         values,
-        sheet=sheet,
-        cut=cut,
         print_barcode=print_barcode,
         geometry_changed=geometry_changed,
     )
@@ -157,18 +137,16 @@ def _inches_to_pts_decimal(raw, default=None):
 def build_duplo_preview_payload(
     values,
     *,
-    sheet=None,
-    cut=None,
     print_barcode=None,
     geometry_changed=False,
 ) -> dict:
-    """Return the derived Duplo layout + consistency checks for form values."""
-    from .models import CutterProfile
+    """Return the derived Duplo layout + consistency checks for form values.
 
-    if sheet is None:
-        sheet = _resolve_size(values.get("sheet_size"))
-    if cut is None:
-        cut = _resolve_size(values.get("cut_size"))
+    Dimensions are read from the inch-valued ``sheet_width`` / ``sheet_height``
+    / ``cut_width`` / ``cut_height`` keys and stored as point columns on the
+    unsaved profile (the Size FKs are retired).
+    """
+    from .models import CutterProfile
 
     line_values: dict[str, list] = {}
     line_errors: list[str] = []
@@ -220,8 +198,10 @@ def build_duplo_preview_payload(
     profile = CutterProfile(
         name=str(values.get("name") or "").strip() or "Cutter profile",
         duplo_code=str(values.get("duplo_code") or "").strip(),
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=_inches_to_pts_decimal(values.get("sheet_width"), None),
+        sheet_height=_inches_to_pts_decimal(values.get("sheet_height"), None),
+        cut_width=_inches_to_pts_decimal(values.get("cut_width"), None),
+        cut_height=_inches_to_pts_decimal(values.get("cut_height"), None),
         bleed=_inches_to_pts_decimal(values.get("bleed"), Decimal("0.000")),
         margin_top=_inches_to_pts_decimal(values.get("margin_top"), Decimal("0.000")),
         margin_right=_inches_to_pts_decimal(
@@ -283,12 +263,3 @@ def build_duplo_preview_payload(
         "job_name": str(values.get("name") or "").strip(),
         "duplo_code": str(values.get("duplo_code") or "").strip(),
     }
-
-
-def preview_payload_from_cutter_form(form) -> dict:
-    if form.is_bound:
-        values = form.data.copy()
-        values["print_barcode"] = "1" if form.data.get("print_barcode") else "0"
-        geometry_changed = any(field in form.changed_data for field in GEOMETRY_FIELDS)
-        return build_cutter_preview_payload(values, geometry_changed=geometry_changed)
-    return build_cutter_preview_payload(form.initial)

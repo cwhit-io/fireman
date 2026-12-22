@@ -19,17 +19,15 @@ from apps.cutter.duplo_geometry import (
 )
 
 
-def _size(width, height):
-    return SimpleNamespace(width=Decimal(str(width)), height=Decimal(str(height)))
-
-
 def _profile(**overrides):
     values = {
         "name": "SYNTHETIC_6x9_4UP",
         "duplo_code": "049",
         # Template-26 shape: 6×9 cut, 0.125" bleed, 2×2, centred margins.
-        "sheet_size": _size("936.000", "1368.000"),
-        "cut_size": _size("432.000", "648.000"),
+        "sheet_width": Decimal("936.000"),
+        "sheet_height": Decimal("1368.000"),
+        "cut_width": Decimal("432.000"),
+        "cut_height": Decimal("648.000"),
         "bleed": Decimal("9.000"),
         "margin_top": Decimal("0.000"),
         "margin_right": Decimal("0.000"),
@@ -266,7 +264,8 @@ def test_validation_checks_document_grid_task_barcode_and_lines():
 
 def test_validation_rejects_grid_overflow():
     overflow = _profile(
-        sheet_size=_size("792.000", "1224.000"),  # 11x17 sheet
+        sheet_width=Decimal("792.000"),
+        sheet_height=Decimal("1224.000"),  # 11x17 sheet
     )
     with pytest.raises(DuploGeometryError, match="does not fit"):
         derive_duplo_layout(overflow)
@@ -341,7 +340,7 @@ def test_invalid_structured_line_override_rejected():
 
 
 def test_missing_sheet_or_cut_geometry_is_reported_not_crashed():
-    profile = _profile(cut_size=None)
+    profile = _profile(cut_width=None, cut_height=None)
     validation = validate_duplo_profile(profile)
     assert validation.ok is False
     assert validation.layout is None
@@ -369,8 +368,10 @@ def test_shared_cuts_omit_sheet_edges_and_allow_empty_1x1_layout():
     # 2 columns sharing one cut with zero margins/bleed: only the middle line.
     shared = derive_duplo_layout(
         _profile(
-            sheet_size=_size("612.000", "792.000"),
-            cut_size=_size("306.000", "792.000"),
+            sheet_width=Decimal("612.000"),
+            sheet_height=Decimal("792.000"),
+            cut_width=Decimal("306.000"),
+            cut_height=Decimal("792.000"),
             bleed=Decimal("0"),
             columns=2,
             rows=1,
@@ -388,8 +389,10 @@ def test_shared_cuts_omit_sheet_edges_and_allow_empty_1x1_layout():
     # Single cell filling the sheet: no cuts/slits and no midpoint crease.
     empty = derive_duplo_layout(
         _profile(
-            sheet_size=_size("432.000", "648.000"),
-            cut_size=_size("432.000", "648.000"),
+            sheet_width=Decimal("432.000"),
+            sheet_height=Decimal("648.000"),
+            cut_width=Decimal("432.000"),
+            cut_height=Decimal("648.000"),
             bleed=Decimal("0"),
             columns=1,
             rows=1,
@@ -403,8 +406,10 @@ def test_shared_cuts_omit_sheet_edges_and_allow_empty_1x1_layout():
     assert empty.slitter_slot_units == (0,) * 8
     validation = validate_duplo_profile(
         _profile(
-            sheet_size=_size("432.000", "648.000"),
-            cut_size=_size("432.000", "648.000"),
+            sheet_width=Decimal("432.000"),
+            sheet_height=Decimal("648.000"),
+            cut_width=Decimal("432.000"),
+            cut_height=Decimal("648.000"),
             bleed=Decimal("0"),
             columns=1,
             rows=1,
@@ -436,8 +441,10 @@ def test_capacity_limits_use_confirmed_slots():
     # 4 columns with gapped cuts + 2 outer trims fills all 8 slitter channels.
     layout = derive_duplo_layout(
         _profile(
-            sheet_size=_size("936.000", "1368.000"),
-            cut_size=_size("216.000", "648.000"),
+            sheet_width=Decimal("936.000"),
+            sheet_height=Decimal("1368.000"),
+            cut_width=Decimal("216.000"),
+            cut_height=Decimal("648.000"),
             bleed=Decimal("0"),
             columns=4,
             rows=2,
@@ -450,8 +457,10 @@ def test_capacity_limits_use_confirmed_slots():
     assert (
         validate_duplo_profile(
             _profile(
-                sheet_size=_size("936.000", "1368.000"),
-                cut_size=_size("216.000", "648.000"),
+                sheet_width=Decimal("936.000"),
+                sheet_height=Decimal("1368.000"),
+                cut_width=Decimal("216.000"),
+                cut_height=Decimal("648.000"),
                 bleed=Decimal("0"),
                 columns=4,
                 rows=2,

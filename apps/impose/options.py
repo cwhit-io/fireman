@@ -52,31 +52,24 @@ def _column_dims(
     return (width, height)
 
 
-def _fk_dims(obj: Any, fk_name: str) -> tuple[Decimal, Decimal] | None:
-    if getattr(obj, f"{fk_name}_id", None) is None:
-        return None
-    related = getattr(obj, fk_name, None)
-    if related is None:
-        return None
-    return _column_dims(related, "width", "height")
-
-
 def cutter_cut_dims(profile: Any) -> tuple[Decimal, Decimal] | None:
-    """Finished cut (width, height) in points: Stage 1 columns, else cut_size FK."""
-    dims = _column_dims(profile, "cut_width", "cut_height")
-    return dims if dims is not None else _fk_dims(profile, "cut_size")
+    """Finished cut (width, height) in points, from the denormalized columns.
+
+    Column-only since the Size drop (lane G slice D): the legacy cut_size FK
+    is gone, and every migration that reaches these readers runs after the
+    column backfills (cutter 0006 / estimates 0005).
+    """
+    return _column_dims(profile, "cut_width", "cut_height")
 
 
 def cutter_sheet_dims(profile: Any) -> tuple[Decimal, Decimal] | None:
-    """Press sheet (width, height) in points: Stage 1 columns, else sheet_size FK."""
-    dims = _column_dims(profile, "sheet_width", "sheet_height")
-    return dims if dims is not None else _fk_dims(profile, "sheet_size")
+    """Press sheet (width, height) in points, from the denormalized columns."""
+    return _column_dims(profile, "sheet_width", "sheet_height")
 
 
 def stock_sheet_dims(stock: Any) -> tuple[Decimal, Decimal] | None:
-    """Press sheet (width, height) in points: Stage 1 columns, else sheet_size FK."""
-    dims = _column_dims(stock, "sheet_width", "sheet_height")
-    return dims if dims is not None else _fk_dims(stock, "sheet_size")
+    """Press sheet (width, height) in points, from the denormalized columns."""
+    return _column_dims(stock, "sheet_width", "sheet_height")
 
 
 def dims_label(width: Any, height: Any) -> str:
@@ -151,10 +144,8 @@ def derive_option_groups(
         return []
     final_dims = (final_width, final_height)
 
-    profiles = CutterProfile.objects.select_related("cut_size", "sheet_size").order_by(
-        "name"
-    )
-    stocks = PaperStock.objects.select_related("sheet_size").order_by("name")
+    profiles = CutterProfile.objects.order_by("name")
+    stocks = PaperStock.objects.order_by("name")
     if not include_inactive:
         profiles = profiles.filter(active=True)
         stocks = stocks.filter(active=True)

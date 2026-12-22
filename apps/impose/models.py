@@ -27,104 +27,6 @@ class ProductCategory(models.Model):
         return self.name
 
 
-class Size(models.Model):
-    """Unified width/height in points shared by stocks, cutters, and templates.
-
-    A ``Size`` is the single geometry identity for a press sheet or finished
-    cut size. Presentation metadata moved from the retired ``PrintSize`` table
-    lives here too, so the public Templates page and admin no longer need a
-    separate geometry table.
-    """
-
-    class SizeType(models.TextChoices):
-        CUT = "cut", "Cut Size (Finished Product)"
-        SHEET = "sheet", "Sheet Size (Press Sheet)"
-        BOTH = "both", "Cut & Sheet"
-
-    name = models.CharField(max_length=100)
-    width = models.DecimalField(
-        max_digits=8,
-        decimal_places=3,
-        help_text="Width in points (1 pt = 1/72 in)",
-    )
-    height = models.DecimalField(
-        max_digits=8,
-        decimal_places=3,
-        help_text="Height in points",
-    )
-    size_type = models.CharField(
-        max_length=10,
-        choices=SizeType.choices,
-        default=SizeType.BOTH,
-        help_text="Whether this size is used for cut sizes, sheet sizes, or both",
-    )
-    thumbnail = models.ImageField(
-        upload_to="print_sizes/thumbnails/",
-        blank=True,
-        null=True,
-        help_text="Optional preview image for this size (shown in upload UI)",
-    )
-    canva_template_url = models.URLField(
-        max_length=500,
-        blank=True,
-        help_text="Canva template URL for this print size",
-    )
-    category = models.ForeignKey(
-        "impose.ProductCategory",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="sizes",
-        help_text="Group this size under a product category (e.g. Postcards, Business Cards)",
-    )
-    is_published = models.BooleanField(
-        default=True,
-        help_text="Published sizes appear on the public Templates page.",
-    )
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        ordering = ["name"]
-        verbose_name = "Size"
-        verbose_name_plural = "Sizes"
-        constraints = [
-            models.UniqueConstraint(
-                fields=["width", "height"],
-                name="impose_size_unique_dimensions",
-            )
-        ]
-
-    def __str__(self):
-        return f"{self.name} ({self.label})"
-
-    @property
-    def label(self):
-        """Human-readable dimensions, e.g. '3.5 × 2 in'."""
-        w = round(float(self.width) / POINTS_PER_INCH, 4)
-        h = round(float(self.height) / POINTS_PER_INCH, 4)
-        return f"{w:g} × {h:g} in"
-
-    @property
-    def width_in(self):
-        return round(float(self.width) / POINTS_PER_INCH, 4)
-
-    @property
-    def height_in(self):
-        return round(float(self.height) / POINTS_PER_INCH, 4)
-
-    @property
-    def preview_box(self):
-        return shape_preview_box(self.width, self.height)
-
-    def clean(self):
-        """Refuse dimension changes that would invalidate linked geometry."""
-        super().clean()
-        from .signals import validate_linked_geometry_for_size
-
-        validate_linked_geometry_for_size(self)
-
-
 class Product(models.Model):
     """One row per final (cut) size — the sellable product identity.
 
@@ -158,7 +60,7 @@ class Product(models.Model):
         upload_to="products/thumbnails/",
         blank=True,
         null=True,
-        help_text="Optional preview image (copied from the matching Size at backfill).",
+        help_text="Optional preview image.",
     )
     canva_template_url = models.URLField(
         max_length=500,

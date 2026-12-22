@@ -8,7 +8,7 @@ import pytest
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
 from apps.impose.jobspec import JobSpecError
-from apps.impose.models import Product, Size
+from apps.impose.models import Product
 from apps.impose.options import (
     crease_label,
     cutter_cut_dims,
@@ -19,10 +19,6 @@ from apps.impose.options import (
     mapped_printer_profile,
     resolve_product_job_spec,
     stock_sheet_dims,
-)
-from apps.impose.product_backfill import (
-    backfill_cutter_profile_dimensions,
-    backfill_paper_stock_dimensions,
 )
 from apps.routing.models import PrinterProfile
 
@@ -35,26 +31,39 @@ NO_CREASE_SETTINGS = {
 
 
 def _size(width, height, name):
-    size, _ = Size.objects.get_or_create(
-        width=Decimal(str(width)),
-        height=Decimal(str(height)),
-        defaults={"name": name},
+    """Dimension values in points (the Size table is retired)."""
+    return SimpleNamespace(
+        width=Decimal(str(width)), height=Decimal(str(height)), name=name
     )
-    if size.name != name:
-        size.name = name
-        size.save(update_fields=["name"])
-    return size
+
+
+def _dims(size):
+    if size is None:
+        return {"width": None, "height": None}
+    return {"width": size.width, "height": size.height}
 
 
 def _profile(name, cut_size, sheet_size, **fields):
+    cut = _dims(cut_size)
+    sheet = _dims(sheet_size)
     return CutterProfile.objects.create(
-        name=name, cut_size=cut_size, sheet_size=sheet_size, **fields
+        name=name,
+        cut_width=cut["width"],
+        cut_height=cut["height"],
+        sheet_width=sheet["width"],
+        sheet_height=sheet["height"],
+        **fields,
     )
 
 
 def _stock(key, name, sheet_size, **fields):
+    sheet = _dims(sheet_size)
     return PaperStock.objects.create(
-        key=key, name=name, sheet_size=sheet_size, **fields
+        key=key,
+        name=name,
+        sheet_width=sheet["width"],
+        sheet_height=sheet["height"],
+        **fields,
     )
 
 
@@ -249,27 +258,18 @@ def test_inactive_profiles_and_stocks_excluded_unless_requested(world):
     assert "opt-12x18-b" in keys
 
 
-def test_dimension_readers_prefer_columns_then_fall_back_to_fks(world):
-    # Created via the ORM the Stage 1 columns are NULL: FK fallback applies.
-    assert world.cp12_flat.cut_width is None
-    assert cutter_cut_dims(world.cp12_flat) == (Decimal("360.000"), Decimal("504.000"))
-    assert cutter_sheet_dims(world.cp12_flat) == (
-        Decimal("864.000"),
-        Decimal("1296.000"),
-    )
-    assert world.stock12a.sheet_width is None
-    assert stock_sheet_dims(world.stock12a) == (Decimal("864.000"), Decimal("1296.000"))
+def test_dimension_readers_are_column_only(world):
+    # Readers read the denormalized columns written at creation/import time.
+    assert cutter_cut_dims(world.cp12_flat) == (Decimal("360"), Decimal("504"))
+    assert cutter_sheet_dims(world.cp12_flat) == (Decimal("864"), Decimal("1296"))
+    assert stock_sheet_dims(world.stock12a) == (Decimal("864"), Decimal("1296"))
 
-    # After the backfill the columns carry the same values.
-    backfill_cutter_profile_dimensions(CutterProfile)
-    backfill_paper_stock_dimensions(PaperStock)
-    world.cp12_flat.refresh_from_db()
-    world.stock12a.refresh_from_db()
-    assert world.cp12_flat.cut_width == Decimal("360.000")
-    assert cutter_cut_dims(world.cp12_flat) == (Decimal("360.000"), Decimal("504.000"))
-    assert stock_sheet_dims(world.stock12a) == (Decimal("864.000"), Decimal("1296.000"))
-    # Pairing is unchanged whether dims come from columns or FKs.
-    assert len(derive_options(world.product5x7)) == 6
+    # Rows without columns (never imported/backfilled) read as no geometry.
+    bare = CutterProfile.objects.create(name="Bare Profile")
+    assert cutter_cut_dims(bare) is None
+    assert cutter_sheet_dims(bare) is None
+    bare_stock = PaperStock.objects.create(key="bare-stock", name="Bare Stock")
+    assert stock_sheet_dims(bare_stock) is None
 
 
 # ── Labels ─────────────────────────────────────────────────────────────────

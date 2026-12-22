@@ -9,6 +9,7 @@ safe (name-drift guard, job-history skip, no deletes).
 import json
 from decimal import Decimal
 from io import StringIO
+from types import SimpleNamespace
 
 import pytest
 from django.core.management import call_command
@@ -23,18 +24,14 @@ from apps.impose.curation import (
     plan_profile_archives,
     plan_stock_preset_clones,
 )
-from apps.impose.models import Product, ProductCategory, Size
+from apps.impose.models import Product, ProductCategory
 from apps.jobs.models import PrintJob
 
 pytestmark = pytest.mark.django_db
 
 
 def make_size(width, height, name):
-    size, _ = Size.objects.get_or_create(
-        width=Decimal(str(width)),
-        height=Decimal(str(height)),
-        defaults={"name": name},
-    )
+    size = SimpleNamespace(width=Decimal(str(width)), height=Decimal(str(height)))
     return size
 
 
@@ -42,9 +39,11 @@ def make_profile(name, *, cut=None, sheet=None, pk=None, **fields):
     kwargs = {"name": name, "bleed": Decimal("0"), "columns": 1, "rows": 1}
     kwargs.update(fields)
     if cut is not None:
-        kwargs["cut_size"] = cut
+        kwargs["cut_width"] = cut.width
+        kwargs["cut_height"] = cut.height
     if sheet is not None:
-        kwargs["sheet_size"] = sheet
+        kwargs["sheet_width"] = sheet.width
+        kwargs["sheet_height"] = sheet.height
     if pk is not None:
         kwargs["pk"] = pk
     return CutterProfile.objects.create(**kwargs)
@@ -54,7 +53,8 @@ def make_stock(key, name, *, sheet=None, kind=PaperStock.Kind.SHEET, **fields):
     kwargs = {"key": key, "name": name, "kind": kind}
     kwargs.update(fields)
     if sheet is not None:
-        kwargs["sheet_size"] = sheet
+        kwargs["sheet_width"] = sheet.width
+        kwargs["sheet_height"] = sheet.height
     return PaperStock.objects.create(**kwargs)
 
 
@@ -210,8 +210,8 @@ def test_default_set_only_for_single_derived_option():
 
 def test_default_left_null_when_multiple_profiles():
     product, profile, stock = _single_option_world()
-    cut = profile.cut_size
-    sheet = profile.sheet_size
+    cut = SimpleNamespace(width=profile.cut_width, height=profile.cut_height)
+    sheet = SimpleNamespace(width=profile.sheet_width, height=profile.sheet_height)
     make_profile("Test Second Option Profile", cut=cut, sheet=sheet)
 
     _merges, updates, warnings, _info = plan_products(set())

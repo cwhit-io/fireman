@@ -11,7 +11,6 @@ from reportlab.pdfgen.canvas import Canvas
 
 from apps.cutter.models import CutterProfile
 from apps.impose import services
-from apps.impose.models import Size
 from apps.impose.services import profile_imposition_target
 from core.pdf_utils import validate_pdf_file
 
@@ -28,14 +27,12 @@ def pdf(w):
 
 
 def _unsaved_profile(sheet_w=500, sheet_h=500, cut_w=None, cut_h=None, **kwargs):
-    sheet = Size(name="Unsaved Sheet", width=sheet_w, height=sheet_h)
-    cut = None
-    if cut_w is not None and cut_h is not None:
-        cut = Size(name="Unsaved Cut", width=cut_w, height=cut_h)
     return CutterProfile(
         name="Unsaved Cutter",
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=sheet_w,
+        sheet_height=sheet_h,
+        cut_width=cut_w,
+        cut_height=cut_h,
         bleed=0,
         columns=kwargs.pop("columns", 1),
         rows=kwargs.pop("rows", 1),

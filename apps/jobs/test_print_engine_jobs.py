@@ -6,7 +6,7 @@ from django.urls import reverse
 
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
-from apps.impose.models import Product, Size
+from apps.impose.models import Product
 from apps.jobs.models import PrintJob
 from apps.routing.models import PrinterProfile
 
@@ -25,15 +25,6 @@ def _minimal_pdf_bytes():
     )
 
 
-def _size(width, height, name="Size"):
-    size, _ = Size.objects.get_or_create(
-        width=Decimal(str(width)),
-        height=Decimal(str(height)),
-        defaults={"name": f"{name} {width}x{height}"},
-    )
-    return size
-
-
 def _option_with_pairing(name="Engine Job Option"):
     """Product + cutter profile + mapped printer + stock (one derived option)."""
     stock = PaperStock.objects.get(key="13x19-60-omnilux")
@@ -46,8 +37,10 @@ def _option_with_pairing(name="Engine Job Option"):
     cutter = CutterProfile.objects.create(
         name=f"Cutter {name}",
         duplo_code="049",
-        sheet_size=_size(936, 1368, "13x19"),
-        cut_size=_size(432, 288, "6x4"),
+        sheet_width=Decimal("936"),
+        sheet_height=Decimal("1368"),
+        cut_width=Decimal("432"),
+        cut_height=Decimal("288"),
         bleed=Decimal("9"),
         columns=2,
         rows=4,

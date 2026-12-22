@@ -177,9 +177,7 @@ class Command(BaseCommand):
 
         golden = _load_golden()
         seen_golden = set()
-        stock_rows = list(
-            PaperStock.objects.select_related("sheet_size").order_by("id")
-        )
+        stock_rows = list(PaperStock.objects.order_by("id"))
         stock_by_key = {row.key: row for row in stock_rows}
 
         # Every CutterProfile with press sheet dimensions must resolve press
@@ -187,9 +185,7 @@ class Command(BaseCommand):
         # ground truth. Profiles without any sheet dimensions are inert (they
         # derive no product options and cannot be imposed) and are skipped,
         # matching the pre-retirement audit which only saw paired templates.
-        profiles = CutterProfile.objects.select_related(
-            "sheet_size", "cut_size"
-        ).order_by("id")
+        profiles = CutterProfile.objects.order_by("id")
         skipped_no_dims = 0
         for profile in profiles:
             entry = {
@@ -439,8 +435,7 @@ class Command(BaseCommand):
         jobs = list(
             PrintJob.objects.select_related(
                 "product",
-                "cutter_profile__sheet_size",
-                "cutter_profile__cut_size",
+                "cutter_profile",
                 "paper_stock",
                 "printer_profile",
             )

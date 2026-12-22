@@ -18,7 +18,7 @@ from pypdf import PageObject, PdfReader, PdfWriter
 
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
-from apps.impose.models import Product, ProductCategory, Size
+from apps.impose.models import Product, ProductCategory
 from apps.mailmerge.models import MailMergeJob
 from apps.mailmerge.options import (
     job_layout_source,
@@ -48,20 +48,8 @@ def _pdf_bytes(width=288, height=432):
 def mm_setup(db):
     """A mail-merge eligible Product with derived options on 13×19 stock."""
     category, _ = ProductCategory.objects.get_or_create(name="Postcard")
-    sheet, _ = Size.objects.get_or_create(
-        width=SHEET_W,
-        height=SHEET_H,
-        defaults={"name": "13 × 19 in", "size_type": Size.SizeType.SHEET},
-    )
-    cut, _ = Size.objects.get_or_create(
-        width=CUT_W,
-        height=CUT_H,
-        defaults={"name": "4 × 6 in", "size_type": Size.SizeType.CUT},
-    )
     profile = CutterProfile.objects.create(
         name="MM 4x6 6up",
-        sheet_size=sheet,
-        cut_size=cut,
         sheet_width=SHEET_W,
         sheet_height=SHEET_H,
         cut_width=CUT_W,
@@ -84,8 +72,6 @@ def mm_setup(db):
     stock = PaperStock.objects.get(key=STOCK_KEY)
     return {
         "category": category,
-        "sheet": sheet,
-        "cut": cut,
         "profile": profile,
         "product": product,
         "stock": stock,
