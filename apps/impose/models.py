@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.core.exceptions import ValidationError
 from django.db import models
 
@@ -183,13 +185,13 @@ class ImpositionTemplate(models.Model):
     barcode_width = models.DecimalField(
         max_digits=8,
         decimal_places=3,
-        default=90.0,  # 1.25" × 72 pt/in = 90 pt
+        default=Decimal("90.0"),  # 1.25" × 72 pt/in = 90 pt
         help_text='Code 39 barcode block width in points (DC-646 default: 90 pt = 1.25")',
     )
     barcode_height = models.DecimalField(
         max_digits=8,
         decimal_places=3,
-        default=25.2,  # 0.35" × 72 pt/in = 25.2 pt
+        default=Decimal("25.2"),  # 0.35" × 72 pt/in = 25.2 pt
         help_text='Code 39 barcode block height in points (DC-646 default: 25.2 pt = 0.35")',
     )
     columns = models.PositiveSmallIntegerField(default=1)
@@ -234,6 +236,94 @@ class ImpositionTemplate(models.Model):
     def __str__(self):
         return self.name
 
+    def save(self, *args, **kwargs):
+        """Sync scalar geometry from the linked PrintSize FKs before saving."""
+        update_fields = kwargs.get("update_fields")
+        if update_fields is None:
+            self.sync_geometry_from_sizes()
+        else:
+            update_fields = set(update_fields)
+            if update_fields & {
+                "cut_size",
+                "cut_size_id",
+                "sheet_size",
+                "sheet_size_id",
+            }:
+                self.sync_geometry_from_sizes()
+                update_fields.update(
+                    {"cut_width", "cut_height", "sheet_width", "sheet_height"}
+                )
+                kwargs["update_fields"] = list(update_fields)
+        super().save(*args, **kwargs)
+
+    def _resolved_sizes(self, size_attr, width_attr, height_attr):
+        """Return ``(width, height)`` in points for a template dimension.
+
+        The named ``PrintSize`` FK is authoritative whenever one is linked.
+        Scalar columns remain as a fallback only for legacy templates whose
+        dimensions could not be mapped to an existing ``PrintSize`` during the
+        backfill migration.
+        """
+        size = getattr(self, size_attr, None)
+        if size is not None:
+            return size.width, size.height
+        width = getattr(self, width_attr)
+        height = getattr(self, height_attr)
+        if width is not None and height is not None:
+            return width, height
+        return None
+
+    @property
+    def effective_cut_dims(self):
+        """Cut/trim ``(width, height)`` in points from the FK or legacy scalar."""
+        return self._resolved_sizes("cut_size", "cut_width", "cut_height")
+
+    @property
+    def effective_sheet_dims(self):
+        """Press sheet ``(width, height)`` in points from the FK or scalar."""
+        return self._resolved_sizes("sheet_size", "sheet_width", "sheet_height")
+
+    @property
+    def effective_cut_width(self):
+        dims = self.effective_cut_dims
+        return dims[0] if dims else None
+
+    @property
+    def effective_cut_height(self):
+        dims = self.effective_cut_dims
+        return dims[1] if dims else None
+
+    @property
+    def effective_sheet_width(self):
+        dims = self.effective_sheet_dims
+        return dims[0] if dims else None
+
+    @property
+    def effective_sheet_height(self):
+        dims = self.effective_sheet_dims
+        return dims[1] if dims else None
+
+    def sync_geometry_from_sizes(self):
+        """Mirror the linked ``PrintSize`` dimensions into the scalar columns."""
+        if self.cut_size_id is not None:
+            cut = (
+                PrintSize.objects.filter(pk=self.cut_size_id)
+                .only("width", "height")
+                .first()
+            )
+            if cut is not None:
+                self.cut_width = cut.width
+                self.cut_height = cut.height
+        if self.sheet_size_id is not None:
+            sheet = (
+                PrintSize.objects.filter(pk=self.sheet_size_id)
+                .only("width", "height")
+                .first()
+            )
+            if sheet is not None:
+                self.sheet_width = sheet.width
+                self.sheet_height = sheet.height
+
     def _to_in(self, pts):
         """Convert stored points value to inches."""
         if pts is None:
@@ -242,21 +332,23 @@ class ImpositionTemplate(models.Model):
 
     @property
     def cut_width_in(self):
-        return self._to_in(self.cut_width)
+        return self._to_in(self.effective_cut_width)
 
     @property
     def cut_height_in(self):
-        return self._to_in(self.cut_height)
+        return self._to_in(self.effective_cut_height)
 
     @property
     def preview_box(self):
         """Shape icon in the same proportions as the finished cut size."""
         if self.cut_size is not None:
             return self.cut_size.preview_box
-        if self.cut_width and self.cut_height:
-            return shape_preview_box(self.cut_width, self.cut_height)
-        if self.sheet_width and self.sheet_height:
-            return shape_preview_box(self.sheet_width, self.sheet_height)
+        cut_dims = self.effective_cut_dims
+        if cut_dims:
+            return shape_preview_box(*cut_dims)
+        sheet_dims = self.effective_sheet_dims
+        if sheet_dims:
+            return shape_preview_box(*sheet_dims)
         return (36, 36)
 
     @property
@@ -264,7 +356,7 @@ class ImpositionTemplate(models.Model):
         """The Size name shown once a category is picked: the cut size, plus notes."""
         if self.cut_size:
             label = self.cut_size.label
-        elif self.cut_width and self.cut_height:
+        elif self.effective_cut_dims:
             label = self.cut_size_label
         else:
             label = self.name
@@ -273,19 +365,19 @@ class ImpositionTemplate(models.Model):
     @property
     def cut_size_label(self):
         """Human-readable cut size, e.g. '3.5 × 2 in'."""
-        w = self._to_in(self.cut_width)
-        h = self._to_in(self.cut_height)
+        w = self._to_in(self.effective_cut_width)
+        h = self._to_in(self.effective_cut_height)
         if w is not None and h is not None:
             return f"{w:g} × {h:g} in"
         return "—"
 
     @property
     def sheet_width_in(self):
-        return self._to_in(self.sheet_width)
+        return self._to_in(self.effective_sheet_width)
 
     @property
     def sheet_height_in(self):
-        return self._to_in(self.sheet_height)
+        return self._to_in(self.effective_sheet_height)
 
     @property
     def bleed_in(self):
@@ -310,34 +402,32 @@ class ImpositionTemplate(models.Model):
     @property
     def sheet_size_label(self):
         """Human-readable sheet size, e.g. '12.5 × 19 in'."""
-        w = self._to_in(self.sheet_width)
-        h = self._to_in(self.sheet_height)
+        w = self._to_in(self.effective_sheet_width)
+        h = self._to_in(self.effective_sheet_height)
         if w is not None and h is not None:
             return f"{w:g} × {h:g} in"
         return "—"
 
     def clean(self):
         """Validate that the cut-size grid fits within the sheet dimensions."""
-        # Resolve scalar dimensions — fall back to FK sizes if scalars are not set yet
-        # (e.g. when saving via the admin form that only exposes the PrintSize FKs).
-        cut_w = self.cut_width
-        cut_h = self.cut_height
-        sheet_w = self.sheet_width
-        sheet_h = self.sheet_height
-        if (cut_w is None or cut_h is None) and self.cut_size_id:
-            try:
-                cs = PrintSize.objects.get(pk=self.cut_size_id)
-                cut_w = cs.width
-                cut_h = cs.height
-            except PrintSize.DoesNotExist:
-                pass
-        if (sheet_w is None or sheet_h is None) and self.sheet_size_id:
-            try:
-                ss = PrintSize.objects.get(pk=self.sheet_size_id)
-                sheet_w = ss.width
-                sheet_h = ss.height
-            except PrintSize.DoesNotExist:
-                pass
+        cut_dims = self.effective_cut_dims
+        sheet_dims = self.effective_sheet_dims
+        cut_w, cut_h = cut_dims if cut_dims else (None, None)
+        sheet_w, sheet_h = sheet_dims if sheet_dims else (None, None)
+        errors = {}
+
+        if self.columns is not None and self.columns < 1:
+            errors["columns"] = "Columns must be at least 1."
+        if self.rows is not None and self.rows < 1:
+            errors["rows"] = "Rows must be at least 1."
+        if sheet_w is not None and float(sheet_w) <= 0:
+            errors["sheet_width"] = "Sheet width must be greater than zero."
+        if sheet_h is not None and float(sheet_h) <= 0:
+            errors["sheet_height"] = "Sheet height must be greater than zero."
+        if cut_w is not None and float(cut_w) <= 0:
+            errors["cut_width"] = "Cut width must be greater than zero."
+        if cut_h is not None and float(cut_h) <= 0:
+            errors["cut_height"] = "Cut height must be greater than zero."
 
         if (
             cut_w is not None
@@ -352,20 +442,19 @@ class ImpositionTemplate(models.Model):
             grid_h = self.rows * cell_h
             sw = float(sheet_w)
             sh = float(sheet_h)
-            errors = {}
-            if grid_w > sw:
+            if grid_w > sw and "columns" not in errors:
                 cw_in = round(cell_w / POINTS_PER_INCH, 4)
                 sw_in = round(sw / POINTS_PER_INCH, 4)
                 errors["columns"] = (
                     f'{self.columns} column(s) × {cw_in:g}" cell = {self.columns * cw_in:g}" '
                     f'exceeds sheet width {sw_in:g}"'
                 )
-            if grid_h > sh:
+            if grid_h > sh and "rows" not in errors:
                 ch_in = round(cell_h / POINTS_PER_INCH, 4)
                 sh_in = round(sh / POINTS_PER_INCH, 4)
                 errors["rows"] = (
                     f'{self.rows} row(s) × {ch_in:g}" cell = {self.rows * ch_in:g}" '
                     f'exceeds sheet height {sh_in:g}"'
                 )
-            if errors:
-                raise ValidationError(errors)
+        if errors:
+            raise ValidationError(errors)

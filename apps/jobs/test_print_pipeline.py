@@ -101,8 +101,7 @@ def test_replace(fail):
     w = PdfWriter()
     w.add_blank_page(400, 200)
     job = Mock(fit_mode="cover")
-    job.imposition_template.cut_width = 200
-    job.imposition_template.cut_height = 400
+    job.imposition_template = ImpositionTemplate(cut_width=200, cut_height=400)
     job.file.name = "old.pdf"
 
     def save(*args, **kwargs):
