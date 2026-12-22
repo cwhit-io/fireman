@@ -118,6 +118,34 @@ class MailMergeJob(models.Model):
         related_name="mail_merge_jobs",
         help_text="Imposition template used for gang-up sheet generation.",
     )
+    # ── Option A product option (Stage 1 cutover; additive) ────────────────
+    # New jobs select a Product plus one of its derived options (cutter
+    # profile + paper stock) instead of an ImpositionTemplate. The legacy
+    # impose_template FK above stays until the template retirement lane.
+    product = models.ForeignKey(
+        "impose.Product",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="mail_merge_jobs",
+        help_text="Product (final cut size) of the selected gang-up option.",
+    )
+    cutter_profile = models.ForeignKey(
+        "cutter.CutterProfile",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="mail_merge_jobs",
+        help_text="Cutter profile (layout) of the selected product option.",
+    )
+    paper_stock = models.ForeignKey(
+        "estimates.PaperStock",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="mail_merge_jobs",
+        help_text="Paper stock of the selected product option (media + print preset).",
+    )
     error_message = models.TextField(blank=True)
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -139,7 +167,36 @@ class MailMergeJob(models.Model):
         return self.name or str(self.id)
 
     @property
+    def option_cutter_profile(self):
+        """Cutter profile driving gang-up geometry: the option's, else the template's."""
+        if self.cutter_profile_id:
+            return self.cutter_profile
+        tmpl = self.impose_template if self.impose_template_id else None
+        if tmpl is not None and tmpl.cutter_profile_id:
+            return tmpl.cutter_profile
+        return None
+
+    @property
+    def option_label(self) -> str:
+        """Human-readable label of the selected product option, else ""."""
+        if self.product_id and self.cutter_profile_id:
+            parts = [str(self.product)]
+            if self.cutter_profile is not None:
+                parts.append(self.cutter_profile.name)
+            if self.paper_stock_id and self.paper_stock is not None:
+                parts.append(self.paper_stock.name)
+            return " — ".join(parts)
+        tmpl = self.impose_template if self.impose_template_id else None
+        return tmpl.name if tmpl is not None else ""
+
+    @property
     def printer_display_name(self) -> str:
+        # Option A path: the PrinterProfile mapped to the chosen paper stock.
+        if self.paper_stock_id:
+            from apps.impose.options import mapped_printer_profile
+
+            profile = mapped_printer_profile(self.paper_stock)
+            return profile.name if profile is not None else ""
         tmpl = self.impose_template if self.impose_template_id else None
         if tmpl is None:
             return ""

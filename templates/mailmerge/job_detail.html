@@ -65,6 +65,12 @@
       <div class="stat-title">Updated</div>
       <div class="stat-desc">{{ job.updated_at|date:"M j, Y g:i A" }}</div>
     </div>
+    {% if job.option_label %}
+    <div class="stat">
+      <div class="stat-title">Product option</div>
+      <div class="stat-desc text-sm">{{ job.option_label }}</div>
+    </div>
+    {% endif %}
   </div>
 
   {% if job.status == "error" and job.error_message %}

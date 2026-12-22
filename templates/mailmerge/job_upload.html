@@ -36,8 +36,56 @@
                  class="input input-bordered w-full" maxlength="255">
         </div>
 
-        <!-- Imposition Template -->
-        {% if impose_templates %}
+        <!-- Product + option (Option A); legacy template select as fallback -->
+        {% if products %}
+        <div x-data="{ product: '', option: '',
+                       filterMmOptions() {
+                         const sel = this.$refs.mmOption;
+                         if (!sel) return;
+                         let enabled = 0; let first = '';
+                         for (const o of sel.options) {
+                           if (!o.value) continue;
+                           const hide = o.dataset.product !== this.product;
+                           o.hidden = hide; o.disabled = hide;
+                           if (!hide) { enabled += 1; if (!first) first = o.value; }
+                         }
+                         const cur = sel.options[sel.selectedIndex];
+                         if (!cur || cur.disabled) {
+                           const next = enabled === 1 ? first : '';
+                           this.option = next; sel.value = next;
+                         }
+                       }
+                     }"
+             x-init="filterMmOptions()">
+          <div class="form-control">
+            <label class="label" for="product_id">
+              <span class="label-text font-medium">Product <span class="text-base-content/40">(optional)</span></span>
+            </label>
+            <select name="product_id" id="product_id" class="select select-bordered w-full"
+                    x-model="product" @change="option = ''; filterMmOptions()">
+              <option value="">— None (auto-compute gang-up grid) —</option>
+              {% for p in products %}
+              <option value="{{ p.id }}">{{ p.name }} ({{ p.label }})</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-control" x-show="product" x-cloak>
+            <label class="label" for="mm_option">
+              <span class="label-text font-medium">Layout &amp; stock</span>
+            </label>
+            <select name="option" id="mm_option" class="select select-bordered w-full"
+                    x-model="option" x-ref="mmOption">
+              <option value="">— Choose a layout &amp; stock —</option>
+              {% for o in product_options %}
+              <option value="{{ o.value }}" data-product="{{ o.product_id }}">{{ o.label }}</option>
+              {% endfor %}
+            </select>
+            <label class="label">
+              <span class="label-text-alt text-base-content/50">The option sets the sheet size, grid, paper stock, and print preset for the gang-up and addresses PDFs.</span>
+            </label>
+          </div>
+        </div>
+        {% elif impose_templates %}
         <div class="form-control">
           <label class="label" for="impose_template_id">
             <span class="label-text font-medium">Imposition Template <span class="text-base-content/40">(optional)</span></span>

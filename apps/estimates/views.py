@@ -93,6 +93,7 @@ def _page_context(estimate, header, formset, quote, banner_error):
         and estimate.total is not None
         and estimate.total != quote.total
     )
+    products, product_options = _product_picker()
     return {
         "estimate": estimate,
         "header_form": header,
@@ -102,8 +103,62 @@ def _page_context(estimate, header, formset, quote, banner_error):
         "banner_error": banner_error,
         "rate_changed": rate_changed,
         "size_templates": _size_templates(),
+        "products": products,
+        "product_options": product_options,
         "quantity_chips": QUANTITY_CHIPS,
     }
+
+
+def _product_picker() -> tuple[list[dict], list[dict]]:
+    """Active Products and their derived layout options for the Size selects.
+
+    One row per active Product that has at least one derived option group,
+    plus one row per group (cutter profile) carrying the copies-per-sheet count
+    and the press-sheet stock token, mirroring the legacy template rows.
+    """
+    from apps.impose.jobspec import JobSpecError, resolve_profile_geometry
+    from apps.impose.models import Product
+    from apps.impose.options import derive_option_groups
+
+    products = []
+    options = []
+    rows = Product.objects.filter(is_active=True).order_by("category__name", "name")
+    for product in rows:
+        groups = derive_option_groups(product)
+        if not groups:
+            continue
+        products.append(
+            {
+                "id": product.pk,
+                "name": product.name,
+                "label": product.label,
+                "category_id": product.category_id or "",
+            }
+        )
+        for group in groups:
+            try:
+                geometry, _warnings = resolve_profile_geometry(
+                    group.cutter_profile, validate_fit=False, warn=False
+                )
+            except JobSpecError:
+                continue
+            options.append(
+                {
+                    "id": group.cutter_profile.pk,
+                    "product_id": product.pk,
+                    "name": group.cutter_profile.name,
+                    "label": (
+                        f"{group.cutter_profile.name} — {group.crease_label}, "
+                        f"{group.sheet_label} sheet"
+                    ),
+                    "up": max(1, int(geometry.columns) * int(geometry.rows)),
+                    "stock_size": stock_size_for_sheet(
+                        geometry.sheet_width, geometry.sheet_height
+                    ),
+                    "category_id": product.category_id or "",
+                }
+            )
+    return products, options
 
 
 def _size_templates():
