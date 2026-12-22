@@ -605,6 +605,25 @@ stays byte-exact even when an existing profile keeps its old name. Geometry
 fields, 0.1 mm line arrays, slot modules/tools/patterns, machine flags, marks
 and opaque bytes are populated from the record.
 
+**Template sync command.**
+
+```sh
+.venv/bin/python manage.py sync_cutter_templates [--dry-run] [--json]
+```
+
+Idempotently creates one `ImpositionTemplate` for every geometry-valid
+`CutterProfile` that has no paired template, using the profile name as the
+template name (stable `(profile <id>)` suffix on name collisions) and leaving
+existing templates/pairings untouched. It pairs a default `PrinterProfile` and
+its `PaperStock` only when exactly one active printer's stock matches the
+cutter sheet size (or a single unambiguous sheet stock when no printer matches),
+otherwise both stay nullable. Product categories are inferred from clear
+profile-name keywords only (Bookmark, Brochure, Business Card, Greeting Card,
+Postcard, Poster, Square Card); ambiguous names stay uncategorized. New
+templates are published for the upload picker, while the public `/templates/`
+page stays Size-driven and no Size publication state is changed. Migration
+`impose.0024_sync_cutter_profile_templates` runs the same sync on existing DBs.
+
 **Admin (`/admin/cutter/cutterprofile/`)**
 
 - The change form shows a **Duplo DC-646 layout** card with Slitter channels
