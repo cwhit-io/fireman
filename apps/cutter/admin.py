@@ -22,16 +22,6 @@ from .forms import GEOMETRY_FIELDS, INCH_FIELDS, CutterProfileAdminForm
 from .models import CutterProfile
 from .preview import build_cutter_preview_payload, preview_payload_from_cutter_form
 
-_PT = 72.0  # points per inch
-
-
-def _pts_to_in(val):
-    return round(float(val) / _PT, 6) if val is not None else None
-
-
-def _in_to_pts(val, default=None):
-    return round(float(val) * _PT, 3) if val is not None else default
-
 
 def _unique_profile_name(base, *, suffix=" (copy)"):
     base = (base or "Cutter profile").strip() or "Cutter profile"

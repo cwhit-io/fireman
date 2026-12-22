@@ -152,13 +152,6 @@ def _to_date_str(month: int, day: int, year: int) -> str:
     return f"{year:04d}-{month:02d}-{day:02d}"
 
 
-def convert_timestamp(timestamp_ms: int | None) -> str:
-    """Convert epoch milliseconds to YYYY-MM-DD (returns empty string for falsy input)."""
-    if not timestamp_ms:
-        return ""
-    return datetime.fromtimestamp(timestamp_ms / 1000).strftime("%Y-%m-%d")
-
-
 # ---------------------------------------------------------------------------
 # API fetch
 # ---------------------------------------------------------------------------

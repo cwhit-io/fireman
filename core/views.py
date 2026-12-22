@@ -162,52 +162,6 @@ def short_links(request):
     )
 
 
-def _apply_circular_style(img, matrix):
-    """Apply circular style to QR code modules."""
-    draw = ImageDraw.Draw(img)
-    size_per_module = img.size[0] // len(matrix)
-
-    # Clear image
-    img = Image.new("RGBA", img.size, (255, 255, 255, 0))
-    draw = ImageDraw.Draw(img)
-
-    for y, row in enumerate(matrix):
-        for x, cell in enumerate(row):
-            if cell:
-                x_pos = x * size_per_module
-                y_pos = y * size_per_module
-                cx = x_pos + size_per_module // 2
-                cy = y_pos + size_per_module // 2
-                r = size_per_module // 2 - 1
-                draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(0, 0, 0, 255))
-
-    return img
-
-
-def _apply_rounded_style(img, matrix):
-    """Apply rounded style to QR code modules."""
-    draw = ImageDraw.Draw(img)
-    size_per_module = img.size[0] // len(matrix)
-
-    # Clear image
-    img = Image.new("RGBA", img.size, (255, 255, 255, 0))
-    draw = ImageDraw.Draw(img)
-
-    for y, row in enumerate(matrix):
-        for x, cell in enumerate(row):
-            if cell:
-                x_pos = x * size_per_module
-                y_pos = y * size_per_module
-                rx = size_per_module // 4
-                draw.rounded_rectangle(
-                    [x_pos, y_pos, x_pos + size_per_module, y_pos + size_per_module],
-                    radius=rx,
-                    fill=(0, 0, 0, 255),
-                )
-
-    return img
-
-
 def _add_logo_to_qr(qr_img, logo_id, position, size):
     """Add logo to QR code image."""
     try:

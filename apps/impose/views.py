@@ -10,7 +10,7 @@ from .models import Size
 from .serialization import (
     EXPORT_VERSION as _SERIALIZATION_EXPORT_VERSION,
 )
-from .serialization import template_fields_from_dict, template_to_dict
+from .serialization import template_to_dict
 
 EXPORT_VERSION = _SERIALIZATION_EXPORT_VERSION
 
@@ -159,11 +159,6 @@ def print_size_template_pdf(request, pk, orientation):
 def _template_to_dict(tmpl) -> dict:
     """Serialise one template to a plain dict (dimensions in inches)."""
     return template_to_dict(tmpl)
-
-
-def _dict_to_template_fields(d: dict) -> dict:
-    """Convert an exported dict back to model kwargs (dimensions in points)."""
-    return template_fields_from_dict(d)
 
 
 def _build_preview_svg(data: dict) -> str:

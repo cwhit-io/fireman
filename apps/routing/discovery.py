@@ -26,10 +26,6 @@ def get_presets():
     return _fetch("list_presets", 600)
 
 
-def get_properties():
-    return _fetch("list_properties", 3600)
-
-
 def get_consumables():
     return _fetch("list_consumables", 30)
 
