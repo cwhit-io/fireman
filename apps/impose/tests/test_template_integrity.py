@@ -375,6 +375,38 @@ def test_effective_margins_read_fk_geometry_over_stale_scalars():
     assert layout["margin_left"] == pytest.approx((936.0 - 612.0) / 2)
 
 
+def test_null_cut_fk_falls_back_to_scalars_with_linked_sheet_fk():
+    """Template 26 shape: sheet FK linked, cut FK missing, cut scalars present."""
+    from apps.impose.services import get_template_effective_margins
+
+    sheet = PrintSize.objects.create(
+        name="Mixed Sheet",
+        width=Decimal("936.000"),
+        height=Decimal("1368.000"),
+        size_type=PrintSize.SizeType.SHEET,
+    )
+    template = ImpositionTemplate.objects.create(
+        name="Mixed FK Template",
+        cut_width=432,
+        cut_height=648,
+        sheet_size=sheet,
+        bleed=9,
+        columns=2,
+        rows=2,
+    )
+    template.refresh_from_db()
+
+    assert template.cut_size_id is None
+    assert template.effective_cut_dims == (Decimal("432.000"), Decimal("648.000"))
+    assert template.effective_sheet_dims == (Decimal("936.000"), Decimal("1368.000"))
+    template.full_clean()
+    layout = get_template_effective_margins(template)
+    assert layout["sheet_w"] == pytest.approx(936.0)
+    assert layout["sheet_h"] == pytest.approx(1368.0)
+    assert layout["cell_w"] == pytest.approx(432.0 + 18.0)
+    assert layout["cell_h"] == pytest.approx(648.0 + 18.0)
+
+
 def test_migration_backfills_unambiguous_fks_and_syncs_drift():
     migration = importlib.import_module(
         "apps.impose.migrations.0016_backfill_template_geometry"
