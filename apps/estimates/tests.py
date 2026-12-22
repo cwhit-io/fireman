@@ -621,6 +621,7 @@ class TestTypeAndSize:
                     "form-0-category": str(category.pk),
                     "form-0-template": str(template.pk),
                     "form-0-pieces_per_sheet": "1",
+                    "form-0-stock_key": "13x19-60-omnilux",
                 },
             ),
         )
@@ -629,6 +630,48 @@ class TestTypeAndSize:
         assert line["job_type"] == "sheet"
         assert line["pieces_per_sheet"] == 8
         assert line["category"] == str(category.pk)
+
+    def test_stock_validation_uses_scalar_geometry_without_sheet_fk(self, client, user):
+        category, template = self._template()
+        assert template.sheet_size_id is None
+        client.force_login(user)
+        response = client.post(
+            reverse("estimates:new"),
+            _post(
+                action="save",
+                title="Scalar-only size",
+                **{
+                    "form-0-category": str(category.pk),
+                    "form-0-template": str(template.pk),
+                    "form-0-stock_key": "8.5x11-60-omnilux",
+                },
+            ),
+        )
+        assert response.status_code == 200
+        assert "prints on 13×19 stock" in response.content.decode()
+
+    def test_stock_validation_uses_sheet_fk_when_scalars_drift(self, client, user):
+        from apps.impose.models import ImpositionTemplate
+
+        category, template = self._sheet_template(936, 1368)
+        ImpositionTemplate.objects.filter(pk=template.pk).update(
+            sheet_width=612, sheet_height=792
+        )
+        client.force_login(user)
+        response = client.post(
+            reverse("estimates:new"),
+            _post(
+                action="save",
+                title="Drifted scalar",
+                **{
+                    "form-0-category": str(category.pk),
+                    "form-0-template": str(template.pk),
+                    "form-0-stock_key": "8.5x11-60-omnilux",
+                },
+            ),
+        )
+        assert response.status_code == 200
+        assert "prints on 13×19 stock" in response.content.decode()
 
     def _sheet_template(self, width, height, name="Sheet 13x19"):
         from apps.impose.models import ImpositionTemplate, PrintSize, ProductCategory

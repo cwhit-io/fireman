@@ -113,8 +113,9 @@ def process_mail_merge_task(job_id: str) -> None:
         card_h = float(job.card_height) if job.card_height else None
 
         if job.impose_template:
-            sheet_w = float(job.impose_template.sheet_width)
-            sheet_h = float(job.impose_template.sheet_height)
+            sheet_dims = job.impose_template.effective_sheet_dims
+            sheet_w = float(sheet_dims[0])
+            sheet_h = float(sheet_dims[1])
             cols = job.impose_template.columns
             rows = job.impose_template.rows
         else:
