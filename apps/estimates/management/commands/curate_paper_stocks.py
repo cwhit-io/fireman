@@ -59,12 +59,19 @@ class Command(BaseCommand):
             )
             if item["changed"]:
                 self.stdout.write(
-                    f"      active {item['active_before']} -> True | "
+                    f"      active {item['active_before']} -> {item['active_after']} | "
                     f"pcmid {item['pcmid_before'] or '(none)'} -> {item['pcmid']}"
                 )
                 self.stdout.write(
                     f"      notes {item['note_before']!r} -> {item['note_after']!r}"
                 )
+        self.stdout.write(f"  preset syncs: {summary['preset_syncs']}")
+        for item in result.get("preset_sync", []):
+            fields = ", ".join(sorted(item["changes"]))
+            self.stdout.write(
+                f"  - [{item['pcmid']}] {item['source_key']} -> "
+                f"{item['target_key']}: {fields}"
+            )
         self.stdout.write(
             f"  retirements: delete={summary['retired_delete']} "
             f"archive={summary['retired_archive']} "
@@ -88,5 +95,7 @@ class Command(BaseCommand):
             self.stdout.write(
                 f"  archived: {', '.join(result['archived']) or '(none)'}"
             )
+            synced = [item["target_key"] for item in result.get("preset_synced", [])]
+            self.stdout.write(f"  preset synced: {', '.join(synced) or '(none)'}")
         else:
             self.stdout.write("  No changes written (run with --apply to commit).")

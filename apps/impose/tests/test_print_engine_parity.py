@@ -19,7 +19,7 @@ def test_parity_command_reports_clean_baseline():
     call_command("print_engine_parity", "--json", stdout=out)
     report = json.loads(out.getvalue())
     assert report["ok"] is True, report["drift"]
-    assert report["stocks"]["rate_sheet"] == 18
+    assert report["stocks"]["rate_sheet"] == 17
     assert report["stocks"]["price_mismatches"] == []
     assert report["stocks"]["field_mismatches"] == []
     assert "profiles" not in report  # PrinterProfile section dropped

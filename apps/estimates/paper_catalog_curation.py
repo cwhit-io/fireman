@@ -3,14 +3,22 @@
 Applies the owner's decisions for the PaperStock -> Fiery paper catalog
 mapping:
 
-* link and activate the three Omnilux 60# sheets to the catalog 65#/86 gsm
-  parent-sheet entries, and the 12x18 80# Blazer cover to the 100# satin
-  entry (preferring the cleaner 1009 entry over near-duplicate 63174);
-* append a note recording the replacement stock/weight (price may need an
-  owner update) while preserving local keys, prices, CMP fields, and print
-  presets;
-* retire the unused Boise/Eagle/Astrobrights rows (delete unreferenced rows,
-  archive rows still referenced by saved data).
+* link the three Omnilux 60# sheets to the catalog 65#/86 gsm parent-sheet
+  entries, and the 12x18 80# Blazer cover to the 100# satin entry
+  (preferring the cleaner 1009 entry over near-duplicate 63174);
+* link the remaining exact rows: 13x19 100# Blazer/Platinum satin covers to
+  the shared 82442 entry (Blazer active, Platinum inactive), both A6
+  envelopes to the shared 700 entry (24# Wove active, 70# Lynx inactive),
+  `8.5x11-80-gloss` to 127440 (LetterR/SEF, active), and `env-10-60-lynx`
+  to 75180 (active; `env-10-window` stays linked inactive);
+* keep print preset fields (duplex/color/finishing/fiery options/preset)
+  identical across rows that share a catalog pcmid so brand does not change
+  print settings;
+* append replacement notes while preserving local keys, prices, CMP fields,
+  and print presets;
+* retire the unused Boise/Eagle/Astrobrights rows and the unprintable
+  `8.5x11-65-omnilux-cover` (delete unreferenced rows, archive rows still
+  referenced by saved data).
 
 Building a plan is read-only. Writes happen only through
 :func:`apply_curation_plan` (or :func:`curate_paper_stocks` when
@@ -42,21 +50,76 @@ BLAZER_COVER_NOTE = (
     "Carried Fiery catalog stock is 100# satin replacing 80#; "
     "price may need owner update."
 )
+COVER_100_BLAZER_NOTE = (
+    "Mapped to Fiery catalog 13x19_270gsm_Cover_100#_Satin_13x19 "
+    "(pcmid 82442, raw 257 gsm / 100# satin); Blazer and Platinum covers "
+    "share print settings."
+)
+COVER_100_PLATINUM_NOTE = (
+    "Mapped to Fiery catalog 13x19_270gsm_Cover_100#_Satin_13x19 "
+    "(pcmid 82442, shared with Blazer cover); kept inactive because Blazer "
+    "is the carried brand."
+)
+A6_24_NOTE = (
+    "Mapped to Fiery catalog Envelope_A6 (pcmid 700, generic 99 gsm, shared "
+    "with A6 70# Lynx); 24# Wove is the carried A6 stock."
+)
+A6_70_NOTE = (
+    "Mapped to Fiery catalog Envelope_A6 (pcmid 700, generic 99 gsm, shared "
+    "with A6 24# Wove); kept inactive because 24# Wove is carried."
+)
+ENV_10_LYNX_NOTE = (
+    "Mapped to Fiery catalog Envelope_#10 (pcmid 75180, generic 99 gsm, "
+    "shared with #10 window row); active carried #10 stock."
+)
+GLOSS_80_NOTE = (
+    "Mapped to Fiery catalog 8.5x11S_118gsm_Text_080#_Gloss "
+    "(pcmid 127440, LetterR/SEF)."
+)
 RETIRED_ARCHIVE_NOTE = (
     "Retired from the PaperStock catalog; kept inactive because saved data "
     "references it."
 )
 
-# Owner answers (dev-1, 2026-12-22). pcmid is the catalog entry to link; note
-# is the replacement note appended to local notes.
-APPROVED_CATALOG_MAPPINGS: dict[str, dict[str, str]] = {
-    "11x17-60-omnilux": {"pcmid": "73471", "note": OMNILUX_NOTE},
-    "13x19-60-omnilux": {"pcmid": "1017", "note": OMNILUX_NOTE},
-    "8.5x11-60-omnilux": {"pcmid": "127444", "note": OMNILUX_NOTE},
-    "12x18-80-blazer-cover": {"pcmid": "1009", "note": BLAZER_COVER_NOTE},
+# Owner answers (dev-1, 2026-12-22). pcmid is the catalog entry to link;
+# note is the replacement note appended to local notes; active is the
+# carried stock flag.
+APPROVED_CATALOG_MAPPINGS: dict[str, dict[str, str | bool]] = {
+    "11x17-60-omnilux": {"pcmid": "73471", "note": OMNILUX_NOTE, "active": True},
+    "13x19-60-omnilux": {"pcmid": "1017", "note": OMNILUX_NOTE, "active": True},
+    "8.5x11-60-omnilux": {"pcmid": "127444", "note": OMNILUX_NOTE, "active": True},
+    "12x18-80-blazer-cover": {
+        "pcmid": "1009",
+        "note": BLAZER_COVER_NOTE,
+        "active": True,
+    },
+    "13x19-100-blazer-cover": {
+        "pcmid": "82442",
+        "note": COVER_100_BLAZER_NOTE,
+        "active": True,
+    },
+    "13x19-100-platinum-silk-cover": {
+        "pcmid": "82442",
+        "note": COVER_100_PLATINUM_NOTE,
+        "active": False,
+    },
+    "env-a6-24-wove": {"pcmid": "700", "note": A6_24_NOTE, "active": True},
+    "env-a6-70-lynx": {"pcmid": "700", "note": A6_70_NOTE, "active": False},
+    "env-10-60-lynx": {
+        "pcmid": "75180",
+        "note": ENV_10_LYNX_NOTE,
+        "active": True,
+    },
+    "env-10-window": {"pcmid": "75180", "note": "", "active": False},
+    "8.5x11-80-gloss": {
+        "pcmid": "127440",
+        "note": GLOSS_80_NOTE,
+        "active": True,
+    },
 }
 
-# Unused Boise copy + 9 Eagle Premium colors + 2 Astrobrights colors.
+# Unused Boise copy + 9 Eagle Premium colors + 2 Astrobrights colors, plus
+# the unprintable 8.5x11 65# Omnilux cover.
 RETIRED_STOCK_KEYS: tuple[str, ...] = (
     "8.5x11-20-boise",
     "8.5x11-20-eagle-blue",
@@ -70,6 +133,19 @@ RETIRED_STOCK_KEYS: tuple[str, ...] = (
     "8.5x11-20-eagle-salmon",
     "8.5x11-astro-martian-green",
     "8.5x11-astro-solar-yellow",
+    "8.5x11-65-omnilux-cover",
+)
+
+# Print preset fields that must match across brand rows sharing one pcmid.
+PRINT_PRESET_FIELDS: tuple[str, ...] = (
+    "duplex",
+    "color_mode",
+    "finishing",
+    "fiery_options",
+    "extra_lpr_options",
+    "fiery_preset_id",
+    "printer_queue",
+    "hold",
 )
 
 
@@ -186,8 +262,12 @@ def _catalog_dimension_error(stock: PaperStock, entry: CatalogEntry) -> str | No
     return None
 
 
-def _mapping_is_current(stock: PaperStock, fields: dict, note_after: str) -> bool:
-    if not stock.active or (stock.notes or "").strip() != note_after:
+def _mapping_is_current(
+    stock: PaperStock, fields: dict, note_after: str, active: bool
+) -> bool:
+    if bool(stock.active) is not bool(active):
+        return False
+    if (stock.notes or "").strip() != note_after:
         return False
     for field, value in fields.items():
         if field == "fiery_synced_at":
@@ -195,6 +275,52 @@ def _mapping_is_current(stock: PaperStock, fields: dict, note_after: str) -> boo
         if getattr(stock, field) != value:
             return False
     return True
+
+
+def _preset_sync_plan(
+    stocks: list[PaperStock],
+    pcmids: dict[str, str],
+    active_flags: dict[str, bool],
+) -> list[dict]:
+    groups: dict[str, list[PaperStock]] = {}
+    for stock in stocks:
+        pcmid = pcmids.get(stock.key, "")
+        if pcmid:
+            groups.setdefault(pcmid, []).append(stock)
+    records: list[dict] = []
+    for pcmid in sorted(groups):
+        group = groups[pcmid]
+        if len(group) < 2:
+            continue
+        source = sorted(
+            group,
+            key=lambda item: (
+                not active_flags.get(item.key, bool(item.active)),
+                item.key,
+            ),
+        )[0]
+        source_values = {field: getattr(source, field) for field in PRINT_PRESET_FIELDS}
+        for target in sorted(
+            (item for item in group if item.pk != source.pk),
+            key=lambda item: item.key,
+        ):
+            changes = {}
+            for field in PRINT_PRESET_FIELDS:
+                current = getattr(target, field)
+                desired = source_values[field]
+                if current != desired:
+                    changes[field] = {"from": current, "to": desired}
+            if changes:
+                records.append(
+                    {
+                        "pcmid": pcmid,
+                        "source_key": source.key,
+                        "target_key": target.key,
+                        "target_pk": target.pk,
+                        "changes": changes,
+                    }
+                )
+    return records
 
 
 def build_curation_plan(
@@ -233,8 +359,9 @@ def build_curation_plan(
             errors.append(f"{stock_key!r}: {dimension_error}.")
             continue
         fields = catalog_entry_fields(entry, now=now)
-        note_after = append_note(stock.notes, spec["note"])
-        changed = not _mapping_is_current(stock, fields, note_after)
+        note_after = append_note(stock.notes, str(spec["note"]))
+        active_after = bool(spec["active"])
+        changed = not _mapping_is_current(stock, fields, note_after, active_after)
         collisions = [
             other.key for other in catalog_entry_collisions(pcmid, exclude_pk=stock.pk)
         ]
@@ -257,6 +384,7 @@ def build_curation_plan(
                 "sheet_width": str(fields["sheet_width"]),
                 "sheet_height": str(fields["sheet_height"]),
                 "active_before": bool(stock.active),
+                "active_after": active_after,
                 "pcmid_before": stock.fiery_pcmid or "",
                 "note_before": stock.notes or "",
                 "note_after": note_after,
@@ -265,6 +393,14 @@ def build_curation_plan(
             }
         )
         plan_entries[stock_key] = entry
+
+    stocks = list(PaperStock.objects.order_by("key"))
+    plan_pcmids = {stock.key: (stock.fiery_pcmid or "") for stock in stocks}
+    plan_active = {stock.key: bool(stock.active) for stock in stocks}
+    for record in mappings:
+        plan_pcmids[record["stock_key"]] = record["pcmid"]
+        plan_active[record["stock_key"]] = record["active_after"]
+    preset_sync = _preset_sync_plan(stocks, plan_pcmids, plan_active)
 
     retirements: list[dict] = []
     for stock_key in RETIRED_STOCK_KEYS:
@@ -294,6 +430,7 @@ def build_curation_plan(
     summary = {
         "mappings": len(mappings),
         "mapping_changes": sum(1 for item in mappings if item["changed"]),
+        "preset_syncs": len(preset_sync),
         "retired_delete": sum(1 for item in retirements if item["action"] == "delete"),
         "retired_archive": sum(
             1 for item in retirements if item["action"] == "archive"
@@ -305,10 +442,39 @@ def build_curation_plan(
         "generated_at": now.isoformat(),
         "summary": summary,
         "mappings": mappings,
+        "preset_sync": preset_sync,
         "retirements": retirements,
         "errors": errors,
         "_entries": plan_entries,
     }
+
+
+def _apply_shared_preset_sync() -> list[dict]:
+    stocks = list(PaperStock.objects.order_by("key"))
+    pcmids = {stock.key: (stock.fiery_pcmid or "") for stock in stocks}
+    active_flags = {stock.key: bool(stock.active) for stock in stocks}
+    records = _preset_sync_plan(stocks, pcmids, active_flags)
+    applied: list[dict] = []
+    for record in records:
+        source = PaperStock.objects.filter(key=record["source_key"]).first()
+        target = PaperStock.objects.filter(key=record["target_key"]).first()
+        if source is None or target is None:
+            continue
+        update_fields = []
+        for field in record["changes"]:
+            setattr(target, field, getattr(source, field))
+            update_fields.append(field)
+        update_fields.append("updated_at")
+        target.save(update_fields=update_fields)
+        applied.append(
+            {
+                "pcmid": record["pcmid"],
+                "source_key": record["source_key"],
+                "target_key": record["target_key"],
+                "fields": sorted(record["changes"]),
+            }
+        )
+    return applied
 
 
 def apply_curation_plan(plan: dict, *, now: datetime | None = None) -> dict:
@@ -328,16 +494,19 @@ def apply_curation_plan(plan: dict, *, now: datetime | None = None) -> dict:
             entry = plan_entries.get(stock_key)
             if stock is None or entry is None:
                 continue
+            spec = APPROVED_CATALOG_MAPPINGS[stock_key]
             fields = catalog_entry_fields(entry, now=now)
-            note_after = append_note(
-                stock.notes, APPROVED_CATALOG_MAPPINGS[stock_key]["note"]
-            )
-            if _mapping_is_current(stock, fields, note_after):
+            note_after = append_note(stock.notes, str(spec["note"]))
+            active_after = bool(spec["active"])
+            if _mapping_is_current(stock, fields, note_after, active_after):
                 continue
-            apply_catalog_entry(stock, entry, activate=True, save=False, now=now)
+            apply_catalog_entry(stock, entry, activate=False, save=False, now=now)
+            stock.active = active_after
             stock.notes = note_after
             stock.save()
             updated.append(stock_key)
+
+        preset_synced = _apply_shared_preset_sync()
 
         for record in plan.get("retirements", []):
             stock = PaperStock.objects.filter(key=record["key"]).first()
@@ -362,7 +531,12 @@ def apply_curation_plan(plan: dict, *, now: datetime | None = None) -> dict:
                 stock.delete()
                 deleted.append(key)
 
-    return {"updated": updated, "deleted": deleted, "archived": archived}
+    return {
+        "updated": updated,
+        "deleted": deleted,
+        "archived": archived,
+        "preset_synced": preset_synced,
+    }
 
 
 def curate_paper_stocks(
@@ -380,11 +554,13 @@ def curate_paper_stocks(
         "generated_at": plan["generated_at"],
         "summary": plan["summary"],
         "mappings": plan["mappings"],
+        "preset_sync": plan["preset_sync"],
         "retirements": plan["retirements"],
         "errors": plan["errors"],
         "updated": [],
         "deleted": [],
         "archived": [],
+        "preset_synced": [],
     }
     if dry_run:
         return result

@@ -121,9 +121,9 @@ def legacy_active_stocks(db, django_db_setup, django_db_blocker):
     with django_db_blocker.unblock():
         PaperStock.objects.filter(fiery_pcmid="").update(
             fiery_pcmid=Concat(Value("test-"), "key"),
-            active=True,
             needs_manual_mapping=False,
         )
+        PaperStock.objects.update(active=True)
 
 
 @pytest.fixture

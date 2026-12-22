@@ -32,7 +32,7 @@
       "cmp_item": "0C391725",
       "core": true,
       "carton": 5000,
-      "note": "Sterling."
+      "note": "Sterling. Mapped to Fiery catalog 8.5x11S_118gsm_Text_080#_Gloss (pcmid 127440, LetterR/SEF)."
     },
     {
       "key": "13x19-80-blazer-text",
@@ -65,7 +65,7 @@
       "cmp_item": "0C279496",
       "core": true,
       "carton": 500,
-      "note": ""
+      "note": "Mapped to Fiery catalog 13x19_270gsm_Cover_100#_Satin_13x19 (pcmid 82442, raw 257 gsm / 100# satin); Blazer and Platinum covers share print settings."
     },
     {
       "key": "env-a9-24-wove",
@@ -98,7 +98,7 @@
       "cmp_item": "6LWELS650",
       "core": true,
       "carton": 1000,
-      "note": ""
+      "note": "Mapped to Fiery catalog Envelope_A6 (pcmid 700, generic 99 gsm, shared with A6 24# Wove); kept inactive because 24# Wove is carried."
     },
     {
       "key": "env-a6-24-wove",
@@ -109,7 +109,7 @@
       "cmp_item": "6LEWW650M",
       "core": false,
       "carton": null,
-      "note": "Substitute for the 70# Lynx."
+      "note": "Substitute for the 70# Lynx. Mapped to Fiery catalog Envelope_A6 (pcmid 700, generic 99 gsm, shared with A6 70# Lynx); 24# Wove is the carried A6 stock."
     },
     {
       "key": "env-10-60-lynx",
@@ -120,7 +120,7 @@
       "cmp_item": "6LWELS325",
       "core": false,
       "carton": null,
-      "note": ""
+      "note": "Mapped to Fiery catalog Envelope_#10 (pcmid 75180, generic 99 gsm, shared with #10 window row); active carried #10 stock."
     },
     {
       "key": "env-10-window",
@@ -167,17 +167,6 @@
       "note": "Was tray 3. Carried Fiery catalog stock is 100# satin replacing 80#; price may need owner update."
     },
     {
-      "key": "8.5x11-65-omnilux-cover",
-      "name": "8.5\u00d711 65# White Omnilux Cover",
-      "size": "8.5x11",
-      "kind": "sheet",
-      "price_per_m": "37.01",
-      "cmp_item": "1P232919",
-      "core": false,
-      "carton": null,
-      "note": ""
-    },
-    {
       "key": "13x19-100-platinum-silk-cover",
       "name": "13\u00d719 100# Platinum Digital Silk Cover",
       "size": "13x19",
@@ -186,7 +175,7 @@
       "cmp_item": "0L166314",
       "core": false,
       "carton": null,
-      "note": ""
+      "note": "Mapped to Fiery catalog 13x19_270gsm_Cover_100#_Satin_13x19 (pcmid 82442, shared with Blazer cover); kept inactive because Blazer is the carried brand."
     },
     {
       "key": "13x19-130-finch-cover",

@@ -428,6 +428,11 @@ def test_sync_links_refreshes_and_coverage_reports_unmapped(fiery_catalog):
         needs_manual_mapping=True,
     )
     target.refresh_from_db()
+    unmatched = PaperStock.objects.get(key="13x19-100-platinum-silk-cover")
+    unmatched.fiery_pcmid = ""
+    unmatched.active = False
+    unmatched.needs_manual_mapping = True
+    unmatched.save(update_fields=["fiery_pcmid", "active", "needs_manual_mapping"])
     result = sync_paper_catalog(catalog=fiery_catalog)
     assert "13x19-80-blazer-text" in result["updated"]
     target.refresh_from_db()
@@ -436,7 +441,7 @@ def test_sync_links_refreshes_and_coverage_reports_unmapped(fiery_catalog):
     assert target.active is True
     assert target.needs_manual_mapping is False
     # Unmatched local stocks stay inactive and marked for manual mapping.
-    unmatched = PaperStock.objects.get(key="8.5x11-65-omnilux-cover")
+    unmatched.refresh_from_db()
     assert unmatched.active is False
     assert unmatched.fiery_pcmid == ""
     assert unmatched.needs_manual_mapping is True
@@ -464,7 +469,7 @@ def test_sync_links_refreshes_and_coverage_reports_unmapped(fiery_catalog):
     assert manual.sheet_height == Decimal("792.000")
 
     coverage = catalog_coverage()
-    assert coverage["total"] == 18
+    assert coverage["total"] == 17
     assert coverage["active_unmapped_count"] == 0
     assert coverage["mapped_count"] == sum(
         1 for row in PaperStock.objects.all() if row.fiery_pcmid
@@ -523,7 +528,15 @@ def test_jobspec_and_send_refuse_unmapped_stock_and_map_catalog_media():
     profile = _profile_for_sheet(
         "Send refusal Profile", Decimal("936"), Decimal("1368")
     )
-    unmapped = PaperStock.objects.get(key="13x19-100-blazer-cover")
+    unmapped = PaperStock.objects.create(
+        key="test-unmapped-send-stock",
+        name="Unmapped send test",
+        kind=PaperStock.Kind.SHEET,
+        active=False,
+        needs_manual_mapping=True,
+        sheet_width=Decimal("936"),
+        sheet_height=Decimal("1368"),
+    )
     assert unmapped.fiery_pcmid == ""
     with pytest.raises(JobSpecError, match="pcmid"):
         resolve_option_job_spec(cutter_profile=profile, paper_stock=unmapped)

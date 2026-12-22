@@ -91,7 +91,7 @@ def test_every_rate_sheet_key_resolves_to_paper_stock_with_matching_price():
 
     rate_sheet = load_rate_sheet()
     rows = {row.key: row for row in active_stocks()}
-    assert len(rate_sheet) == 18
+    assert len(rate_sheet) == 17
     for item in rate_sheet:
         assert item["key"] in rows
         row = rows[item["key"]]

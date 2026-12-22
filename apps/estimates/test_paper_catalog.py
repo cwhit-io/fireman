@@ -237,7 +237,7 @@ def test_shadow_matching_reports_matches_ambiguity_and_possible_candidates():
     catalog = _sample_catalog()
     report = build_match_report(list(PaperStock.objects.order_by("key")), catalog)
     summary = report["summary"]
-    assert summary["paper_stocks"] == 18
+    assert summary["paper_stocks"] == 17
     assert summary["catalog_entries"] == len(catalog)
     assert summary["matched_pairs"] == 6
 
@@ -286,6 +286,7 @@ def test_shadow_matching_reports_matches_ambiguity_and_possible_candidates():
     assert "8.5x11-20-eagle-canary" not in unmatched
     assert "8.5x11-astro-martian-green" not in unmatched
     assert "8.5x11-astro-solar-yellow" not in unmatched
+    assert "8.5x11-65-omnilux-cover" not in unmatched
 
     unmatched_catalog = {
         item["catalog_id"]: item for item in report["unmatched_catalog"]
