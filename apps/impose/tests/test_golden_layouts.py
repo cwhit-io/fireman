@@ -1,4 +1,4 @@
-"""Golden geometry parity for all 17 live-shaped templates (Stage 2b)."""
+"""Golden geometry parity for all 17 live-shaped templates."""
 
 import json
 from decimal import Decimal
@@ -24,7 +24,7 @@ def _golden_entries():
 
 
 @pytest.mark.parametrize("entry", _golden_entries(), ids=lambda e: e["name"])
-def test_golden_template_geometry_matches_pre_drop_layout(entry):
+def test_golden_template_geometry_matches_ground_truth_layout(entry):
     profile_data = entry["cutter_profile"]
     sheet, _ = Size.objects.get_or_create(
         width=Decimal(str(profile_data["sheet_width"])),
@@ -84,7 +84,7 @@ def test_golden_template_geometry_matches_pre_drop_layout(entry):
     mismatches = _golden_mismatches(spec.geometry, entry["resolved_geometry"])
     assert mismatches == []
 
-    # Geometry must also agree with the pre-drop legacy layout math.
+    # Geometry must also agree with the golden layout summary.
     legacy = entry["legacy_layout"]
     for key in (
         "sheet_width",

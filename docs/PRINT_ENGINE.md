@@ -596,7 +596,10 @@ validation remains 1–250 with barcode value = task/job number.
 It reads the `.Am646` records (skipping empty slots), optionally cross-checks
 them against the CSV export, matches existing `CutterProfile` rows by numeric
 `duplo_code`/job number, and creates/updates profiles while preserving template
-pairing FKs, existing names, notes, barcode placement and active state. The
+pairing FKs, existing names, notes, barcode placement, print-barcode flag,
+active state and any existing non-zero artwork bleed. When an existing profile
+has bleed, the importer rebases decoded margins/gutters around it so trim lines
+stay exact (bleed is not encoded in the binary/CSV). The
 binary record's job name is preserved in `duplo_settings.job_name` so export
 stays byte-exact even when an existing profile keeps its old name. Geometry
 fields, 0.1 mm line arrays, slot modules/tools/patterns, machine flags, marks
@@ -657,9 +660,10 @@ the press/cutter:
 
 Never auto-send generated files to the cutter/PC Controller; there is no
 hardware/network path in this code. Barcode placement and the cutter's
-`Read Barcode` setting are not encoded in `.Jm646`; bleed is also not encoded
-and is reconstructed as 0 with trim positions/margins/gutters reconstructed in
-points (exact 0.1 mm lines live in `duplo_settings`). Non-default
+`Read Barcode` setting are not encoded in `.Jm646`; bleed is also not encoded,
+so new imported profiles use bleed=0 while existing profiles keep their
+non-zero bleed with trim positions/margins/gutters reconstructed in points
+(exact 0.1 mm lines live in `duplo_settings`). Non-default
 Fold Type/Fold1–3, Side Blow Fan, REG. Mark/Spec, Cut26–30 and Slot4 X/Y are
 not encodable until confirmed. The duplicate sheet-length words are written
 equal to sheet length for compatibility; their purpose remains unresolved.
