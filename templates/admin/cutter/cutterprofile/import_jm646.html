@@ -3,9 +3,9 @@
 
 {% block breadcrumbs %}
   <div class="breadcrumbs">
-    <a href="{% url 'admin:index' %}">{% translate 'Home' %}</a>
-    &rsaquo; <a href="{% url 'admin:app_list' app_label='cutter' %}">Cutter Profiles</a>
-    &rsaquo; <a href="{% url 'admin:cutter_cutterprofile_changelist' %}">Cutter Profiles</a>
+    <a href="{% url 'admin:index' %}">{% translate 'Dashboard' %}</a>
+    &rsaquo; <a href="{% url 'admin:app_list' app_label='cutter' %}">Setup</a>
+    &rsaquo; <a href="{% url 'admin:cutter_cutterprofile_changelist' %}">Cutter profiles</a>
     &rsaquo; Upload .Jm646/.Am646
   </div>
 {% endblock %}

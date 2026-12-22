@@ -229,6 +229,16 @@ h1, h2, h3, .btn, .badge, .navbar, .desk-stat-n, .desk-head h1 {
   font-weight: 700;
 }
 
+.desk-group-title {
+  margin: 0;
+  padding: 0.7rem 1.1rem 0;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--color-base-content) 42%, transparent);
+}
+
 .desk-panel header a {
   font-size: 0.8rem;
   color: var(--color-primary);

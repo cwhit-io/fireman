@@ -3,7 +3,7 @@
 from django.db.models import Count
 from django.http import Http404, HttpResponseRedirect
 from django.template.response import TemplateResponse
-from django.urls import reverse
+from django.urls import NoReverseMatch, reverse
 from django_daisy.admin import DaisyAdminSite
 
 # Statuses worth a number on the desk. The query string filters the changelist.
@@ -54,20 +54,21 @@ _SHORTCUTS = (
     ("core.view_user", "admin:core_user_changelist", "People", "Who can sign in"),
 )
 
-# Sidebar navigation (owner request): Products keeps the top spot, then the
-# Tools, Jobs, and Settings groups; anything not listed stays under Technical
-# in its usual order. Items are (app_label, object_name); object_name None
-# means the whole app stays together (Brand keeps its three screens). Labels
-# come from _MODEL_LABELS, icons from _SIDEBAR_ICONS (else the app label — see
-# templates/admin/parts/_icon.html).
-_SIDEBAR_TOP = (("impose", "Product"),)
+# Sidebar navigation (owner approved): five groups, Catalog first. Items are
+# (app_label, object_name); object_name None means the whole app stays
+# together (Brand keeps its three screens). Labels come from _MODEL_LABELS,
+# icons from _SIDEBAR_ICONS (else the app label — see
+# templates/admin/parts/_icon.html). Models Django/Daisy hides from the app
+# list (LogEntry) are added back for accounts that can view them; any model
+# that is still unlisted falls under the named "Other" group rather than
+# silently disappearing.
 _SIDEBAR_GROUPS = (
     (
-        "Tools",
+        "Catalog",
         (
-            ("brand_assets", None),
-            ("estimates", "Estimate"),
-            ("core", "ShortLink"),
+            ("impose", "Product"),
+            ("impose", "ProductCategory"),
+            ("estimates", "PaperStock"),
         ),
     ),
     (
@@ -75,29 +76,65 @@ _SIDEBAR_GROUPS = (
         (
             ("jobs", "PrintJob"),
             ("mailmerge", "MailMergeJob"),
+            ("tracking", "PrintLog"),
         ),
     ),
     (
-        "Settings",
+        "Tools",
         (
-            ("mailmerge", "AddressBlockConfig"),
-            ("impose", "ProductCategory"),
-            ("estimates", "PaperStock"),
+            ("estimates", "Estimate"),
+            ("brand_assets", None),
+            ("core", "ShortLink"),
+        ),
+    ),
+    (
+        "Setup",
+        (
             ("cutter", "CutterProfile"),
+            ("mailmerge", "AddressBlockConfig"),
+        ),
+    ),
+    (
+        "Admin",
+        (
+            ("core", "User"),
+            ("tracking", "CostRate"),
+            ("core", "AskEmberConversation"),
+            ("admin", "LogEntry"),
+            ("auth", "Group"),
         ),
     ),
 )
-_SIDEBAR_REST_TITLE = "Technical"
+_SIDEBAR_FALLBACK_TITLE = "Other"
 
 # Display relabels that must not touch model Meta (no migrations).
 _MODEL_LABELS = {
+    ("impose", "Product"): "Products",
     ("impose", "ProductCategory"): "Categories",
-    ("core", "ShortLink"): "Short Links",
-    ("jobs", "PrintJob"): "Print",
-    ("mailmerge", "MailMergeJob"): "Mail Merge",
+    ("estimates", "PaperStock"): "Paper stocks",
+    ("jobs", "PrintJob"): "Print jobs",
+    ("mailmerge", "MailMergeJob"): "Mail merge",
+    ("tracking", "PrintLog"): "Print log",
+    ("estimates", "Estimate"): "Estimates",
+    ("core", "ShortLink"): "Short links",
+    ("cutter", "CutterProfile"): "Cutter profiles",
+    ("mailmerge", "AddressBlockConfig"): "Address block config",
+    ("core", "User"): "People",
+    ("tracking", "CostRate"): "Cost rates",
+    ("core", "AskEmberConversation"): "Ask Ember",
+    ("admin", "LogEntry"): "Log entries",
 }
 _APP_LABELS = {
     "impose": "Products",
+    "jobs": "Print jobs",
+    "mailmerge": "Mail merge",
+    "brand_assets": "Brand",
+    "core": "People",
+    "estimates": "Estimates",
+    "cutter": "Cutter profiles",
+    "tracking": "Tracking",
+    "auth": "Groups",
+    "admin": "Admin",
 }
 
 # Sidebar icons that are not named after an app label.
@@ -108,6 +145,44 @@ _SIDEBAR_ICONS = {
     ("impose", "ProductCategory"): "tag",
     ("estimates", "PaperStock"): "layers",
 }
+
+
+def model_label(app_label, object_name, fallback=None):
+    """Display label for one model screen, for sidebar/breadcrumbs."""
+    label = _MODEL_LABELS.get((app_label, object_name))
+    return label or fallback or object_name
+
+
+def app_label_display(app_label, fallback=None):
+    """Display label for an app, for app indexes and breadcrumbs."""
+    return _APP_LABELS.get(app_label) or fallback or app_label
+
+
+def model_group(app_label, object_name):
+    """The sidebar group that owns a model screen."""
+    for title, items in _SIDEBAR_GROUPS:
+        for item_app, item_model in items:
+            if item_model is None:
+                if item_app == app_label:
+                    return title
+            elif (item_app, item_model) == (app_label, object_name):
+                return title
+    return _SIDEBAR_FALLBACK_TITLE
+
+
+def _sidebar_step(app_label, object_name):
+    """Position of a model in the global sidebar order (stable for ties)."""
+    step = 0
+    for _, items in _SIDEBAR_GROUPS:
+        for item_app, item_model in items:
+            if item_model is None:
+                if item_app == app_label:
+                    return step
+            elif (item_app, item_model) == (app_label, object_name):
+                return step
+            step += 1
+    return 1000
+
 
 # Retired admin screens (ImpositionTemplate, Size, and PrinterProfile models
 # are dropped; lane G complete). Bookmarked URLs and older {% url %}
@@ -225,13 +300,112 @@ class EmberAdminSite(DaisyAdminSite):
 
         return view
 
-    # ── Sidebar grouping: Tools / Jobs / Settings ───────────────────────────
+    # ── Sidebar grouping: Catalog / Jobs / Tools / Setup / Admin ────────────
+
+    def _supplement_hidden_models(self, request, app_list, app_label=None):
+        """Add registered screens Django/Daisy hides via empty get_model_perms.
+
+        LogEntry is the current case: Django's log admin returns no perms so it
+        stays out of the default app list. We still show it when the account
+        can view it, so nothing registered is silently hidden.
+        """
+        apps_by_label = {app["app_label"]: app for app in app_list}
+        present = {
+            (app["app_label"], model["object_name"])
+            for app in app_list
+            for model in app["models"]
+        }
+        result = list(app_list)
+        for model, model_admin in self._registry.items():
+            opts = model._meta
+            if app_label is not None and opts.app_label != app_label:
+                continue
+            key = (opts.app_label, opts.object_name)
+            if key in present:
+                continue
+            if not model_admin.has_module_permission(request):
+                continue
+            perms = model_admin.get_model_perms(request)
+            if True not in perms.values():
+                perms = {
+                    "add": model_admin.has_add_permission(request),
+                    "change": model_admin.has_change_permission(request),
+                    "delete": model_admin.has_delete_permission(request),
+                    "view": model_admin.has_view_permission(request),
+                }
+            if True not in perms.values():
+                continue
+
+            info = f"{opts.app_label}_{opts.model_name}"
+            admin_url = None
+            add_url = None
+            if perms.get("change") or perms.get("view"):
+                try:
+                    admin_url = reverse(f"admin:{info}_changelist")
+                except NoReverseMatch:
+                    pass
+            if perms.get("add"):
+                try:
+                    add_url = reverse(f"admin:{info}_add")
+                except NoReverseMatch:
+                    pass
+            model_dict = {
+                "model": model,
+                "name": opts.verbose_name_plural.capitalize(),
+                "object_name": opts.object_name,
+                "perms": perms,
+                "admin_url": admin_url,
+                "add_url": add_url,
+                "view_only": not perms.get("change"),
+            }
+            app = apps_by_label.get(opts.app_label)
+            if app is None:
+                app = {
+                    "name": opts.app_config.verbose_name,
+                    "app_label": opts.app_label,
+                    "app_url": reverse(
+                        "admin:app_list", kwargs={"app_label": opts.app_label}
+                    ),
+                    "has_module_perms": True,
+                    "models": [],
+                }
+                apps_by_label[opts.app_label] = app
+                result.append(app)
+            else:
+                app = {**app, "models": list(app["models"])}
+                apps_by_label[opts.app_label] = app
+                for position, existing in enumerate(result):
+                    if existing.get("app_label") == opts.app_label:
+                        result[position] = app
+                        break
+            app["models"].append(model_dict)
+            present.add(key)
+        return result
 
     def get_app_list(self, request, app_label=None):
-        app_list = super().get_app_list(request, app_label)
+        app_list = self._supplement_hidden_models(
+            request, super().get_app_list(request, app_label), app_label
+        )
         if app_label is not None:
-            # App index pages keep the real app, with relabelled models.
-            return [self._relabel_app(app, relabel_models=True) for app in app_list]
+            # App index pages keep the real app, with relabelled models
+            # ordered by their place in the new sidebar groups.
+            result = []
+            for app in app_list:
+                app = self._relabel_app(app, relabel_models=True)
+                models = [
+                    {
+                        **model,
+                        "group": model_group(app["app_label"], model["object_name"]),
+                    }
+                    for model in app["models"]
+                ]
+                models.sort(
+                    key=lambda model: _sidebar_step(
+                        app["app_label"], model["object_name"]
+                    )
+                )
+                result.append({**app, "models": models})
+            return result
 
         # The sidebar rebuilds the permission-filtered list into the shop's
         # groups, so access rules still decide what appears and empty groups
@@ -248,15 +422,17 @@ class EmberAdminSite(DaisyAdminSite):
             model = models_by_key.get(key)
             if model is None:
                 return None
-            app_label, _ = key
+            app_label, object_name = key
             model = self._relabel_model(key, model)
+            group = model_group(app_label, object_name)
             return {
                 "name": model["name"],
                 "app_label": app_label,
                 "app_url": "",
                 "divider_title": divider,
                 "icon": _SIDEBAR_ICONS.get(key, app_label),
-                "models": [{**model, "app_label": app_label}],
+                "group": group,
+                "models": [{**model, "app_label": app_label, "group": group}],
             }
 
         def app_entry(app_label, divider=None, exclude=frozenset()):
@@ -272,7 +448,23 @@ class EmberAdminSite(DaisyAdminSite):
             if not models:
                 return None
             app = self._relabel_app({**app, "models": models}, relabel_models=True)
-            return {**app, "divider_title": divider, "icon": app_label}
+            models = [
+                {
+                    **model,
+                    "app_label": app_label,
+                    "group": model_group(app_label, model["object_name"]),
+                }
+                for model in app["models"]
+            ]
+            models.sort(
+                key=lambda model: _sidebar_step(app_label, model["object_name"])
+            )
+            return {
+                **app,
+                "divider_title": divider,
+                "icon": app_label,
+                "models": models,
+            }
 
         entries = []
         placed = set()
@@ -283,9 +475,6 @@ class EmberAdminSite(DaisyAdminSite):
             entries.append(entry)
             placed.update(keys)
             return True
-
-        for key in _SIDEBAR_TOP:
-            add(link_entry(key), {key})
 
         for title, items in _SIDEBAR_GROUPS:
             divider = title
@@ -304,11 +493,22 @@ class EmberAdminSite(DaisyAdminSite):
                     # Only the first rendered item carries the section header.
                     divider = None
 
-        rest_divider = _SIDEBAR_REST_TITLE
+        rest_divider = _SIDEBAR_FALLBACK_TITLE
         for app in app_list:
-            entry = app_entry(app["app_label"], divider=rest_divider, exclude=placed)
-            if add(entry, set()):
-                rest_divider = None
+            app_label = app["app_label"]
+            leftover = [
+                (app_label, model["object_name"])
+                for model in app["models"]
+                if (app_label, model["object_name"]) not in placed
+            ]
+            if len(leftover) == 1:
+                key = leftover[0]
+                if add(link_entry(key, divider=rest_divider), {key}):
+                    rest_divider = None
+            elif leftover:
+                entry = app_entry(app_label, divider=rest_divider, exclude=placed)
+                if add(entry, set()):
+                    rest_divider = None
         return entries
 
     @staticmethod
@@ -338,37 +538,25 @@ class EmberAdminSite(DaisyAdminSite):
         return super().index(request, extra)
 
     def app_index(self, request, app_label, extra_context=None):
-        """Render an app index, including the hidden LogEntry app breadcrumb."""
-        from django.contrib.admin.models import LogEntry
-
+        """Render an app index, grouped/ordered like the sidebar."""
         app_list = self.get_app_list(request, app_label)
-        if not app_list and app_label == "admin":
-            model_admin = self._registry.get(LogEntry)
-            if model_admin is not None and model_admin.has_view_permission(request):
-                opts = LogEntry._meta
-                app_list = [
-                    {
-                        "name": opts.app_config.verbose_name,
-                        "app_label": app_label,
-                        "app_url": reverse(
-                            "admin:app_list", kwargs={"app_label": app_label}
-                        ),
-                        "models": [
-                            {
-                                "name": "Log entries",
-                                "object_name": opts.object_name,
-                                "admin_url": reverse("admin:admin_logentry_changelist"),
-                                "add_url": None,
-                            }
-                        ],
-                    }
-                ]
         if not app_list:
             raise Http404("App not found")
+        # Consecutive models in the same sidebar group become one section on
+        # the app index page, so an app that spans groups still mirrors them.
+        grouped_apps = []
+        for app in app_list:
+            groups = []
+            for model in app["models"]:
+                title = model.get("group", _SIDEBAR_FALLBACK_TITLE)
+                if not groups or groups[-1]["name"] != title:
+                    groups.append({"name": title, "models": []})
+                groups[-1]["models"].append(model)
+            grouped_apps.append({**app, "model_groups": groups})
         context = {
             **self.each_context(request),
-            "title": app_list[0]["name"],
-            "app_list": app_list,
+            "title": grouped_apps[0]["name"],
+            "app_list": grouped_apps,
             **(extra_context or {}),
         }
         request.current_app = self.name
