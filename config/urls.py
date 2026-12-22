@@ -32,9 +32,12 @@ from core.views import (
 )
 
 
-def _legacy_admin_redirect(request, target):
+def _legacy_admin_redirect(request, target, add_target=None):
     """Send retired CutterProgram/RoutingPreset/PrintSize admin URLs to the new screens."""
-    url = reverse(target)
+    if add_target and request.path.rstrip("/").endswith("/add"):
+        url = reverse(add_target)
+    else:
+        url = reverse(target)
     query = request.META.get("QUERY_STRING")
     if query:
         url = f"{url}?{query}"
@@ -45,17 +48,26 @@ urlpatterns = [
     re_path(
         r"^admin/impose/printsize(?:/.*)?$",
         _legacy_admin_redirect,
-        {"target": "admin:impose_size_changelist"},
+        {
+            "target": "admin:impose_size_changelist",
+            "add_target": "admin:impose_size_add",
+        },
     ),
     re_path(
         r"^admin/cutter/cutterprogram(?:/.*)?$",
         _legacy_admin_redirect,
-        {"target": "admin:cutter_cutterprofile_changelist"},
+        {
+            "target": "admin:cutter_cutterprofile_changelist",
+            "add_target": "admin:cutter_cutterprofile_add",
+        },
     ),
     re_path(
         r"^admin/routing/routingpreset(?:/.*)?$",
         _legacy_admin_redirect,
-        {"target": "admin:routing_printerprofile_changelist"},
+        {
+            "target": "admin:routing_printerprofile_changelist",
+            "add_target": "admin:routing_printerprofile_add",
+        },
     ),
     path("admin/", admin.site.urls),
     path("api/", api.urls),

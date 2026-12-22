@@ -60,6 +60,7 @@ class RecentPrintJobInline(admin.TabularInline):
 
     model = PrintJob
     fk_name = "imposition_template"
+    template = "admin/impose/impositiontemplate/recent_jobs_inline.html"
     fields = ["job_link", "colored_status", "created_at"]
     readonly_fields = ["job_link", "colored_status", "created_at"]
     extra = 0
@@ -123,8 +124,6 @@ class SizeAdmin(ImportExportAdminMixin, admin.ModelAdmin):
         "name",
         "category",
         "size_type",
-        "width",
-        "height",
         "label_column",
         "published_status",
         "thumbnail_preview",
@@ -149,10 +148,24 @@ class SizeAdmin(ImportExportAdminMixin, admin.ModelAdmin):
                     "size_type",
                     ("width", "height"),
                     "is_published",
-                ]
+                ],
+                "description": (
+                    "Sizes are shared geometry for press sheets and finished cut "
+                    "sizes. CutterProfile sheet/cut fields and PaperStock sheet_size "
+                    "point here; presentation metadata lives in the fields below."
+                ),
             },
         ),
-        ("Design Resources", {"fields": ["thumbnail", "canva_template_url"]}),
+        (
+            "Design resources",
+            {
+                "fields": ["thumbnail", "canva_template_url"],
+                "description": (
+                    "Optional thumbnail and Canva link shown on the public "
+                    "Templates page when this size is published."
+                ),
+            },
+        ),
         (
             "Usage",
             {"fields": ["usage_column"]},
@@ -204,6 +217,8 @@ class SizeAdmin(ImportExportAdminMixin, admin.ModelAdmin):
         return custom + super().get_urls()
 
     def thumbnail_view(self, request, pk):
+        if not self.has_view_permission(request):
+            raise PermissionDenied
         obj = get_object_or_404(Size, pk=pk)
         if not obj.thumbnail:
             raise Http404("Thumbnail not found.")
@@ -396,10 +411,11 @@ class ImpositionTemplateAdmin(admin.ModelAdmin):
                 "description": (
                     "Geometry (sheet, cut, bleed, margins, gutters, grid, "
                     "barcode) comes from the paired <strong>CutterProfile</strong>. "
-                    "Media and print settings come from the "
-                    "<strong>PrinterProfile</strong> and its <strong>PaperStock</strong>. "
-                    "The optional default paper stock must match the cutter "
-                    "sheet size."
+                    "Print settings come from the paired "
+                    "<strong>PrinterProfile</strong>, whose media identity lives on "
+                    "its linked <strong>PaperStock</strong>. The optional default "
+                    "paper stock overrides the job default and must match the "
+                    "cutter sheet size."
                 ),
             },
         ),
@@ -457,6 +473,8 @@ class ImpositionTemplateAdmin(admin.ModelAdmin):
         """Return JSON with the SVG preview, layout metrics and warnings."""
         from .preview import build_template_preview_payload
 
+        if not self.has_view_permission(request):
+            raise PermissionDenied
         values = request.POST if request.method == "POST" else request.GET
         return JsonResponse(build_template_preview_payload(values))
 

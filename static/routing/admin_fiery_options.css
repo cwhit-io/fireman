@@ -1,4 +1,4 @@
-/* ── Fiery options widget — Django admin ──────────────────────────────────── */
+/* ── Fiery options widget — Ember admin ───────────────────────────────────── */
 
 .fiery-opts-widget {
   margin-top: 6px;
@@ -7,9 +7,10 @@
 /* Section container */
 .fiery-section {
   margin-bottom: 6px;
-  border: 1px solid var(--border-color, #ccc);
-  border-radius: 4px;
+  border: 1px solid var(--color-base-300, #ccc);
+  border-radius: 0.6rem;
   overflow: hidden;
+  background: var(--color-base-100, #fff);
 }
 
 /* Section header */
@@ -19,7 +20,8 @@
   gap: 8px;
   padding: 8px 12px;
   cursor: pointer;
-  background: var(--darkened-bg, #f8f8f8);
+  background: color-mix(in srgb, var(--color-base-200, #f8f8f8) 85%, transparent);
+  color: var(--color-base-content, #2b1d14);
   font-weight: 600;
   font-size: 13px;
   list-style: none;
@@ -37,7 +39,7 @@
   font-size: 9px;
   transition: transform 0.15s ease;
   display: inline-block;
-  color: var(--body-quiet-color, #888);
+  color: color-mix(in srgb, var(--color-base-content, #888) 55%, transparent);
 }
 
 details[open] > .fiery-section-title::before {
@@ -45,7 +47,7 @@ details[open] > .fiery-section-title::before {
 }
 
 .fiery-section-title:hover {
-  background: var(--selected-row, #eff3f8);
+  background: color-mix(in srgb, var(--color-primary, #b84a1a) 8%, var(--color-base-200, #f8f8f8));
 }
 
 /* Options grid */
@@ -54,7 +56,7 @@ details[open] > .fiery-section-title::before {
   grid-template-columns: repeat(4, 1fr);
   gap: 8px 14px;
   padding: 12px 14px;
-  background: var(--body-bg, #fff);
+  background: var(--color-base-100, #fff);
 }
 
 @media (max-width: 1400px) {
@@ -80,12 +82,13 @@ details[open] > .fiery-section-title::before {
   display: flex;
   flex-direction: column;
   gap: 3px;
+  min-width: 0;
 }
 
 .fiery-field-group label {
   font-size: 11px;
   font-weight: 600;
-  color: var(--body-quiet-color, #666);
+  color: color-mix(in srgb, var(--color-base-content, #666) 65%, transparent);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -95,21 +98,22 @@ details[open] > .fiery-section-title::before {
   width: 100%;
   padding: 4px 6px;
   font-size: 12px;
-  border: 1px solid var(--border-color, #ccc);
-  border-radius: 3px;
-  background: var(--body-bg, #fff);
-  color: var(--body-fg, #333);
+  border: 1px solid var(--color-base-300, #ccc);
+  border-radius: 0.35rem;
+  background: var(--color-base-100, #fff);
+  color: var(--color-base-content, #333);
   line-height: 1.4;
 }
 
 .fiery-field-group select:focus {
   outline: none;
-  border-color: var(--primary, #447e9b);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary, #447e9b) 20%, transparent);
+  border-color: var(--color-primary, #447e9b);
+  box-shadow: 0 0 0 2px
+    color-mix(in srgb, var(--color-primary, #447e9b) 20%, transparent);
 }
 
 /* Highlight selects that have a non-default value */
 .fiery-field-group select:not([value=""]):has(option[value=""]:not(:checked)) {
-  border-color: var(--primary, #447e9b);
-  background: color-mix(in srgb, var(--primary, #447e9b) 8%, var(--body-bg, #fff));
+  border-color: var(--color-primary, #447e9b);
+  background: color-mix(in srgb, var(--color-primary, #447e9b) 8%, var(--color-base-100, #fff));
 }

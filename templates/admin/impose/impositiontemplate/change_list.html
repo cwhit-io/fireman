@@ -4,58 +4,21 @@
 {% block object-tools-items %}
 
   {# ── Export All button ── #}
-  <li>
-    <a href="?export_all_json=1"
-       class="button"
-       style="background:#417690;color:#fff;border:none;padding:6px 12px;border-radius:4px;cursor:pointer;font-size:13px;text-decoration:none;">
-      ↓ Export All JSON
-    </a>
-  </li>
+  <a href="?export_all_json=1" class="btn btn-sm btn-secondary">
+    ↓ Export All JSON
+  </a>
 
   {# ── Import JSON panel (toggle) ── #}
-  <li>
-    <button type="button"
-            onclick="document.getElementById('admin-import-panel').style.display =
-                     document.getElementById('admin-import-panel').style.display === 'none' ? 'block' : 'none';"
-            class="button"
-            style="background:#417690;color:#fff;border:none;padding:6px 12px;border-radius:4px;cursor:pointer;font-size:13px;">
-      ↑ Import JSON
-    </button>
-  </li>
+  <button type="button" class="btn btn-sm btn-secondary"
+          data-toggle-import aria-controls="admin-import-panel"
+          aria-expanded="false">
+    ↑ Import JSON
+  </button>
 
   {{ block.super }}
 {% endblock %}
 
 {% block content %}
-  {# ── Import panel (hidden by default) ── #}
-  <div id="admin-import-panel"
-       style="display:none;background:#f8f8f8;border:1px solid #ddd;border-radius:4px;padding:16px;margin-bottom:16px;">
-    <h3 style="margin-top:0;">Import Imposition Templates from JSON</h3>
-    <form method="post" enctype="multipart/form-data" action="" onsubmit="document.getElementById('import-loading').style.display='block';">
-      {% csrf_token %}
-      <input type="hidden" name="import_json" value="1">
-      <div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:16px;">
-        <div>
-          <label for="import_file" style="display:block;font-weight:bold;margin-bottom:4px;">
-            JSON file <span style="color:#ba2121;">*</span>
-          </label>
-          <input id="import_file" name="import_file" type="file" accept=".json,application/json" required>
-        </div>
-        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
-          <input type="checkbox" name="overwrite_import">
-          <span>Overwrite existing templates with the same name</span>
-        </label>
-        <button type="submit"
-                class="default button"
-                style="padding:6px 16px;">
-          Import
-        </button>
-      </div>
-      <div style="margin-top:10px;">
-        <progress class="progress progress-primary w-full" id="import-loading" style="display:none;"></progress>
-      </div>
-    </form>
-  </div>
-
+  {% include "admin/common/_import_panel.html" with import_label="Imposition Templates" overwrite_label="Overwrite existing templates with the same name" %}
   {{ block.super }}
 {% endblock %}

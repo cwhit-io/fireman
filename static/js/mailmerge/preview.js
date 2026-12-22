@@ -14,7 +14,7 @@
  *   _drawRecordOverlay(ctx, pos, scale, rec, cfg, imbFont) → canonical rendering
  */
 
-if (typeof pdfjsLib === 'undefined') {
+if (typeof pdfjsLib === 'undefined' && !document.getElementById('mm-preview-canvas')) {
   console.error('preview.js: pdfjsLib not loaded — include pdf.min.js before this script');
 }
 

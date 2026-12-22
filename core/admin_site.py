@@ -23,25 +23,37 @@ _SHORTCUTS = (
         "impose.view_impositiontemplate",
         "admin:impose_impositiontemplate_changelist",
         "Templates",
-        "How a file lands on a sheet",
+        "Pairings: cutter geometry + printer settings",
+    ),
+    (
+        "cutter.view_cutterprofile",
+        "admin:cutter_cutterprofile_changelist",
+        "Cutter profiles",
+        "Sheet/cut geometry, barcode, Duplo layout",
+    ),
+    (
+        "routing.view_printerprofile",
+        "admin:routing_printerprofile_changelist",
+        "Printer profiles",
+        "Print settings and Fiery options",
+    ),
+    (
+        "estimates.view_paperstock",
+        "admin:estimates_paperstock_changelist",
+        "Paper stocks",
+        "Paper identity, local pricing, Fiery pcmid",
     ),
     (
         "impose.view_size",
         "admin:impose_size_changelist",
         "Sizes",
-        "Published product sizes and Canva links",
+        "Sheet/cut dimensions and presentation metadata",
     ),
     (
         "brand_assets.view_brandcolor",
         "admin:brand_assets_brandcolor_changelist",
         "Brand colors",
         "Main and athletic palettes",
-    ),
-    (
-        "routing.view_printerprofile",
-        "admin:routing_printerprofile_changelist",
-        "Printer profiles",
-        "Paper, print settings, and queues",
     ),
     ("core.view_user", "admin:core_user_changelist", "People", "Who can sign in"),
 )
@@ -66,6 +78,7 @@ class EmberAdminSite(DaisyAdminSite):
         return {
             "job_stats": self._job_stats(request),
             "recent_jobs": self._recent_jobs(request),
+            "recent_history": self._recent_history(request),
             "desk_shortcuts": shortcuts,
         }
 
@@ -95,3 +108,36 @@ class EmberAdminSite(DaisyAdminSite):
         from apps.jobs.models import PrintJob
 
         return list(PrintJob.objects.order_by("-updated_at")[:6])
+
+    def _recent_history(self, request):
+        """Log entries that still resolve to a model this account can open."""
+        history = []
+        for entry in self.get_log_entries(request)[:15]:
+            content_type = entry.content_type
+            if content_type is None:
+                # Retired models leave the log entry behind with a null FK.
+                continue
+            model = content_type.model_class()
+            model_admin = self._registry.get(model) if model is not None else None
+            if model_admin is None:
+                # No live admin screen for this model; never show a dead link.
+                continue
+            url = None
+            if request.user.has_perm(
+                f"{content_type.app_label}.view_{content_type.model}"
+            ):
+                try:
+                    exists = model._default_manager.filter(pk=entry.object_id).exists()
+                except (TypeError, ValueError):
+                    exists = False
+                if exists:
+                    url = reverse(
+                        f"admin:{content_type.app_label}_{content_type.model}_change",
+                        args=[entry.object_id],
+                    )
+                else:
+                    url = reverse(
+                        f"admin:{content_type.app_label}_{content_type.model}_changelist"
+                    )
+            history.append({"history": entry, "url": url})
+        return history

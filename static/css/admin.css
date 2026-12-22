@@ -32,6 +32,7 @@ h1, h2, h3, .btn, .badge, .navbar, .desk-stat-n, .desk-head h1 {
 
 @media (max-width: 63.999rem) {
   #sidebar.sidebar { display: none; }
+  #sidebar.sidebar.sb-open,
   #sidebar.sidebar.\!block {
     display: flex !important;
     position: fixed;
@@ -289,6 +290,12 @@ h1, h2, h3, .btn, .badge, .navbar, .desk-stat-n, .desk-head h1 {
 
 .desk-history { font-size: 0.9rem; }
 
+.desk-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 .desk-history table { width: 100%; border-collapse: collapse; }
 
 .desk-history th,
@@ -522,7 +529,9 @@ details.tpl-collapsible[open] > summary.tpl-card-head::after { transform: rotate
   margin: 0;
 }
 
-.tpl-hidden { display: none !important; }
+.tpl-inline-scroll { overflow-x: auto; }
+
+.tpl-inline-original { display: none; }
 
 .tpl-derived {
   display: grid;
@@ -665,19 +674,26 @@ details.tpl-collapsible[open] > summary.tpl-card-head::after { transform: rotate
   color: color-mix(in srgb, var(--color-base-content) 55%, transparent);
 }
 
-.tpl-inline-note {
-  margin-top: 0.5rem;
-  padding: 0.5rem 0.65rem;
-  border-radius: 0.6rem;
-  border: 1px solid color-mix(in srgb, var(--color-info) 30%, var(--color-base-300));
-  background: color-mix(in srgb, var(--color-info) 10%, var(--color-base-100));
-  font-size: 0.8rem;
-  line-height: 1.4;
-}
-
 .tpl-submit-wrap .sticky {
   position: static !important;
   top: auto !important;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+}
+
+.tpl-submit-wrap .sticky > .text-start {
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+}
+
+.tpl-submit-wrap .sticky .btn,
+.tpl-submit-wrap .sticky .btn-soft,
+.tpl-submit-wrap .sticky input[type="submit"],
+.tpl-submit-wrap .sticky a.btn {
+  width: 100%;
+  white-space: normal;
 }
 
 .tpl-error-summary { margin-bottom: 1rem; }
@@ -757,4 +773,372 @@ details.tpl-collapsible[open] > summary.tpl-card-head::after { transform: rotate
   border-color: color-mix(in srgb, var(--color-error) 45%, var(--color-base-300));
   background: color-mix(in srgb, var(--color-error) 12%, var(--color-base-100));
   color: var(--color-error);
+}
+
+/* ── Shared admin helpers ─────────────────────────── */
+/* Grid/flex children in the Daisy admin shell need an explicit min-width: 0 so
+   wide permissions tables and file inputs cannot blow out the page on mobile. */
+.main-content,
+#content,
+.content-wrapper {
+  min-width: 0;
+}
+
+#content-main {
+  min-width: 0;
+  max-width: 100%;
+}
+
+#content-main .grid > *,
+#content-main .form-row > * {
+  min-width: 0;
+}
+
+#content-main input,
+#content-main select,
+#content-main textarea {
+  max-width: 100%;
+}
+
+#content-main fieldset {
+  min-width: 0;
+}
+
+#content-main .collapse-content {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.breadcrumbs {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.breadcrumbs ul {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.breadcrumbs li {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* Django's SelectFilter (User/Group permissions and groups) can compute a huge
+   intrinsic width from many options; keep both panes inside the admin column. */
+.selector {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.selector .selector-available,
+.selector .selector-chosen {
+  flex: 1 1 12rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.selector select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ember-narrow-page {
+  max-width: 48rem;
+}
+
+.ember-select {
+  width: 100%;
+  min-height: 2.4rem;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--color-base-300);
+  border-radius: 0.5rem;
+  background: var(--color-base-100);
+  color: var(--color-base-content);
+  font: inherit;
+}
+
+.ember-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.ember-form-row input[type="file"] {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ember-form-label {
+  font-weight: 600;
+}
+
+.ember-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.ember-section-title {
+  margin: 1rem 0 0.5rem;
+  font-size: 0.95rem;
+  font-weight: 650;
+}
+
+.jm646-errors {
+  margin: 0.5rem 0 0;
+  padding-left: 1.25rem;
+}
+
+.jm646-errors { color: var(--color-error); }
+
+.ember-reroute-page {
+  display: grid;
+  gap: 1rem;
+}
+
+/* ── Usage table (Print Log) ──────────────────────── */
+.ember-usage-panel {
+  margin-top: 2rem;
+}
+
+.ember-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.ember-table th,
+.ember-table td {
+  padding: 0.55rem 0.85rem;
+  text-align: left;
+  border-top: 1px solid
+    color-mix(in srgb, var(--color-base-300) 70%, transparent);
+  vertical-align: middle;
+}
+
+.ember-table thead th {
+  border-top: 0;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--color-base-content) 55%, transparent);
+  background: var(--color-base-200);
+}
+
+.ember-table tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--color-base-200) 55%, transparent);
+}
+
+.ember-usage-user { font-weight: 600; }
+
+/* ── JSON import panel ────────────────────────────── */
+.ember-import-panel {
+  margin-bottom: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--color-base-300);
+  border-radius: 1rem;
+  background: var(--color-base-100);
+  color: var(--color-base-content);
+}
+
+.ember-import-panel[hidden] { display: none !important; }
+
+.ember-import-title {
+  margin: 0 0 0.75rem;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.ember-import-note {
+  margin: 0 0 0.75rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--color-warning) 40%, var(--color-base-300));
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--color-warning) 12%, var(--color-base-100));
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.ember-import-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem 1rem;
+}
+
+.ember-import-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.ember-import-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.ember-import-required { color: var(--color-error); }
+
+.ember-import-check {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2.5rem;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.ember-import-progress {
+  display: block;
+  width: 100%;
+  height: 0.4rem;
+  margin-top: 0.75rem;
+  accent-color: var(--color-primary);
+}
+
+.ember-import-progress[hidden] { display: none !important; }
+
+/* ── Address block admin preview ──────────────────── */
+.ember-address-admin #content-main {
+  max-width: 58rem;
+  margin-right: auto;
+}
+
+.ember-address-preview {
+  position: fixed;
+  bottom: 16px;
+  right: 16px;
+  z-index: 9999;
+  width: 360px;
+  padding: 0.75rem 0.9rem 0.65rem;
+  background: var(--color-base-100);
+  color: var(--color-base-content);
+  border: 1px solid var(--color-base-300);
+  border-radius: 1rem;
+  box-shadow: 0 16px 40px
+    color-mix(in srgb, var(--color-base-content) 18%, transparent);
+  font-family: Figtree, system-ui, sans-serif;
+  font-size: 0.875rem;
+}
+
+.ember-address-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
+
+.ember-address-preview h4 {
+  margin: 0;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--color-base-content) 70%, transparent);
+  font-family: inherit;
+}
+
+.ember-address-drag-hint {
+  font-size: 0.66rem;
+  color: color-mix(in srgb, var(--color-base-content) 45%, transparent);
+  white-space: nowrap;
+}
+
+.ember-address-canvas-wrap {
+  display: flex;
+  justify-content: center;
+  overflow: hidden;
+  padding: 0.5rem;
+  border-radius: 0.6rem;
+  background: var(--color-base-200);
+}
+
+#mm-preview-canvas {
+  max-width: 100%;
+  cursor: grab;
+}
+
+.ember-address-label {
+  margin: 0.35rem 0 0;
+  font-size: 0.66rem;
+  line-height: 1.4;
+  text-align: center;
+  color: color-mix(in srgb, var(--color-base-content) 55%, transparent);
+}
+
+.ember-address-legend,
+.ember-address-hint {
+  margin: 0.3rem 0 0;
+  font-size: 0.66rem;
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--color-base-content) 50%, transparent);
+}
+
+.ember-address-rule {
+  margin: 0.55rem 0;
+  border: 0;
+  border-top: 1px solid var(--color-base-300);
+}
+
+.ember-address-chips-title {
+  margin: 0 0 0.35rem;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--color-base-content) 65%, transparent);
+}
+
+.ember-address-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.ember-field-chip {
+  padding: 0.15rem 0.4rem;
+  border: 1px solid var(--color-base-300);
+  border-radius: 0.3rem;
+  background: var(--color-base-200);
+  color: var(--color-base-content);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.64rem;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ember-field-chip:hover,
+.ember-field-chip:focus-visible {
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 12%, var(--color-base-100));
+}
+
+@media (max-width: 900px) {
+  .ember-address-preview {
+    position: static;
+    width: auto;
+    margin: 1rem 0;
+    box-shadow: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .desk-history th,
+  .desk-history td,
+  .ember-table th,
+  .ember-table td {
+    padding: 0.45rem 0.6rem;
+  }
 }
