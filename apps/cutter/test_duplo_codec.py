@@ -25,7 +25,11 @@ from apps.cutter.duplo import (
     validate_duplo_settings,
     write_duplo_file,
 )
-from apps.cutter.duplo_geometry import DuploGeometryError, validate_duplo_profile
+from apps.cutter.duplo_geometry import (
+    DuploGeometryError,
+    profile_barcode_value,
+    validate_duplo_profile,
+)
 from apps.cutter.models import CutterProfile
 from apps.impose.models import Size
 
@@ -538,6 +542,83 @@ def test_apply_duplo_job_creates_and_populates_cutter_profile():
     assert updated.duplo_settings["job_name"] == name
     # Existing profile name is preserved in settings.job_name, so export is exact.
     assert write_duplo_file(updated) == raw
+
+
+def test_apply_duplo_job_preserves_existing_bleed_and_unencoded_fields():
+    raw = synthetic_duplo_record(job_number=3, job_name="SYNTHETIC_6x9_4UP")
+    job = parse_duplo_file(raw)
+    existing = CutterProfile.objects.create(
+        name="Existing Bleed Profile",
+        duplo_code="099",
+        notes="keep these notes",
+        active=False,
+        print_barcode=False,
+        barcode_x=Decimal("18.000"),
+        barcode_y=Decimal("27.000"),
+        barcode_width=Decimal("90.000"),
+        barcode_height=Decimal("25.200"),
+        bleed=Decimal("9.000"),
+    )
+
+    updated = apply_duplo_job_to_profile(job, profile=existing)
+    updated.refresh_from_db()
+    assert updated.pk == existing.pk
+    assert updated.bleed == Decimal("9.000")
+    # Trim grid stays at the decoded positions: margins shrink by the bleed
+    # and internal gutters shrink by 2 * bleed.
+    assert (
+        updated.margin_top,
+        updated.margin_right,
+        updated.margin_bottom,
+        updated.margin_left,
+    ) == (Decimal("18.000"), Decimal("18.000"), Decimal("18.000"), Decimal("18.000"))
+    assert updated.gutter_horizontal == Decimal("0.000")
+    assert updated.gutter_vertical == Decimal("0.000")
+    assert updated.columns == 2 and updated.rows == 2
+    assert updated.name == "Existing Bleed Profile"
+    assert updated.notes == "keep these notes"
+    assert updated.active is False
+    assert updated.print_barcode is False
+    assert updated.barcode_x == Decimal("18.000")
+    assert updated.barcode_y == Decimal("27.000")
+    assert updated.barcode_width == Decimal("90.000")
+    assert updated.barcode_height == Decimal("25.200")
+    assert write_duplo_file(updated) == raw
+    assert (
+        validate_duplo_profile(
+            updated, stamped_barcode_value=profile_barcode_value(updated)
+        ).ok
+        is True
+    )
+    # Re-importing is idempotent and keeps the same bleed/geometry.
+    apply_duplo_job_to_profile(job, profile=updated)
+    updated.refresh_from_db()
+    assert updated.bleed == Decimal("9.000")
+    assert updated.margin_left == Decimal("18.000")
+    assert updated.gutter_horizontal == Decimal("0.000")
+    assert write_duplo_file(updated) == raw
+
+
+def test_apply_duplo_job_rejects_preserved_bleed_that_does_not_fit():
+    job = DuploJob(
+        task_number=3,
+        job_name="SYNTHETIC_6x9_4UP",
+        sheet_width_units=3302,
+        sheet_length_units=4826,
+        finished_width_units=3302,
+        finished_length_units=4826,
+        cards_across=1,
+        cards_along=1,
+    )
+    # The full-sheet 1x1 trim grid has zero outer margin, so a preserved 9 pt
+    # bleed cannot fit inside the sheet without moving the trim lines.
+    existing = CutterProfile.objects.create(
+        name="Tight Bleed Profile",
+        duplo_code="099",
+        bleed=Decimal("9.000"),
+    )
+    with pytest.raises(DuploGeometryError, match="Cannot preserve"):
+        apply_duplo_job_to_profile(job, profile=existing)
 
 
 def test_import_no_crease_file_disables_default_midpoint_creases():

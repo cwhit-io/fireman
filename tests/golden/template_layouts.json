@@ -1,5 +1,5 @@
 {
-  "captured_from": "dev-1 pre-Stage-2b",
+  "captured_from": "dev-1 post-Am646 ground truth with restored 0.125in bleed",
   "templates": [
     {
       "id": 2,
@@ -12,10 +12,10 @@
         "cut_width": 252.0,
         "cut_height": 144.0,
         "bleed": 9.0,
-        "margin_top": 0.0,
-        "margin_right": 0.0,
-        "margin_bottom": 0.0,
-        "margin_left": 0.0,
+        "margin_top": 37.8,
+        "margin_right": 61.632,
+        "margin_bottom": 34.2,
+        "margin_left": 64.368,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 3,
@@ -25,7 +25,11 @@
         "barcode_width": 90.0,
         "barcode_height": 25.2,
         "print_barcode": true,
-        "crease_lines": [],
+        "crease_lines": [
+          {
+            "enabled": false
+          }
+        ],
         "slit_lines": [],
         "perforation_lines": []
       },
@@ -37,14 +41,14 @@
         "cut_width": 252.0,
         "cut_height": 144.0,
         "bleed": 9.0,
-        "columns": 3.0,
-        "rows": 8.0,
+        "columns": 3,
+        "rows": 8,
         "cell_width": 270.0,
         "cell_height": 162.0,
-        "margin_left": 63.0,
-        "margin_right": 63.0,
-        "margin_top": 36.0,
-        "margin_bottom": 36.0
+        "margin_left": 64.368,
+        "margin_right": 61.632,
+        "margin_top": 37.8,
+        "margin_bottom": 34.2
       },
       "legacy_barcode": {
         "duplo_code": "003",
@@ -59,10 +63,10 @@
         "cut_width": 252.0,
         "cut_height": 144.0,
         "bleed": 9.0,
-        "margin_top": 36.0,
-        "margin_right": 63.0,
-        "margin_bottom": 36.0,
-        "margin_left": 63.0,
+        "margin_top": 37.8,
+        "margin_right": 61.632,
+        "margin_bottom": 34.2,
+        "margin_left": 64.368,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 3,
@@ -73,192 +77,192 @@
           {
             "column": 0,
             "row": 0,
-            "trim_left": 72.0,
-            "trim_bottom": 1179.0,
+            "trim_left": 73.368,
+            "trim_bottom": 1177.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           },
           {
             "column": 1,
             "row": 0,
-            "trim_left": 342.0,
-            "trim_bottom": 1179.0,
+            "trim_left": 343.368,
+            "trim_bottom": 1177.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           },
           {
             "column": 2,
             "row": 0,
-            "trim_left": 612.0,
-            "trim_bottom": 1179.0,
+            "trim_left": 613.368,
+            "trim_bottom": 1177.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           },
           {
             "column": 0,
             "row": 1,
-            "trim_left": 72.0,
-            "trim_bottom": 1017.0,
+            "trim_left": 73.368,
+            "trim_bottom": 1015.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           },
           {
             "column": 1,
             "row": 1,
-            "trim_left": 342.0,
-            "trim_bottom": 1017.0,
+            "trim_left": 343.368,
+            "trim_bottom": 1015.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           },
           {
             "column": 2,
             "row": 1,
-            "trim_left": 612.0,
-            "trim_bottom": 1017.0,
+            "trim_left": 613.368,
+            "trim_bottom": 1015.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           },
           {
             "column": 0,
             "row": 2,
-            "trim_left": 72.0,
-            "trim_bottom": 855.0,
+            "trim_left": 73.368,
+            "trim_bottom": 853.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           },
           {
             "column": 1,
             "row": 2,
-            "trim_left": 342.0,
-            "trim_bottom": 855.0,
+            "trim_left": 343.368,
+            "trim_bottom": 853.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           },
           {
             "column": 2,
             "row": 2,
-            "trim_left": 612.0,
-            "trim_bottom": 855.0,
+            "trim_left": 613.368,
+            "trim_bottom": 853.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           },
           {
             "column": 0,
             "row": 3,
-            "trim_left": 72.0,
-            "trim_bottom": 693.0,
+            "trim_left": 73.368,
+            "trim_bottom": 691.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           },
           {
             "column": 1,
             "row": 3,
-            "trim_left": 342.0,
-            "trim_bottom": 693.0,
+            "trim_left": 343.368,
+            "trim_bottom": 691.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           },
           {
             "column": 2,
             "row": 3,
-            "trim_left": 612.0,
-            "trim_bottom": 693.0,
+            "trim_left": 613.368,
+            "trim_bottom": 691.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           },
           {
             "column": 0,
             "row": 4,
-            "trim_left": 72.0,
-            "trim_bottom": 531.0,
+            "trim_left": 73.368,
+            "trim_bottom": 529.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           },
           {
             "column": 1,
             "row": 4,
-            "trim_left": 342.0,
-            "trim_bottom": 531.0,
+            "trim_left": 343.368,
+            "trim_bottom": 529.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           },
           {
             "column": 2,
             "row": 4,
-            "trim_left": 612.0,
-            "trim_bottom": 531.0,
+            "trim_left": 613.368,
+            "trim_bottom": 529.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           },
           {
             "column": 0,
             "row": 5,
-            "trim_left": 72.0,
-            "trim_bottom": 369.0,
+            "trim_left": 73.368,
+            "trim_bottom": 367.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           },
           {
             "column": 1,
             "row": 5,
-            "trim_left": 342.0,
-            "trim_bottom": 369.0,
+            "trim_left": 343.368,
+            "trim_bottom": 367.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           },
           {
             "column": 2,
             "row": 5,
-            "trim_left": 612.0,
-            "trim_bottom": 369.0,
+            "trim_left": 613.368,
+            "trim_bottom": 367.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           },
           {
             "column": 0,
             "row": 6,
-            "trim_left": 72.0,
-            "trim_bottom": 207.0,
+            "trim_left": 73.368,
+            "trim_bottom": 205.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           },
           {
             "column": 1,
             "row": 6,
-            "trim_left": 342.0,
-            "trim_bottom": 207.0,
+            "trim_left": 343.368,
+            "trim_bottom": 205.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           },
           {
             "column": 2,
             "row": 6,
-            "trim_left": 612.0,
-            "trim_bottom": 207.0,
+            "trim_left": 613.368,
+            "trim_bottom": 205.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           },
           {
             "column": 0,
             "row": 7,
-            "trim_left": 72.0,
-            "trim_bottom": 45.0,
+            "trim_left": 73.368,
+            "trim_bottom": 43.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           },
           {
             "column": 1,
             "row": 7,
-            "trim_left": 342.0,
-            "trim_bottom": 45.0,
+            "trim_left": 343.368,
+            "trim_bottom": 43.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           },
           {
             "column": 2,
             "row": 7,
-            "trim_left": 612.0,
-            "trim_bottom": 45.0,
+            "trim_left": 613.368,
+            "trim_bottom": 43.2,
             "trim_width": 252.0,
             "trim_height": 144.0
           }
@@ -277,15 +281,15 @@
       "cutter_profile": {
         "name": "S13_3.5_2.5_18up_Trading_Cards",
         "duplo_code": "058",
-        "sheet_width": 936.0,
-        "sheet_height": 1368.0,
+        "sheet_width": 864.0,
+        "sheet_height": 1296.0,
         "cut_width": 252.0,
         "cut_height": 180.0,
         "bleed": 9.0,
-        "margin_top": 0.0,
-        "margin_right": 0.0,
-        "margin_bottom": 0.0,
-        "margin_left": 0.0,
+        "margin_top": 54.0,
+        "margin_right": 26.784,
+        "margin_bottom": 54.0,
+        "margin_left": 27.216,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 3,
@@ -295,26 +299,30 @@
         "barcode_width": 90.0,
         "barcode_height": 25.2,
         "print_barcode": true,
-        "crease_lines": [],
+        "crease_lines": [
+          {
+            "enabled": false
+          }
+        ],
         "slit_lines": [],
         "perforation_lines": []
       },
-      "printer_profile": "13x19 Cover",
-      "paper_stock": "13x19-130-finch-cover",
+      "printer_profile": "12x18 Cover",
+      "paper_stock": "12x18-80-blazer-cover",
       "legacy_layout": {
-        "sheet_width": 936.0,
-        "sheet_height": 1368.0,
+        "sheet_width": 864.0,
+        "sheet_height": 1296.0,
         "cut_width": 252.0,
         "cut_height": 180.0,
         "bleed": 9.0,
-        "columns": 3.0,
-        "rows": 6.0,
+        "columns": 3,
+        "rows": 6,
         "cell_width": 270.0,
         "cell_height": 198.0,
-        "margin_left": 63.0,
-        "margin_right": 63.0,
-        "margin_top": 90.0,
-        "margin_bottom": 90.0
+        "margin_left": 27.216,
+        "margin_right": 26.784,
+        "margin_top": 54.0,
+        "margin_bottom": 54.0
       },
       "legacy_barcode": {
         "duplo_code": "058",
@@ -324,15 +332,15 @@
         "height": 25.2
       },
       "resolved_geometry": {
-        "sheet_width": 936.0,
-        "sheet_height": 1368.0,
+        "sheet_width": 864.0,
+        "sheet_height": 1296.0,
         "cut_width": 252.0,
         "cut_height": 180.0,
         "bleed": 9.0,
-        "margin_top": 90.0,
-        "margin_right": 63.0,
-        "margin_bottom": 90.0,
-        "margin_left": 63.0,
+        "margin_top": 54.0,
+        "margin_right": 26.784,
+        "margin_bottom": 54.0,
+        "margin_left": 27.216,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 3,
@@ -343,144 +351,144 @@
           {
             "column": 0,
             "row": 0,
-            "trim_left": 72.0,
-            "trim_bottom": 1089.0,
+            "trim_left": 36.216,
+            "trim_bottom": 1053.0,
             "trim_width": 252.0,
             "trim_height": 180.0
           },
           {
             "column": 1,
             "row": 0,
-            "trim_left": 342.0,
-            "trim_bottom": 1089.0,
+            "trim_left": 306.216,
+            "trim_bottom": 1053.0,
             "trim_width": 252.0,
             "trim_height": 180.0
           },
           {
             "column": 2,
             "row": 0,
-            "trim_left": 612.0,
-            "trim_bottom": 1089.0,
+            "trim_left": 576.216,
+            "trim_bottom": 1053.0,
             "trim_width": 252.0,
             "trim_height": 180.0
           },
           {
             "column": 0,
             "row": 1,
-            "trim_left": 72.0,
-            "trim_bottom": 891.0,
+            "trim_left": 36.216,
+            "trim_bottom": 855.0,
             "trim_width": 252.0,
             "trim_height": 180.0
           },
           {
             "column": 1,
             "row": 1,
-            "trim_left": 342.0,
-            "trim_bottom": 891.0,
+            "trim_left": 306.216,
+            "trim_bottom": 855.0,
             "trim_width": 252.0,
             "trim_height": 180.0
           },
           {
             "column": 2,
             "row": 1,
-            "trim_left": 612.0,
-            "trim_bottom": 891.0,
+            "trim_left": 576.216,
+            "trim_bottom": 855.0,
             "trim_width": 252.0,
             "trim_height": 180.0
           },
           {
             "column": 0,
             "row": 2,
-            "trim_left": 72.0,
-            "trim_bottom": 693.0,
+            "trim_left": 36.216,
+            "trim_bottom": 657.0,
             "trim_width": 252.0,
             "trim_height": 180.0
           },
           {
             "column": 1,
             "row": 2,
-            "trim_left": 342.0,
-            "trim_bottom": 693.0,
+            "trim_left": 306.216,
+            "trim_bottom": 657.0,
             "trim_width": 252.0,
             "trim_height": 180.0
           },
           {
             "column": 2,
             "row": 2,
-            "trim_left": 612.0,
-            "trim_bottom": 693.0,
+            "trim_left": 576.216,
+            "trim_bottom": 657.0,
             "trim_width": 252.0,
             "trim_height": 180.0
           },
           {
             "column": 0,
             "row": 3,
-            "trim_left": 72.0,
-            "trim_bottom": 495.0,
+            "trim_left": 36.216,
+            "trim_bottom": 459.0,
             "trim_width": 252.0,
             "trim_height": 180.0
           },
           {
             "column": 1,
             "row": 3,
-            "trim_left": 342.0,
-            "trim_bottom": 495.0,
+            "trim_left": 306.216,
+            "trim_bottom": 459.0,
             "trim_width": 252.0,
             "trim_height": 180.0
           },
           {
             "column": 2,
             "row": 3,
-            "trim_left": 612.0,
-            "trim_bottom": 495.0,
+            "trim_left": 576.216,
+            "trim_bottom": 459.0,
             "trim_width": 252.0,
             "trim_height": 180.0
           },
           {
             "column": 0,
             "row": 4,
-            "trim_left": 72.0,
-            "trim_bottom": 297.0,
+            "trim_left": 36.216,
+            "trim_bottom": 261.0,
             "trim_width": 252.0,
             "trim_height": 180.0
           },
           {
             "column": 1,
             "row": 4,
-            "trim_left": 342.0,
-            "trim_bottom": 297.0,
+            "trim_left": 306.216,
+            "trim_bottom": 261.0,
             "trim_width": 252.0,
             "trim_height": 180.0
           },
           {
             "column": 2,
             "row": 4,
-            "trim_left": 612.0,
-            "trim_bottom": 297.0,
+            "trim_left": 576.216,
+            "trim_bottom": 261.0,
             "trim_width": 252.0,
             "trim_height": 180.0
           },
           {
             "column": 0,
             "row": 5,
-            "trim_left": 72.0,
-            "trim_bottom": 99.0,
+            "trim_left": 36.216,
+            "trim_bottom": 63.0,
             "trim_width": 252.0,
             "trim_height": 180.0
           },
           {
             "column": 1,
             "row": 5,
-            "trim_left": 342.0,
-            "trim_bottom": 99.0,
+            "trim_left": 306.216,
+            "trim_bottom": 63.0,
             "trim_width": 252.0,
             "trim_height": 180.0
           },
           {
             "column": 2,
             "row": 5,
-            "trim_left": 612.0,
-            "trim_bottom": 99.0,
+            "trim_left": 576.216,
+            "trim_bottom": 63.0,
             "trim_width": 252.0,
             "trim_height": 180.0
           }
@@ -504,10 +512,10 @@
         "cut_width": 252.0,
         "cut_height": 612.0,
         "bleed": 9.0,
-        "margin_top": 0.0,
-        "margin_right": 0.0,
-        "margin_bottom": 0.0,
-        "margin_left": 0.0,
+        "margin_top": 54.0,
+        "margin_right": 62.784,
+        "margin_bottom": 54.0,
+        "margin_left": 63.216,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 3,
@@ -517,7 +525,11 @@
         "barcode_width": 90.0,
         "barcode_height": 25.2,
         "print_barcode": true,
-        "crease_lines": [],
+        "crease_lines": [
+          {
+            "enabled": false
+          }
+        ],
         "slit_lines": [],
         "perforation_lines": []
       },
@@ -529,12 +541,12 @@
         "cut_width": 252.0,
         "cut_height": 612.0,
         "bleed": 9.0,
-        "columns": 3.0,
-        "rows": 2.0,
+        "columns": 3,
+        "rows": 2,
         "cell_width": 270.0,
         "cell_height": 630.0,
-        "margin_left": 63.0,
-        "margin_right": 63.0,
+        "margin_left": 63.216,
+        "margin_right": 62.784,
         "margin_top": 54.0,
         "margin_bottom": 54.0
       },
@@ -552,9 +564,9 @@
         "cut_height": 612.0,
         "bleed": 9.0,
         "margin_top": 54.0,
-        "margin_right": 63.0,
+        "margin_right": 62.784,
         "margin_bottom": 54.0,
-        "margin_left": 63.0,
+        "margin_left": 63.216,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 3,
@@ -565,7 +577,7 @@
           {
             "column": 0,
             "row": 0,
-            "trim_left": 72.0,
+            "trim_left": 72.216,
             "trim_bottom": 693.0,
             "trim_width": 252.0,
             "trim_height": 612.0
@@ -573,7 +585,7 @@
           {
             "column": 1,
             "row": 0,
-            "trim_left": 342.0,
+            "trim_left": 342.216,
             "trim_bottom": 693.0,
             "trim_width": 252.0,
             "trim_height": 612.0
@@ -581,7 +593,7 @@
           {
             "column": 2,
             "row": 0,
-            "trim_left": 612.0,
+            "trim_left": 612.216,
             "trim_bottom": 693.0,
             "trim_width": 252.0,
             "trim_height": 612.0
@@ -589,7 +601,7 @@
           {
             "column": 0,
             "row": 1,
-            "trim_left": 72.0,
+            "trim_left": 72.216,
             "trim_bottom": 63.0,
             "trim_width": 252.0,
             "trim_height": 612.0
@@ -597,7 +609,7 @@
           {
             "column": 1,
             "row": 1,
-            "trim_left": 342.0,
+            "trim_left": 342.216,
             "trim_bottom": 63.0,
             "trim_width": 252.0,
             "trim_height": 612.0
@@ -605,7 +617,7 @@
           {
             "column": 2,
             "row": 1,
-            "trim_left": 612.0,
+            "trim_left": 612.216,
             "trim_bottom": 63.0,
             "trim_width": 252.0,
             "trim_height": 612.0
@@ -630,10 +642,10 @@
         "cut_width": 288.0,
         "cut_height": 288.0,
         "bleed": 9.0,
-        "margin_top": 0.0,
-        "margin_right": 0.0,
-        "margin_bottom": 0.0,
-        "margin_left": 0.0,
+        "margin_top": 72.072,
+        "margin_right": 8.64,
+        "margin_bottom": 71.928,
+        "margin_left": 9.36,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 3,
@@ -643,7 +655,11 @@
         "barcode_width": 90.0,
         "barcode_height": 25.2,
         "print_barcode": true,
-        "crease_lines": [],
+        "crease_lines": [
+          {
+            "enabled": false
+          }
+        ],
         "slit_lines": [],
         "perforation_lines": []
       },
@@ -655,14 +671,14 @@
         "cut_width": 288.0,
         "cut_height": 288.0,
         "bleed": 9.0,
-        "columns": 3.0,
-        "rows": 4.0,
+        "columns": 3,
+        "rows": 4,
         "cell_width": 306.0,
         "cell_height": 306.0,
-        "margin_left": 9.0,
-        "margin_right": 9.0,
-        "margin_top": 72.0,
-        "margin_bottom": 72.0
+        "margin_left": 9.36,
+        "margin_right": 8.64,
+        "margin_top": 72.072,
+        "margin_bottom": 71.928
       },
       "legacy_barcode": {
         "duplo_code": "039",
@@ -677,10 +693,10 @@
         "cut_width": 288.0,
         "cut_height": 288.0,
         "bleed": 9.0,
-        "margin_top": 72.0,
-        "margin_right": 9.0,
-        "margin_bottom": 72.0,
-        "margin_left": 9.0,
+        "margin_top": 72.072,
+        "margin_right": 8.64,
+        "margin_bottom": 71.928,
+        "margin_left": 9.36,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 3,
@@ -691,96 +707,96 @@
           {
             "column": 0,
             "row": 0,
-            "trim_left": 18.0,
-            "trim_bottom": 999.0,
+            "trim_left": 18.36,
+            "trim_bottom": 998.928,
             "trim_width": 288.0,
             "trim_height": 288.0
           },
           {
             "column": 1,
             "row": 0,
-            "trim_left": 324.0,
-            "trim_bottom": 999.0,
+            "trim_left": 324.36,
+            "trim_bottom": 998.928,
             "trim_width": 288.0,
             "trim_height": 288.0
           },
           {
             "column": 2,
             "row": 0,
-            "trim_left": 630.0,
-            "trim_bottom": 999.0,
+            "trim_left": 630.36,
+            "trim_bottom": 998.928,
             "trim_width": 288.0,
             "trim_height": 288.0
           },
           {
             "column": 0,
             "row": 1,
-            "trim_left": 18.0,
-            "trim_bottom": 693.0,
+            "trim_left": 18.36,
+            "trim_bottom": 692.928,
             "trim_width": 288.0,
             "trim_height": 288.0
           },
           {
             "column": 1,
             "row": 1,
-            "trim_left": 324.0,
-            "trim_bottom": 693.0,
+            "trim_left": 324.36,
+            "trim_bottom": 692.928,
             "trim_width": 288.0,
             "trim_height": 288.0
           },
           {
             "column": 2,
             "row": 1,
-            "trim_left": 630.0,
-            "trim_bottom": 693.0,
+            "trim_left": 630.36,
+            "trim_bottom": 692.928,
             "trim_width": 288.0,
             "trim_height": 288.0
           },
           {
             "column": 0,
             "row": 2,
-            "trim_left": 18.0,
-            "trim_bottom": 387.0,
+            "trim_left": 18.36,
+            "trim_bottom": 386.928,
             "trim_width": 288.0,
             "trim_height": 288.0
           },
           {
             "column": 1,
             "row": 2,
-            "trim_left": 324.0,
-            "trim_bottom": 387.0,
+            "trim_left": 324.36,
+            "trim_bottom": 386.928,
             "trim_width": 288.0,
             "trim_height": 288.0
           },
           {
             "column": 2,
             "row": 2,
-            "trim_left": 630.0,
-            "trim_bottom": 387.0,
+            "trim_left": 630.36,
+            "trim_bottom": 386.928,
             "trim_width": 288.0,
             "trim_height": 288.0
           },
           {
             "column": 0,
             "row": 3,
-            "trim_left": 18.0,
-            "trim_bottom": 81.0,
+            "trim_left": 18.36,
+            "trim_bottom": 80.928,
             "trim_width": 288.0,
             "trim_height": 288.0
           },
           {
             "column": 1,
             "row": 3,
-            "trim_left": 324.0,
-            "trim_bottom": 81.0,
+            "trim_left": 324.36,
+            "trim_bottom": 80.928,
             "trim_width": 288.0,
             "trim_height": 288.0
           },
           {
             "column": 2,
             "row": 3,
-            "trim_left": 630.0,
-            "trim_bottom": 81.0,
+            "trim_left": 630.36,
+            "trim_bottom": 80.928,
             "trim_width": 288.0,
             "trim_height": 288.0
           }
@@ -804,10 +820,10 @@
         "cut_width": 396.0,
         "cut_height": 612.0,
         "bleed": 9.0,
-        "margin_top": 0.0,
-        "margin_right": 0.0,
-        "margin_bottom": 0.0,
-        "margin_left": 0.0,
+        "margin_top": 54.0,
+        "margin_right": 54.0,
+        "margin_bottom": 54.0,
+        "margin_left": 54.0,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 2,
@@ -817,7 +833,11 @@
         "barcode_width": 90.0,
         "barcode_height": 25.2,
         "print_barcode": true,
-        "crease_lines": [],
+        "crease_lines": [
+          {
+            "enabled": false
+          }
+        ],
         "slit_lines": [],
         "perforation_lines": []
       },
@@ -829,8 +849,8 @@
         "cut_width": 396.0,
         "cut_height": 612.0,
         "bleed": 9.0,
-        "columns": 2.0,
-        "rows": 2.0,
+        "columns": 2,
+        "rows": 2,
         "cell_width": 414.0,
         "cell_height": 630.0,
         "margin_left": 54.0,
@@ -914,10 +934,10 @@
         "cut_width": 432.0,
         "cut_height": 180.0,
         "bleed": 9.0,
-        "margin_top": 0.0,
-        "margin_right": 0.0,
-        "margin_bottom": 0.0,
-        "margin_left": 0.0,
+        "margin_top": 90.0,
+        "margin_right": 18.0,
+        "margin_bottom": 90.0,
+        "margin_left": 18.0,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 2,
@@ -927,7 +947,11 @@
         "barcode_width": 90.0,
         "barcode_height": 25.2,
         "print_barcode": true,
-        "crease_lines": [],
+        "crease_lines": [
+          {
+            "enabled": false
+          }
+        ],
         "slit_lines": [],
         "perforation_lines": []
       },
@@ -939,8 +963,8 @@
         "cut_width": 432.0,
         "cut_height": 180.0,
         "bleed": 9.0,
-        "columns": 2.0,
-        "rows": 6.0,
+        "columns": 2,
+        "rows": 6,
         "cell_width": 450.0,
         "cell_height": 198.0,
         "margin_left": 18.0,
@@ -1086,12 +1110,12 @@
         "sheet_width": 936.0,
         "sheet_height": 1368.0,
         "cut_width": 828.0,
-        "cut_height": 1242.0,
+        "cut_height": 1242.144,
         "bleed": 9.0,
-        "margin_top": 0.0,
-        "margin_right": 0.0,
-        "margin_bottom": 0.0,
-        "margin_left": 0.0,
+        "margin_top": 54.0,
+        "margin_right": 45.0,
+        "margin_bottom": 53.856,
+        "margin_left": 45.0,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 1,
@@ -1101,7 +1125,11 @@
         "barcode_width": 90.0,
         "barcode_height": 25.2,
         "print_barcode": true,
-        "crease_lines": [],
+        "crease_lines": [
+          {
+            "enabled": false
+          }
+        ],
         "slit_lines": [],
         "perforation_lines": []
       },
@@ -1111,16 +1139,16 @@
         "sheet_width": 936.0,
         "sheet_height": 1368.0,
         "cut_width": 828.0,
-        "cut_height": 1242.0,
+        "cut_height": 1242.144,
         "bleed": 9.0,
-        "columns": 1.0,
-        "rows": 1.0,
+        "columns": 1,
+        "rows": 1,
         "cell_width": 846.0,
-        "cell_height": 1260.0,
+        "cell_height": 1260.144,
         "margin_left": 45.0,
         "margin_right": 45.0,
         "margin_top": 54.0,
-        "margin_bottom": 54.0
+        "margin_bottom": 53.856
       },
       "legacy_barcode": {
         "duplo_code": "044",
@@ -1133,26 +1161,26 @@
         "sheet_width": 936.0,
         "sheet_height": 1368.0,
         "cut_width": 828.0,
-        "cut_height": 1242.0,
+        "cut_height": 1242.144,
         "bleed": 9.0,
         "margin_top": 54.0,
         "margin_right": 45.0,
-        "margin_bottom": 54.0,
+        "margin_bottom": 53.856,
         "margin_left": 45.0,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 1,
         "rows": 1,
         "cell_width": 846.0,
-        "cell_height": 1260.0,
+        "cell_height": 1260.144,
         "cells": [
           {
             "column": 0,
             "row": 0,
             "trim_left": 54.0,
-            "trim_bottom": 63.0,
+            "trim_bottom": 62.856,
             "trim_width": 828.0,
-            "trim_height": 1242.0
+            "trim_height": 1242.144
           }
         ],
         "barcode_x": 14.184,
@@ -1174,10 +1202,10 @@
         "cut_width": 828.0,
         "cut_height": 1188.0,
         "bleed": 9.0,
-        "margin_top": 0.0,
-        "margin_right": 0.0,
-        "margin_bottom": 0.0,
-        "margin_left": 0.0,
+        "margin_top": 81.144,
+        "margin_right": 45.0,
+        "margin_bottom": 80.856,
+        "margin_left": 45.0,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 1,
@@ -1187,7 +1215,11 @@
         "barcode_width": 90.0,
         "barcode_height": 25.2,
         "print_barcode": true,
-        "crease_lines": [],
+        "crease_lines": [
+          {
+            "enabled": false
+          }
+        ],
         "slit_lines": [],
         "perforation_lines": []
       },
@@ -1199,14 +1231,14 @@
         "cut_width": 828.0,
         "cut_height": 1188.0,
         "bleed": 9.0,
-        "columns": 1.0,
-        "rows": 1.0,
+        "columns": 1,
+        "rows": 1,
         "cell_width": 846.0,
         "cell_height": 1206.0,
         "margin_left": 45.0,
         "margin_right": 45.0,
-        "margin_top": 81.0,
-        "margin_bottom": 81.0
+        "margin_top": 81.144,
+        "margin_bottom": 80.856
       },
       "legacy_barcode": {
         "duplo_code": "045",
@@ -1221,9 +1253,9 @@
         "cut_width": 828.0,
         "cut_height": 1188.0,
         "bleed": 9.0,
-        "margin_top": 81.0,
+        "margin_top": 81.144,
         "margin_right": 45.0,
-        "margin_bottom": 81.0,
+        "margin_bottom": 80.856,
         "margin_left": 45.0,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
@@ -1236,7 +1268,7 @@
             "column": 0,
             "row": 0,
             "trim_left": 54.0,
-            "trim_bottom": 90.0,
+            "trim_bottom": 89.856,
             "trim_width": 828.0,
             "trim_height": 1188.0
           }
@@ -1260,10 +1292,10 @@
         "cut_width": 432.0,
         "cut_height": 288.0,
         "bleed": 9.0,
-        "margin_top": 0.0,
-        "margin_right": 0.0,
-        "margin_bottom": 0.0,
-        "margin_left": 0.0,
+        "margin_top": 72.072,
+        "margin_right": 18.648,
+        "margin_bottom": 71.928,
+        "margin_left": 17.352,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 2,
@@ -1273,7 +1305,11 @@
         "barcode_width": 90.0,
         "barcode_height": 25.2,
         "print_barcode": true,
-        "crease_lines": [],
+        "crease_lines": [
+          {
+            "enabled": false
+          }
+        ],
         "slit_lines": [],
         "perforation_lines": []
       },
@@ -1285,14 +1321,14 @@
         "cut_width": 432.0,
         "cut_height": 288.0,
         "bleed": 9.0,
-        "columns": 2.0,
-        "rows": 4.0,
+        "columns": 2,
+        "rows": 4,
         "cell_width": 450.0,
         "cell_height": 306.0,
-        "margin_left": 18.0,
-        "margin_right": 18.0,
-        "margin_top": 72.0,
-        "margin_bottom": 72.0
+        "margin_left": 17.352,
+        "margin_right": 18.648,
+        "margin_top": 72.072,
+        "margin_bottom": 71.928
       },
       "legacy_barcode": {
         "duplo_code": "042",
@@ -1307,10 +1343,10 @@
         "cut_width": 432.0,
         "cut_height": 288.0,
         "bleed": 9.0,
-        "margin_top": 72.0,
-        "margin_right": 18.0,
-        "margin_bottom": 72.0,
-        "margin_left": 18.0,
+        "margin_top": 72.072,
+        "margin_right": 18.648,
+        "margin_bottom": 71.928,
+        "margin_left": 17.352,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 2,
@@ -1321,64 +1357,64 @@
           {
             "column": 0,
             "row": 0,
-            "trim_left": 27.0,
-            "trim_bottom": 999.0,
+            "trim_left": 26.352,
+            "trim_bottom": 998.928,
             "trim_width": 432.0,
             "trim_height": 288.0
           },
           {
             "column": 1,
             "row": 0,
-            "trim_left": 477.0,
-            "trim_bottom": 999.0,
+            "trim_left": 476.352,
+            "trim_bottom": 998.928,
             "trim_width": 432.0,
             "trim_height": 288.0
           },
           {
             "column": 0,
             "row": 1,
-            "trim_left": 27.0,
-            "trim_bottom": 693.0,
+            "trim_left": 26.352,
+            "trim_bottom": 692.928,
             "trim_width": 432.0,
             "trim_height": 288.0
           },
           {
             "column": 1,
             "row": 1,
-            "trim_left": 477.0,
-            "trim_bottom": 693.0,
+            "trim_left": 476.352,
+            "trim_bottom": 692.928,
             "trim_width": 432.0,
             "trim_height": 288.0
           },
           {
             "column": 0,
             "row": 2,
-            "trim_left": 27.0,
-            "trim_bottom": 387.0,
+            "trim_left": 26.352,
+            "trim_bottom": 386.928,
             "trim_width": 432.0,
             "trim_height": 288.0
           },
           {
             "column": 1,
             "row": 2,
-            "trim_left": 477.0,
-            "trim_bottom": 387.0,
+            "trim_left": 476.352,
+            "trim_bottom": 386.928,
             "trim_width": 432.0,
             "trim_height": 288.0
           },
           {
             "column": 0,
             "row": 3,
-            "trim_left": 27.0,
-            "trim_bottom": 81.0,
+            "trim_left": 26.352,
+            "trim_bottom": 80.928,
             "trim_width": 432.0,
             "trim_height": 288.0
           },
           {
             "column": 1,
             "row": 3,
-            "trim_left": 477.0,
-            "trim_bottom": 81.0,
+            "trim_left": 476.352,
+            "trim_bottom": 80.928,
             "trim_width": 432.0,
             "trim_height": 288.0
           }
@@ -1402,10 +1438,10 @@
         "cut_width": 792.0,
         "cut_height": 1224.0,
         "bleed": 9.0,
-        "margin_top": 0.0,
-        "margin_right": 0.0,
-        "margin_bottom": 0.0,
-        "margin_left": 0.0,
+        "margin_top": 63.0,
+        "margin_right": 63.0,
+        "margin_bottom": 63.0,
+        "margin_left": 63.0,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 1,
@@ -1415,7 +1451,16 @@
         "barcode_width": 90.0,
         "barcode_height": 25.2,
         "print_barcode": true,
-        "crease_lines": [],
+        "crease_lines": [
+          {
+            "source": "duplo_jm646",
+            "position": 483.048
+          },
+          {
+            "source": "duplo_jm646",
+            "position": 896.904
+          }
+        ],
         "slit_lines": [],
         "perforation_lines": []
       },
@@ -1427,8 +1472,8 @@
         "cut_width": 792.0,
         "cut_height": 1224.0,
         "bleed": 9.0,
-        "columns": 1.0,
-        "rows": 1.0,
+        "columns": 1,
+        "rows": 1,
         "cell_width": 810.0,
         "cell_height": 1242.0,
         "margin_left": 63.0,
@@ -1488,10 +1533,10 @@
         "cut_width": 432.0,
         "cut_height": 648.0,
         "bleed": 9.0,
-        "margin_top": 0.0,
-        "margin_right": 0.0,
-        "margin_bottom": 0.0,
-        "margin_left": 0.0,
+        "margin_top": 18.0,
+        "margin_right": 18.0,
+        "margin_bottom": 18.0,
+        "margin_left": 18.0,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 2,
@@ -1501,7 +1546,16 @@
         "barcode_width": 57.6,
         "barcode_height": 18.0,
         "print_barcode": true,
-        "crease_lines": [],
+        "crease_lines": [
+          {
+            "source": "duplo_jm646",
+            "position": 351.0
+          },
+          {
+            "source": "duplo_jm646",
+            "position": 1017.0
+          }
+        ],
         "slit_lines": [],
         "perforation_lines": []
       },
@@ -1513,8 +1567,8 @@
         "cut_width": 432.0,
         "cut_height": 648.0,
         "bleed": 9.0,
-        "columns": 2.0,
-        "rows": 2.0,
+        "columns": 2,
+        "rows": 2,
         "cell_width": 450.0,
         "cell_height": 666.0,
         "margin_left": 18.0,
@@ -1523,7 +1577,7 @@
         "margin_bottom": 18.0
       },
       "legacy_barcode": {
-        "duplo_code": "",
+        "duplo_code": "049",
         "x": 14.184,
         "y": 14.184,
         "width": 57.6,
@@ -1595,13 +1649,13 @@
         "duplo_code": "053",
         "sheet_width": 936.0,
         "sheet_height": 1368.0,
-        "cut_width": 420.0,
-        "cut_height": 595.0,
+        "cut_width": 419.625,
+        "cut_height": 595.296,
         "bleed": 9.0,
-        "margin_top": 0.0,
-        "margin_right": 0.0,
-        "margin_bottom": 0.0,
-        "margin_left": 0.0,
+        "margin_top": 61.632,
+        "margin_right": 21.006,
+        "margin_bottom": 79.776,
+        "margin_left": 39.744,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 2,
@@ -1611,7 +1665,16 @@
         "barcode_width": 90.0,
         "barcode_height": 25.2,
         "print_barcode": true,
-        "crease_lines": [],
+        "crease_lines": [
+          {
+            "source": "duplo_jm646",
+            "position": 368.28
+          },
+          {
+            "source": "duplo_jm646",
+            "position": 981.36
+          }
+        ],
         "slit_lines": [],
         "perforation_lines": []
       },
@@ -1620,17 +1683,17 @@
       "legacy_layout": {
         "sheet_width": 936.0,
         "sheet_height": 1368.0,
-        "cut_width": 420.0,
-        "cut_height": 595.0,
+        "cut_width": 419.625,
+        "cut_height": 595.296,
         "bleed": 9.0,
-        "columns": 2.0,
-        "rows": 2.0,
-        "cell_width": 438.0,
-        "cell_height": 613.0,
-        "margin_left": 30.0,
-        "margin_right": 30.0,
-        "margin_top": 71.0,
-        "margin_bottom": 71.0
+        "columns": 2,
+        "rows": 2,
+        "cell_width": 437.625,
+        "cell_height": 613.296,
+        "margin_left": 39.744,
+        "margin_right": 21.006,
+        "margin_top": 61.632,
+        "margin_bottom": 79.776
       },
       "legacy_barcode": {
         "duplo_code": "053",
@@ -1642,51 +1705,51 @@
       "resolved_geometry": {
         "sheet_width": 936.0,
         "sheet_height": 1368.0,
-        "cut_width": 420.0,
-        "cut_height": 595.0,
+        "cut_width": 419.625,
+        "cut_height": 595.296,
         "bleed": 9.0,
-        "margin_top": 71.0,
-        "margin_right": 30.0,
-        "margin_bottom": 71.0,
-        "margin_left": 30.0,
+        "margin_top": 61.632,
+        "margin_right": 21.006,
+        "margin_bottom": 79.776,
+        "margin_left": 39.744,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 2,
         "rows": 2,
-        "cell_width": 438.0,
-        "cell_height": 613.0,
+        "cell_width": 437.625,
+        "cell_height": 613.296,
         "cells": [
           {
             "column": 0,
             "row": 0,
-            "trim_left": 39.0,
-            "trim_bottom": 693.0,
-            "trim_width": 420.0,
-            "trim_height": 595.0
+            "trim_left": 48.744,
+            "trim_bottom": 702.072,
+            "trim_width": 419.625,
+            "trim_height": 595.296
           },
           {
             "column": 1,
             "row": 0,
-            "trim_left": 477.0,
-            "trim_bottom": 693.0,
-            "trim_width": 420.0,
-            "trim_height": 595.0
+            "trim_left": 486.369,
+            "trim_bottom": 702.072,
+            "trim_width": 419.625,
+            "trim_height": 595.296
           },
           {
             "column": 0,
             "row": 1,
-            "trim_left": 39.0,
-            "trim_bottom": 80.0,
-            "trim_width": 420.0,
-            "trim_height": 595.0
+            "trim_left": 48.744,
+            "trim_bottom": 88.776,
+            "trim_width": 419.625,
+            "trim_height": 595.296
           },
           {
             "column": 1,
             "row": 1,
-            "trim_left": 477.0,
-            "trim_bottom": 80.0,
-            "trim_width": 420.0,
-            "trim_height": 595.0
+            "trim_left": 486.369,
+            "trim_bottom": 88.776,
+            "trim_width": 419.625,
+            "trim_height": 595.296
           }
         ],
         "barcode_x": 14.184,
@@ -1705,23 +1768,28 @@
         "duplo_code": "056",
         "sheet_width": 936.0,
         "sheet_height": 1368.0,
-        "cut_width": 396.0,
-        "cut_height": 612.0,
+        "cut_width": 397.125,
+        "cut_height": 1224.576,
         "bleed": 9.0,
-        "margin_top": 0.0,
-        "margin_right": 0.0,
-        "margin_bottom": 0.0,
-        "margin_left": 0.0,
+        "margin_top": 63.0,
+        "margin_right": 44.19,
+        "margin_bottom": 62.424,
+        "margin_left": 61.56,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 2,
-        "rows": 2,
+        "rows": 1,
         "barcode_x": 14.184,
         "barcode_y": 14.184,
         "barcode_width": 57.6,
         "barcode_height": 18.0,
         "print_barcode": true,
-        "crease_lines": [],
+        "crease_lines": [
+          {
+            "source": "duplo_jm646",
+            "position": 684.288
+          }
+        ],
         "slit_lines": [],
         "perforation_lines": []
       },
@@ -1730,20 +1798,20 @@
       "legacy_layout": {
         "sheet_width": 936.0,
         "sheet_height": 1368.0,
-        "cut_width": 396.0,
-        "cut_height": 612.0,
+        "cut_width": 397.125,
+        "cut_height": 1224.576,
         "bleed": 9.0,
-        "columns": 2.0,
-        "rows": 2.0,
-        "cell_width": 414.0,
-        "cell_height": 630.0,
-        "margin_left": 54.0,
-        "margin_right": 54.0,
-        "margin_top": 54.0,
-        "margin_bottom": 54.0
+        "columns": 2,
+        "rows": 1,
+        "cell_width": 415.125,
+        "cell_height": 1242.576,
+        "margin_left": 61.56,
+        "margin_right": 44.19,
+        "margin_top": 63.0,
+        "margin_bottom": 62.424
       },
       "legacy_barcode": {
-        "duplo_code": "",
+        "duplo_code": "056",
         "x": 14.184,
         "y": 14.184,
         "width": 57.6,
@@ -1752,51 +1820,35 @@
       "resolved_geometry": {
         "sheet_width": 936.0,
         "sheet_height": 1368.0,
-        "cut_width": 396.0,
-        "cut_height": 612.0,
+        "cut_width": 397.125,
+        "cut_height": 1224.576,
         "bleed": 9.0,
-        "margin_top": 54.0,
-        "margin_right": 54.0,
-        "margin_bottom": 54.0,
-        "margin_left": 54.0,
+        "margin_top": 63.0,
+        "margin_right": 44.19,
+        "margin_bottom": 62.424,
+        "margin_left": 61.56,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 2,
-        "rows": 2,
-        "cell_width": 414.0,
-        "cell_height": 630.0,
+        "rows": 1,
+        "cell_width": 415.125,
+        "cell_height": 1242.576,
         "cells": [
           {
             "column": 0,
             "row": 0,
-            "trim_left": 63.0,
-            "trim_bottom": 693.0,
-            "trim_width": 396.0,
-            "trim_height": 612.0
+            "trim_left": 70.56,
+            "trim_bottom": 71.424,
+            "trim_width": 397.125,
+            "trim_height": 1224.576
           },
           {
             "column": 1,
             "row": 0,
-            "trim_left": 477.0,
-            "trim_bottom": 693.0,
-            "trim_width": 396.0,
-            "trim_height": 612.0
-          },
-          {
-            "column": 0,
-            "row": 1,
-            "trim_left": 63.0,
-            "trim_bottom": 63.0,
-            "trim_width": 396.0,
-            "trim_height": 612.0
-          },
-          {
-            "column": 1,
-            "row": 1,
-            "trim_left": 477.0,
-            "trim_bottom": 63.0,
-            "trim_width": 396.0,
-            "trim_height": 612.0
+            "trim_left": 485.685,
+            "trim_bottom": 71.424,
+            "trim_width": 397.125,
+            "trim_height": 1224.576
           }
         ],
         "barcode_x": 14.184,
@@ -1818,10 +1870,10 @@
         "cut_width": 792.0,
         "cut_height": 612.0,
         "bleed": 9.0,
-        "margin_top": 0.0,
-        "margin_right": 0.0,
-        "margin_bottom": 0.0,
-        "margin_left": 0.0,
+        "margin_top": 54.0,
+        "margin_right": 54.0,
+        "margin_bottom": 54.0,
+        "margin_left": 72.0,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 1,
@@ -1831,7 +1883,11 @@
         "barcode_width": 90.0,
         "barcode_height": 25.2,
         "print_barcode": true,
-        "crease_lines": [],
+        "crease_lines": [
+          {
+            "enabled": false
+          }
+        ],
         "slit_lines": [],
         "perforation_lines": []
       },
@@ -1843,12 +1899,12 @@
         "cut_width": 792.0,
         "cut_height": 612.0,
         "bleed": 9.0,
-        "columns": 1.0,
-        "rows": 2.0,
+        "columns": 1,
+        "rows": 2,
         "cell_width": 810.0,
         "cell_height": 630.0,
-        "margin_left": 63.0,
-        "margin_right": 63.0,
+        "margin_left": 72.0,
+        "margin_right": 54.0,
         "margin_top": 54.0,
         "margin_bottom": 54.0
       },
@@ -1866,9 +1922,9 @@
         "cut_height": 612.0,
         "bleed": 9.0,
         "margin_top": 54.0,
-        "margin_right": 63.0,
+        "margin_right": 54.0,
         "margin_bottom": 54.0,
-        "margin_left": 63.0,
+        "margin_left": 72.0,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 1,
@@ -1879,7 +1935,7 @@
           {
             "column": 0,
             "row": 0,
-            "trim_left": 72.0,
+            "trim_left": 81.0,
             "trim_bottom": 693.0,
             "trim_width": 792.0,
             "trim_height": 612.0
@@ -1887,7 +1943,7 @@
           {
             "column": 0,
             "row": 1,
-            "trim_left": 72.0,
+            "trim_left": 81.0,
             "trim_bottom": 63.0,
             "trim_width": 792.0,
             "trim_height": 612.0
@@ -1937,8 +1993,8 @@
         "cut_width": 396.0,
         "cut_height": 612.0,
         "bleed": 0.0,
-        "columns": 2.0,
-        "rows": 2.0,
+        "columns": 2,
+        "rows": 2,
         "cell_width": 396.0,
         "cell_height": 612.0,
         "margin_left": 0.0,
@@ -2047,8 +2103,8 @@
         "cut_width": 612.0,
         "cut_height": 792.0,
         "bleed": 0.0,
-        "columns": 1.0,
-        "rows": 1.0,
+        "columns": 1,
+        "rows": 1,
         "cell_width": 612.0,
         "cell_height": 792.0,
         "margin_left": 0.0,
@@ -2105,13 +2161,13 @@
         "duplo_code": "031",
         "sheet_width": 936.0,
         "sheet_height": 1368.0,
-        "cut_width": 270.0,
-        "cut_height": 630.0,
+        "cut_width": 270.144,
+        "cut_height": 630.144,
         "bleed": 9.0,
-        "margin_top": 0.0,
-        "margin_right": 0.0,
-        "margin_bottom": 0.0,
-        "margin_left": 0.0,
+        "margin_top": 36.072,
+        "margin_right": 35.784,
+        "margin_bottom": 35.64,
+        "margin_left": 35.784,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 3,
@@ -2121,7 +2177,11 @@
         "barcode_width": 90.0,
         "barcode_height": 25.2,
         "print_barcode": true,
-        "crease_lines": [],
+        "crease_lines": [
+          {
+            "enabled": false
+          }
+        ],
         "slit_lines": [],
         "perforation_lines": []
       },
@@ -2130,17 +2190,17 @@
       "legacy_layout": {
         "sheet_width": 936.0,
         "sheet_height": 1368.0,
-        "cut_width": 270.0,
-        "cut_height": 630.0,
+        "cut_width": 270.144,
+        "cut_height": 630.144,
         "bleed": 9.0,
-        "columns": 3.0,
-        "rows": 2.0,
-        "cell_width": 288.0,
-        "cell_height": 648.0,
-        "margin_left": 36.0,
-        "margin_right": 36.0,
-        "margin_top": 36.0,
-        "margin_bottom": 36.0
+        "columns": 3,
+        "rows": 2,
+        "cell_width": 288.144,
+        "cell_height": 648.144,
+        "margin_left": 35.784,
+        "margin_right": 35.784,
+        "margin_top": 36.072,
+        "margin_bottom": 35.64
       },
       "legacy_barcode": {
         "duplo_code": "031",
@@ -2152,67 +2212,67 @@
       "resolved_geometry": {
         "sheet_width": 936.0,
         "sheet_height": 1368.0,
-        "cut_width": 270.0,
-        "cut_height": 630.0,
+        "cut_width": 270.144,
+        "cut_height": 630.144,
         "bleed": 9.0,
-        "margin_top": 36.0,
-        "margin_right": 36.0,
-        "margin_bottom": 36.0,
-        "margin_left": 36.0,
+        "margin_top": 36.072,
+        "margin_right": 35.784,
+        "margin_bottom": 35.64,
+        "margin_left": 35.784,
         "gutter_horizontal": 0.0,
         "gutter_vertical": 0.0,
         "columns": 3,
         "rows": 2,
-        "cell_width": 288.0,
-        "cell_height": 648.0,
+        "cell_width": 288.144,
+        "cell_height": 648.144,
         "cells": [
           {
             "column": 0,
             "row": 0,
-            "trim_left": 45.0,
-            "trim_bottom": 693.0,
-            "trim_width": 270.0,
-            "trim_height": 630.0
+            "trim_left": 44.784,
+            "trim_bottom": 692.784,
+            "trim_width": 270.144,
+            "trim_height": 630.144
           },
           {
             "column": 1,
             "row": 0,
-            "trim_left": 333.0,
-            "trim_bottom": 693.0,
-            "trim_width": 270.0,
-            "trim_height": 630.0
+            "trim_left": 332.928,
+            "trim_bottom": 692.784,
+            "trim_width": 270.144,
+            "trim_height": 630.144
           },
           {
             "column": 2,
             "row": 0,
-            "trim_left": 621.0,
-            "trim_bottom": 693.0,
-            "trim_width": 270.0,
-            "trim_height": 630.0
+            "trim_left": 621.072,
+            "trim_bottom": 692.784,
+            "trim_width": 270.144,
+            "trim_height": 630.144
           },
           {
             "column": 0,
             "row": 1,
-            "trim_left": 45.0,
-            "trim_bottom": 45.0,
-            "trim_width": 270.0,
-            "trim_height": 630.0
+            "trim_left": 44.784,
+            "trim_bottom": 44.64,
+            "trim_width": 270.144,
+            "trim_height": 630.144
           },
           {
             "column": 1,
             "row": 1,
-            "trim_left": 333.0,
-            "trim_bottom": 45.0,
-            "trim_width": 270.0,
-            "trim_height": 630.0
+            "trim_left": 332.928,
+            "trim_bottom": 44.64,
+            "trim_width": 270.144,
+            "trim_height": 630.144
           },
           {
             "column": 2,
             "row": 1,
-            "trim_left": 621.0,
-            "trim_bottom": 45.0,
-            "trim_width": 270.0,
-            "trim_height": 630.0
+            "trim_left": 621.072,
+            "trim_bottom": 44.64,
+            "trim_width": 270.144,
+            "trim_height": 630.144
           }
         ],
         "barcode_x": null,
