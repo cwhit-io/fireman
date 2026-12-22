@@ -12,6 +12,12 @@ from apps.jobs.models import PrintJob
 from core.admin_mixins import ImportExportAdminMixin
 
 from .models import POINTS_PER_INCH, ImpositionTemplate, PrintSize, ProductCategory
+from .serialization import (
+    EXPORT_VERSION,
+    import_template_entry,
+    template_fields_from_dict,
+    template_to_dict,
+)
 
 
 def _published_icon(published: bool):
@@ -219,59 +225,17 @@ def _make_set_category_action(category):
     return action
 
 
-# ── Shared JSON serialisation helpers (mirrors apps/impose/views.py) ──────────
+# ── Shared JSON serialisation helpers ─────────────────────────────────────────
 
-_EXPORT_VERSION = 1
-
-_PT_FIELDS = [
-    "cut_width",
-    "cut_height",
-    "sheet_width",
-    "sheet_height",
-    "bleed",
-    "margin_top",
-    "margin_right",
-    "margin_bottom",
-    "margin_left",
-    "barcode_x",
-    "barcode_y",
-    "barcode_width",
-    "barcode_height",
-]
-_PLAIN_FIELDS = ["name", "columns", "rows", "notes", "print_barcode"]
+_EXPORT_VERSION = EXPORT_VERSION
 
 
 def _tmpl_to_dict(tmpl):
-    d = {f: getattr(tmpl, f) for f in _PLAIN_FIELDS}
-    for f in _PT_FIELDS:
-        val = getattr(tmpl, f)
-        d[f] = round(float(val) / POINTS_PER_INCH, 6) if val is not None else None
-    d["product_category"] = (
-        tmpl.product_category.name if tmpl.product_category else None
-    )
-    return d
+    return template_to_dict(tmpl)
 
 
 def _dict_to_fields(d):
-    fields = {f: d.get(f) for f in _PLAIN_FIELDS}
-    for f in _PT_FIELDS:
-        val = d.get(f)
-        fields[f] = round(float(val) * POINTS_PER_INCH, 3) if val is not None else None
-    for f in ["bleed", "margin_top", "margin_right", "margin_bottom", "margin_left"]:
-        if fields[f] is None:
-            fields[f] = 0
-    for f in ["barcode_width", "barcode_height"]:
-        if fields[f] is None:
-            fields[f] = 90.0 if f == "barcode_width" else 25.2
-    if fields.get("print_barcode") is None:
-        fields["print_barcode"] = True
-    cat_name = d.get("product_category") or ""
-    if cat_name:
-        cat = ProductCategory.objects.filter(name=cat_name).first()
-        fields["product_category_id"] = cat.pk if cat else None
-    else:
-        fields["product_category_id"] = None
-    return fields
+    return template_fields_from_dict(d)
 
 
 # ── Bulk action: export selected templates as JSON ─────────────────────────────
@@ -439,19 +403,12 @@ class ImpositionTemplateAdmin(admin.ModelAdmin):
         def _in(pts):
             return str(round(float(pts) / PT, 6)) if pts is not None else ""
 
-        if tmpl.cut_size_id:
-            cut_w = _in(tmpl.cut_size.width)
-            cut_h = _in(tmpl.cut_size.height)
-        else:
-            cut_w = _in(tmpl.cut_width)
-            cut_h = _in(tmpl.cut_height)
-
-        if tmpl.sheet_size_id:
-            sheet_w = _in(tmpl.sheet_size.width)
-            sheet_h = _in(tmpl.sheet_size.height)
-        else:
-            sheet_w = _in(tmpl.sheet_width)
-            sheet_h = _in(tmpl.sheet_height)
+        cut_dims = tmpl.effective_cut_dims
+        cut_w = _in(cut_dims[0]) if cut_dims else ""
+        cut_h = _in(cut_dims[1]) if cut_dims else ""
+        sheet_dims = tmpl.effective_sheet_dims
+        sheet_w = _in(sheet_dims[0]) if sheet_dims else ""
+        sheet_h = _in(sheet_dims[1]) if sheet_dims else ""
 
         return _build_preview_svg(
             {
@@ -494,18 +451,6 @@ class ImpositionTemplateAdmin(admin.ModelAdmin):
                 size_type__in=[PrintSize.SizeType.SHEET, PrintSize.SizeType.BOTH]
             ).order_by("name")
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
-
-    def save_model(self, request, obj, form, change):
-        """Copy dimensions from the selected PrintSize FKs into the scalar fields."""
-        if obj.sheet_size_id:
-            ss = obj.sheet_size
-            obj.sheet_width = ss.width
-            obj.sheet_height = ss.height
-        if obj.cut_size_id:
-            cs = obj.cut_size
-            obj.cut_width = cs.width
-            obj.cut_height = cs.height
-        super().save_model(request, obj, form, change)
 
     def get_actions(self, request):
         actions = super().get_actions(request)
@@ -554,49 +499,35 @@ class ImpositionTemplateAdmin(admin.ModelAdmin):
                     entries = (
                         payload
                         if isinstance(payload, list)
-                        else payload.get("templates", [])
+                        else (
+                            payload.get("templates", [])
+                            if isinstance(payload, dict)
+                            else []
+                        )
                     )
-                    created = updated = skipped = errors = 0
+                    counts = {"created": 0, "updated": 0, "skipped": 0, "error": 0}
                     for d in entries:
-                        name = (d.get("name") or "").strip()
-                        if not name:
-                            errors += 1
-                            continue
-                        try:
-                            fields = _dict_to_fields(d)
-                        except Exception as exc:
-                            self.message_user(
-                                request,
-                                f"Skipped '{name}': {exc}",
-                                level=messages.WARNING,
-                            )
-                            errors += 1
-                            continue
-                        existing = ImpositionTemplate.objects.filter(name=name).first()
-                        if existing:
-                            if overwrite:
-                                for k, v in fields.items():
-                                    setattr(existing, k, v)
-                                existing.save()
-                                updated += 1
-                            else:
-                                skipped += 1
-                        else:
-                            ImpositionTemplate.objects.create(**fields)
-                            created += 1
+                        action, warning = import_template_entry(d, overwrite)
+                        counts[action] += 1
+                        if warning:
+                            self.message_user(request, warning, level=messages.WARNING)
 
                     parts = []
-                    if created:
-                        parts.append(f"{created} created")
-                    if updated:
-                        parts.append(f"{updated} updated")
-                    if skipped:
-                        parts.append(f"{skipped} skipped (use Overwrite to replace)")
-                    if errors:
-                        parts.append(f"{errors} invalid entries ignored")
+                    if counts["created"]:
+                        parts.append(f"{counts['created']} created")
+                    if counts["updated"]:
+                        parts.append(f"{counts['updated']} updated")
+                    if counts["skipped"]:
+                        parts.append(
+                            f"{counts['skipped']} skipped (use Overwrite to replace)"
+                        )
+                    if counts["error"]:
+                        parts.append(f"{counts['error']} invalid entries ignored")
                     self.message_user(
                         request,
-                        "Import complete: " + ", ".join(parts) + ".",
+                        "Import complete: "
+                        + (", ".join(parts) or "nothing to do")
+                        + ".",
                         level=messages.SUCCESS,
                     )
 

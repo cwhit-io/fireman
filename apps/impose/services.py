@@ -1148,14 +1148,16 @@ def get_template_effective_margins(template) -> dict:
         cell_w, cell_h          — per-cell size (includes bleed on both sides)
         cell_trim_w, cell_trim_h — trim area inside bleed
     """
-    sheet_w = float(template.sheet_width)
-    sheet_h = float(template.sheet_height)
+    sheet_dims = template.effective_sheet_dims
+    sheet_w = float(sheet_dims[0])
+    sheet_h = float(sheet_dims[1])
     bleed = float(template.bleed)
     cols = template.columns
     rows = template.rows
 
-    cut_w = float(template.cut_width) if template.cut_width is not None else None
-    cut_h = float(template.cut_height) if template.cut_height is not None else None
+    cut_dims = template.effective_cut_dims
+    cut_w = float(cut_dims[0]) if cut_dims else None
+    cut_h = float(cut_dims[1]) if cut_dims else None
 
     if cut_w is not None and cut_h is not None:
         # Cell size is always derived from the physical cut dimensions — these

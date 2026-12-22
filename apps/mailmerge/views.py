@@ -616,15 +616,13 @@ class MailMergeJobSendGangupToFieryView(MailMergeAccessMixin, View):
                 send_path = tmp_path
 
             sheet_size_pt = None
-            if (
-                job.impose_template
-                and job.impose_template.sheet_width
-                and job.impose_template.sheet_height
-            ):
-                sheet_size_pt = (
-                    float(job.impose_template.sheet_width),
-                    float(job.impose_template.sheet_height),
-                )
+            if job.impose_template:
+                sheet_dims = job.impose_template.effective_sheet_dims
+                if sheet_dims:
+                    sheet_size_pt = (
+                        float(sheet_dims[0]),
+                        float(sheet_dims[1]),
+                    )
 
             title = f"{job.name or str(job.pk)}_master"
             send_to_fiery(
@@ -689,15 +687,13 @@ class MailMergeJobSendAddressesToFieryView(MailMergeAccessMixin, View):
                     interleave_blank_pages(f, tmp, merge_page=job.merge_page)
 
             sheet_size_pt = None
-            if (
-                job.impose_template
-                and job.impose_template.sheet_width
-                and job.impose_template.sheet_height
-            ):
-                sheet_size_pt = (
-                    float(job.impose_template.sheet_width),
-                    float(job.impose_template.sheet_height),
-                )
+            if job.impose_template:
+                sheet_dims = job.impose_template.effective_sheet_dims
+                if sheet_dims:
+                    sheet_size_pt = (
+                        float(sheet_dims[0]),
+                        float(sheet_dims[1]),
+                    )
 
             title = f"{job.name or str(job.pk)}_addresses"
             send_to_fiery(

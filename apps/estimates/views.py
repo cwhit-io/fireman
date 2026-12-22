@@ -106,20 +106,23 @@ def _size_templates():
     rows = ImpositionTemplate.objects.select_related(
         "product_category", "sheet_size", "cut_size"
     ).order_by("product_category__name", "name")
-    return [
-        {
-            "id": t.pk,
-            "name": t.picker_label,
-            "category_id": t.product_category_id or "",
-            "up": (t.columns or 1) * (t.rows or 1),
-            "stock_size": (
-                stock_size_for_sheet(t.sheet_size.width, t.sheet_size.height)
-                if t.sheet_size
-                else ""
-            ),
-        }
-        for t in rows
-    ]
+    templates = []
+    for t in rows:
+        sheet_dims = t.effective_sheet_dims
+        templates.append(
+            {
+                "id": t.pk,
+                "name": t.picker_label,
+                "category_id": t.product_category_id or "",
+                "up": (t.columns or 1) * (t.rows or 1),
+                "stock_size": (
+                    stock_size_for_sheet(sheet_dims[0], sheet_dims[1])
+                    if sheet_dims
+                    else ""
+                ),
+            }
+        )
+    return templates
 
 
 def _edit(request, estimate: Estimate | None):

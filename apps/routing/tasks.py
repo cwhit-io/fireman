@@ -66,8 +66,9 @@ def send_job_task(job_id: str, duplex_override: str | None = None) -> dict | Non
         sheet_size_pt = None
         if job.imposition_template_id and job.imposed_file:
             tmpl = job.imposition_template
-            if tmpl and tmpl.sheet_width and tmpl.sheet_height:
-                sheet_size_pt = (float(tmpl.sheet_width), float(tmpl.sheet_height))
+            dims = tmpl.effective_sheet_dims if tmpl else None
+            if dims:
+                sheet_size_pt = (float(dims[0]), float(dims[1]))
 
         result = send_to_fiery(
             pdf_file.path,

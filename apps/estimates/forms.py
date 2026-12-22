@@ -355,11 +355,10 @@ class EstimateLineForm(forms.Form):
                 cleaned["pieces_per_sheet"] = max(
                     1, (template.columns or 1) * (template.rows or 1)
                 )
+                sheet_dims = template.effective_sheet_dims
                 fit = (
-                    stock_size_for_sheet(
-                        template.sheet_size.width, template.sheet_size.height
-                    )
-                    if template.sheet_size
+                    stock_size_for_sheet(sheet_dims[0], sheet_dims[1])
+                    if sheet_dims
                     else ""
                 )
                 stock = STOCKS_BY_KEY.get(cleaned.get("stock_key") or "")

@@ -53,9 +53,10 @@ def run_preflight_for_job(job, pdf_bytes: bytes | None = None) -> None:
     trim_w = trim_h = 0.0
     tmpl = job.imposition_template
     if tmpl:
-        if tmpl.cut_width and tmpl.cut_height:
-            trim_w = float(tmpl.cut_width)
-            trim_h = float(tmpl.cut_height)
+        cut_dims = tmpl.effective_cut_dims
+        if cut_dims:
+            trim_w = float(cut_dims[0])
+            trim_h = float(cut_dims[1])
 
     if pdf_bytes is None:
         try:

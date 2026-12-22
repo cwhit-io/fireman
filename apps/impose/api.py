@@ -1,7 +1,11 @@
 from typing import Literal
 
+from django.core.exceptions import ValidationError
 from django.shortcuts import get_object_or_404
 from ninja import Router, Schema
+from ninja.errors import HttpError
+
+from .serialization import format_validation_error
 
 router = Router(tags=["impose"])
 
@@ -30,6 +34,8 @@ class TemplateIn(Schema):
     name: str
     sheet_width: float
     sheet_height: float
+    cut_width: float | None = None
+    cut_height: float | None = None
     bleed: float = 0.0
     columns: int = 1
     rows: int = 1
@@ -64,10 +70,16 @@ def get_template(request, template_id: int):
     "/templates", response=TemplateOut, summary="Create an imposition template"
 )
 def create_template(request, data: TemplateIn):
-    """Create and persist a new imposition template."""
+    """Create and persist a new imposition template after model validation."""
     from apps.impose.models import ImpositionTemplate
 
-    return ImpositionTemplate.objects.create(**data.dict())
+    template = ImpositionTemplate(**data.dict())
+    try:
+        template.full_clean()
+    except ValidationError as exc:
+        raise HttpError(400, format_validation_error(exc)) from None
+    template.save()
+    return template
 
 
 @router.post("/{job_id}/impose", summary="Queue imposition for a job")
