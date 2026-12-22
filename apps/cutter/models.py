@@ -104,6 +104,14 @@ class CutterProfile(models.Model):
     crease_lines = models.JSONField(default=list, blank=True)
     slit_lines = models.JSONField(default=list, blank=True)
     perforation_lines = models.JSONField(default=list, blank=True)
+    duplo_settings = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=(
+            "Validated Duplo job settings (marks, slitter/cut/crease units, "
+            "slot modules/tools/patterns, machine flags, opaque bytes)."
+        ),
+    )
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -216,6 +224,17 @@ class CutterProfile(models.Model):
             value = getattr(self, field_name)
             if value is not None and not isinstance(value, list):
                 errors[field_name] = "Must be a JSON list of line definitions."
+        if self.duplo_settings is not None and not isinstance(
+            self.duplo_settings, dict
+        ):
+            errors["duplo_settings"] = "Must be a JSON object."
+        elif self.duplo_settings:
+            from .duplo import DuploFormatError, validate_duplo_settings
+
+            try:
+                validate_duplo_settings(self.duplo_settings)
+            except DuploFormatError as exc:
+                errors["duplo_settings"] = str(exc)
 
         sheet = self.effective_sheet_dims
         cut = self.effective_cut_dims
