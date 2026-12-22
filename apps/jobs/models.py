@@ -198,7 +198,7 @@ class PrintJob(models.Model):
             if self.impressions is not None:
                 text += f" — {self.impressions} impression{'s' if self.impressions != 1 else ''}"
             return ("success", text + ".")
-        if self.status == self.Status.ERROR and self.printer_job_id:
+        if self.status == self.Status.ERROR:
             return (
                 "error",
                 self.error_message or "The printer did not print this job.",

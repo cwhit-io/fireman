@@ -41,6 +41,25 @@ def _apply_job_search(qs, query: str):
     )
 
 
+def _preview_grid_for_template(template) -> dict | None:
+    """Effective geometry for the job-detail cut-line overlay (matches imposition)."""
+    if template is None:
+        return None
+    cut_dims = template.effective_cut_dims
+    if not cut_dims:
+        return None
+    sheet_dims = template.effective_sheet_dims
+    return {
+        "cut_w_pt": float(cut_dims[0]),
+        "cut_h_pt": float(cut_dims[1]),
+        "sheet_w_pt": float(sheet_dims[0]) if sheet_dims else None,
+        "sheet_h_pt": float(sheet_dims[1]) if sheet_dims else None,
+        "bleed_pt": float(template.bleed or 0),
+        "columns": int(template.columns or 1),
+        "rows": int(template.rows or 1),
+    }
+
+
 class JobListView(LoginRequiredMixin, ListView):
     model = PrintJob
     template_name = "jobs/job_list.html"
@@ -105,6 +124,7 @@ class JobDetailView(LoginRequiredMixin, DetailView):
             .get_queryset()
             .select_related(
                 "imposition_template__cutter_program",
+                "imposition_template__cut_size",
                 "imposition_template__sheet_size",
                 "cutter_program",
                 "routing_preset",
@@ -131,6 +151,7 @@ class JobDetailView(LoginRequiredMixin, DetailView):
                 sheets_needed = math.ceil(job.page_count / per_sheet)
                 ctx["sheets_needed"] = sheets_needed
                 ctx["sheets_remaining"] = max(sheets_needed - 1, 0)
+        ctx["preview_grid"] = _preview_grid_for_template(tmpl)
         ctx["fiery_name"] = compute_fiery_name(job)
         return ctx
 
@@ -141,7 +162,11 @@ class JobUploadView(LoginRequiredMixin, View):
     @staticmethod
     def _template_context(category_id=None, selected_template=""):
         qs = ImpositionTemplate.objects.select_related(
-            "product_category", "routing_preset", "cutter_program", "cut_size"
+            "product_category",
+            "routing_preset",
+            "cutter_program",
+            "cut_size",
+            "sheet_size",
         ).order_by("cut_width", "cut_height", "name")
         categories = (
             ProductCategory.objects.annotate(
@@ -703,6 +728,7 @@ def calc_sheets(request, pk):
         "templates": ImpositionTemplate.objects.select_related(
             "product_category", "routing_preset"
         ).order_by("name"),
+        "preview_grid": _preview_grid_for_template(tmpl),
         "fiery_name": compute_fiery_name(job),
     }
     return render(request, "jobs/job_detail.html", ctx)

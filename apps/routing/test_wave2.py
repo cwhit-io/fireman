@@ -214,3 +214,55 @@ def test_resend_replaces_old_ids(client, django_user_model):
         client.post(reverse("jobs:resend", kwargs={"pk": job.pk}))
     job.refresh_from_db()
     assert job.status == "sent" and job.fiery_job_id == "new"
+
+
+@pytest.mark.django_db
+def test_held_job_endpoints_accept_printops_bearer(settings, client, api_auth_headers):
+    settings.FIERY_TRANSPORT = "api"
+    job = PrintJob.objects.create(
+        status="sent", fiery_job_id="abc", printer_job_name="held.pdf"
+    )
+    held = {
+        "id": "abc",
+        "status": "done spooling",
+        "state": "done spooling",
+        "pqm queue": "hold",
+    }
+    with patch.object(api, "get_pooled_fiery_client") as pool:
+        pool.return_value.get_job.return_value = held
+
+        patch_resp = client.patch(
+            f"/api/routing/{job.pk}/fiery-attributes",
+            data='{"attributes": {"copies": 2}}',
+            content_type="application/json",
+            **api_auth_headers,
+        )
+        assert patch_resp.status_code == 200
+        pool.return_value.update_job_attributes.assert_called_once_with(
+            "abc", {"copies": 2}
+        )
+
+        delete_resp = client.delete(
+            f"/api/routing/{job.pk}/fiery-job", **api_auth_headers
+        )
+        assert delete_resp.status_code == 200
+        pool.return_value.delete_job.assert_called_once_with("abc")
+
+    job.refresh_from_db()
+    assert job.fiery_job_id == ""
+    assert job.status == PrintJob.Status.ERROR
+    assert job.printer_state == "canceled"
+
+
+def test_openapi_operation_ids_are_unique(client, api_auth_headers):
+    response = client.get("/api/openapi.json", **api_auth_headers)
+    assert response.status_code == 200
+    schema = response.json()
+    operation_ids = []
+    for methods in schema["paths"].values():
+        for operation in methods.values():
+            if isinstance(operation, dict) and "operationId" in operation:
+                operation_ids.append(operation["operationId"])
+    assert len(operation_ids) == len(set(operation_ids))
+    attrs_path = schema["paths"]["/api/routing/{job_id}/fiery-attributes"]
+    assert attrs_path["patch"]["operationId"] != attrs_path["put"]["operationId"]

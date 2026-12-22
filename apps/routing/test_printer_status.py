@@ -407,9 +407,15 @@ def test_api_missing_job_404_counted_explicitly():
         summary = reconcile.reconcile_sent_jobs()
     job.refresh_from_db()
     assert summary["not_found"] == 1
+    assert summary["failed"] == 1
     assert summary["unmatched"] == 1
-    assert job.status == PrintJob.Status.SENT
-    assert job.printer_state == ""
+    assert job.status == PrintJob.Status.ERROR
+    assert job.printer_state == "not_found"
+    assert "not found" in job.error_message.lower()
+    assert "404" in job.error_message
+    assert job.printed_at is None
+    assert job.printer_status[0] == "error"
+    assert "not found" in job.printer_status[1].lower()
 
 
 @pytest.mark.django_db
@@ -427,3 +433,20 @@ def test_api_unmatched_id_is_counted_without_closing_job():
     assert summary["not_found"] == 0
     assert summary["printed"] == 0
     assert job.status == PrintJob.Status.SENT
+
+
+@pytest.mark.django_db
+def test_api_missing_job_404_no_longer_reconciled_as_sent():
+    job = _sent_job("13x19 Cover_flyer", fiery_job_id="A00244361.6B297B89.1287")
+    from apps.routing import fiery_api
+
+    with mock.patch.object(fiery_api, "get_pooled_fiery_client") as factory:
+        factory.return_value.get_job.side_effect = fiery_api.FieryApiError(
+            "Fiery API GET /live/api/v5/jobs/... failed (HTTP 404)", status_code=404
+        )
+        reconcile.reconcile_sent_jobs()
+        job.refresh_from_db()
+        assert job.status == PrintJob.Status.ERROR
+        second = reconcile.reconcile_sent_jobs()
+    assert second["checked"] == 0
+    factory.return_value.get_job.assert_called_once()

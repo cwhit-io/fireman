@@ -201,8 +201,21 @@ def _held_job(request, job_id):
     from .services import get_fiery_transport
 
     job = get_object_or_404(PrintJob, pk=job_id)
-    user = request.user
-    if not user.is_authenticated or not (user.is_staff or user.pk == job.owner_id):
+    from config.api import HELD_JOB_SCOPE
+
+    auth = getattr(request, "auth", None)
+    has_scope = getattr(auth, "has_scope", None)
+    service_authorized = callable(has_scope) and has_scope(HELD_JOB_SCOPE)
+    user = getattr(request, "user", None)
+    session_authorized = bool(
+        user is not None
+        and getattr(user, "is_authenticated", False)
+        and (
+            getattr(user, "is_staff", False)
+            or getattr(user, "pk", None) == job.owner_id
+        )
+    )
+    if not (service_authorized or session_authorized):
         raise HttpError(403, "Staff or job owner required")
     if (
         get_fiery_transport() != "api"
@@ -227,8 +240,14 @@ def _held_job(request, job_id):
     return job, client
 
 
-@router.patch("/{job_id}/fiery-attributes")
-@router.put("/{job_id}/fiery-attributes")
+@router.patch(
+    "/{job_id}/fiery-attributes",
+    operation_id="apps_routing_api_edit_attributes",
+)
+@router.put(
+    "/{job_id}/fiery-attributes",
+    operation_id="apps_routing_api_put_attributes",
+)
 def edit_attributes(request, job_id: UUID, data: AttributesIn):
     try:
         job, client = _held_job(request, job_id)

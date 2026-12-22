@@ -6,7 +6,7 @@ publication/mail-merge flags. References are exported by name and resolved
 tolerantly on import so older exports without those keys still load.
 """
 
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
 
@@ -113,8 +113,59 @@ def _resolve_reference(model, value, *, aliases=()):
     return None
 
 
-def template_fields_from_dict(d: dict) -> dict:
-    """Convert an exported dict back to model kwargs (dimensions in points)."""
+def _coerce_count(value, field_name: str) -> int:
+    """Coerce a JSON grid count to an int, rejecting non-integer values."""
+    if value is None:
+        return 1
+    if isinstance(value, bool):
+        raise ValueError(f"{field_name} must be an integer.")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float | Decimal):
+        if value != int(value):
+            raise ValueError(f"{field_name} must be an integer.")
+        return int(value)
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            raise ValueError(f"{field_name} must be an integer.")
+        try:
+            return int(text, 10)
+        except ValueError:
+            try:
+                number = Decimal(text)
+            except InvalidOperation:
+                raise ValueError(f"{field_name} must be an integer.") from None
+            if number != number.to_integral_value():
+                raise ValueError(f"{field_name} must be an integer.") from None
+            return int(number)
+    raise ValueError(f"{field_name} must be an integer.")
+
+
+def _reference_field(
+    fields: dict,
+    raw,
+    source_key: str,
+    model,
+    field_key: str,
+    *,
+    aliases=(),
+    unresolved: list | None = None,
+) -> None:
+    text = _reference_text(raw)
+    obj = _resolve_reference(model, raw, aliases=aliases)
+    fields[field_key] = obj.pk if obj else None
+    if unresolved is not None and text and obj is None:
+        unresolved.append({"source": source_key, "field": field_key, "value": text})
+
+
+def template_fields_from_dict(d: dict, *, unresolved: list | None = None) -> dict:
+    """Convert an exported dict back to model kwargs (dimensions in points).
+
+    If *unresolved* is a list, unresolved non-empty named references are
+    appended to it as ``{"source", "field", "value"}`` dicts so importers can
+    warn and preserve existing links.
+    """
     if not isinstance(d, dict):
         raise ValueError("entry is not a JSON object")
 
@@ -129,10 +180,8 @@ def template_fields_from_dict(d: dict) -> dict:
         if fields[f] is None:
             fields[f] = Decimal("90.0") if f == "barcode_width" else Decimal("25.2")
 
-    if fields.get("columns") is None:
-        fields["columns"] = 1
-    if fields.get("rows") is None:
-        fields["rows"] = 1
+    fields["columns"] = _coerce_count(fields.get("columns"), "columns")
+    fields["rows"] = _coerce_count(fields.get("rows"), "rows")
     if fields.get("notes") is None:
         fields["notes"] = ""
 
@@ -144,25 +193,51 @@ def template_fields_from_dict(d: dict) -> dict:
     if fields.get("is_published") is None:
         fields["is_published"] = True
 
-    category = _resolve_reference(ProductCategory, d.get("product_category"))
-    fields["product_category_id"] = category.pk if category else None
-
-    cut_size = _resolve_reference(PrintSize, d.get("cut_size"))
-    fields["cut_size_id"] = cut_size.pk if cut_size else None
-
-    sheet_size = _resolve_reference(PrintSize, d.get("sheet_size"))
-    fields["sheet_size_id"] = sheet_size.pk if sheet_size else None
+    _reference_field(
+        fields,
+        d.get("product_category"),
+        "product_category",
+        ProductCategory,
+        "product_category_id",
+        unresolved=unresolved,
+    )
+    _reference_field(
+        fields,
+        d.get("cut_size"),
+        "cut_size",
+        PrintSize,
+        "cut_size_id",
+        unresolved=unresolved,
+    )
+    _reference_field(
+        fields,
+        d.get("sheet_size"),
+        "sheet_size",
+        PrintSize,
+        "sheet_size_id",
+        unresolved=unresolved,
+    )
 
     from apps.cutter.models import CutterProgram
     from apps.routing.models import RoutingPreset
 
-    routing_preset = _resolve_reference(RoutingPreset, d.get("routing_preset"))
-    fields["routing_preset_id"] = routing_preset.pk if routing_preset else None
-
-    cutter_program = _resolve_reference(
-        CutterProgram, d.get("cutter_program"), aliases=("duplo_code",)
+    _reference_field(
+        fields,
+        d.get("routing_preset"),
+        "routing_preset",
+        RoutingPreset,
+        "routing_preset_id",
+        unresolved=unresolved,
     )
-    fields["cutter_program_id"] = cutter_program.pk if cutter_program else None
+    _reference_field(
+        fields,
+        d.get("cutter_program"),
+        "cutter_program",
+        CutterProgram,
+        "cutter_program_id",
+        aliases=("duplo_code",),
+        unresolved=unresolved,
+    )
 
     return fields
 
@@ -188,20 +263,27 @@ def import_template_entry(d, overwrite: bool = False) -> tuple[str, str | None]:
     name = (d.get("name") or "").strip() if isinstance(d.get("name"), str) else ""
     if not name:
         return ("error", "Skipped entry with missing name.")
+    unresolved: list[dict] = []
     try:
-        fields = template_fields_from_dict(d)
+        fields = template_fields_from_dict(d, unresolved=unresolved)
     except Exception as exc:
         return ("error", f"Skipped '{name}': {exc}")
     fields["name"] = name
 
     existing = ImpositionTemplate.objects.filter(name=name).first()
+    unresolved_keys = {entry["field"] for entry in unresolved}
     if existing is not None:
         if not overwrite:
             return ("skipped", None)
         obj = existing
+        preserved = []
         for key, value in fields.items():
-            if _SOURCE_KEYS.get(key, key) in d:
-                setattr(obj, key, value)
+            if _SOURCE_KEYS.get(key, key) not in d:
+                continue
+            if key in unresolved_keys:
+                preserved.append(key)
+                continue
+            setattr(obj, key, value)
         for relation in (
             "product_category",
             "cut_size",
@@ -213,13 +295,33 @@ def import_template_entry(d, overwrite: bool = False) -> tuple[str, str | None]:
     else:
         obj = ImpositionTemplate(**fields)
 
-    obj.sync_geometry_from_sizes()
     try:
+        obj.sync_geometry_from_sizes()
         obj.full_clean()
     except ValidationError as exc:
         return ("error", f"Skipped '{name}': {format_validation_error(exc)}")
+    except Exception as exc:
+        return ("error", f"Skipped '{name}': {exc}")
     try:
         obj.save()
     except Exception as exc:
         return ("error", f"Skipped '{name}': {exc}")
-    return ("updated" if existing is not None else "created", None)
+
+    warning = None
+    if unresolved:
+        details = ", ".join(
+            f"{entry['source']} '{entry['value']}'" for entry in unresolved
+        )
+        if existing is not None:
+            preserved_details = ", ".join(
+                _SOURCE_KEYS.get(key, key) for key in preserved
+            )
+            suffix = (
+                f"; existing link(s) preserved for {preserved_details}"
+                if preserved_details
+                else ""
+            )
+        else:
+            suffix = "; links left empty"
+        warning = f"Template '{name}': unresolved reference(s) {details}{suffix}."
+    return ("updated" if existing is not None else "created", warning)
