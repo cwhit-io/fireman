@@ -21,7 +21,7 @@ class ImportExportAdminMixin:
     Required class attributes
     -------------------------
     import_label : str
-        Human label shown in the import panel heading, e.g. "Routing Presets".
+        Human label shown in the import panel heading, e.g. "Printer Profiles".
     export_filename : str
         Suggested download filename, e.g. "printer_profiles.json".
     export_key : str

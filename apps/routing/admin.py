@@ -121,16 +121,19 @@ class PrinterProfileAdmin(admin.ModelAdmin):
         if not obj or not obj.paper_stock_id:
             return "No paper stock linked"
         stock = obj.paper_stock
+        stock_url = reverse("admin:estimates_paperstock_change", args=[stock.pk])
         if stock.fiery_pcmid:
             return format_html(
                 '<span class="press-badge press-sync-synced">pcmid {}</span> '
-                "<span>{}</span>",
+                '<a href="{}">{}</a>',
                 stock.fiery_pcmid,
+                stock_url,
                 stock.name,
             )
         return format_html(
             '<span class="press-badge press-sync-not-synced">No catalog match</span> '
-            "<span>{}</span>",
+            '<a href="{}">{}</a>',
+            stock_url,
             stock.name,
         )
 

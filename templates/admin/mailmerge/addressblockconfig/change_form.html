@@ -3,83 +3,32 @@
 
 {% block extrahead %}
 {{ block.super }}
-<style>
-#mm-preview-panel {
-  position: fixed;
-  bottom: 16px;
-  right: 16px;
-  z-index: 9999;
-  width: 360px;
-  background: #fff;
-  border: 1px solid #dee2e6;
-  border-radius: 6px;
-  box-shadow: 0 4px 18px rgba(0,0,0,.18);
-  padding: 12px 14px 10px;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-}
-#mm-preview-panel h4 {
-  font-size: 11px;
-  font-weight: 600;
-  color: #444;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  margin: 0 0 6px;
-}
-#mm-preview-canvas-wrap {
-  background: #e5e7eb;
-  border-radius: 4px;
-  padding: 8px;
-  display: flex;
-  justify-content: center;
-  overflow: hidden;
-}
-#mm-preview-canvas {
-  max-width: 100%;
-  cursor: grab;
-}
-#mm-preview-label {
-  font-size: 10px;
-  color: #9ca3af;
-  text-align: center;
-  margin: 5px 0 0;
-  line-height: 1.4;
-}
-@media (max-width: 900px) {
-  #mm-preview-panel { position: static; width: auto; margin: 16px 0; box-shadow: none; }
-}
-</style>
 <script src="{% static 'js/impose/template.js' %}" defer></script>
 <script src="{% static 'js/mailmerge/preview.js' %}" defer></script>
 {% endblock %}
 
 {% block content %}
-{{ block.super }}
-<style>
-  /* Limit the admin main content width on this template's change form */
-  #content-main { max-width: 800px; margin-right: auto; }
-  /* Ensure preview panel doesn't overlap when viewport is narrow */
-  @media (max-width: 900px) {
-    #impose-layout-preview { right: 8px; left: 8px; width: calc(100% - 16px); position:static; margin-top:16px; }
-  }
-</style>
-<div id="mm-preview-panel">
-  <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
-    <h4 style="margin:0;">Address Block Preview</h4>
-    <span style="font-size:10px; color:#bbb;">Drag blocks to reposition</span>
-  </div>
-  <div id="mm-preview-canvas-wrap">
-    <canvas id="mm-preview-canvas"></canvas>
-  </div>
-  <p id="mm-preview-label"></p>
-  <p style="font-size:10px; color:#bbb; margin:4px 0 0;">
-    Blue&nbsp;=&nbsp;address&nbsp;&nbsp;&middot;&nbsp;&nbsp;Amber&nbsp;=&nbsp;IMb barcode&nbsp;&nbsp;&middot;&nbsp;&nbsp;Green&nbsp;=&nbsp;tray ID
-  </p>
-  <hr style="border:none; border-top:1px solid #eee; margin:8px 0;">
-  <p style="font-size:10px; font-weight:600; color:#555; margin:0 0 5px; text-transform:uppercase; letter-spacing:0.05em;">Click to insert field</p>
-  <div id="mm-field-chips" style="display:flex; flex-wrap:wrap; gap:4px;"></div>
-  <p style="font-size:10px; color:#bbb; margin:5px 0 0;">
-    Fields are substituted from the uploaded CSV. Blank fields are skipped automatically.
-  </p>
+<div class="ember-address-admin">
+  {{ block.super }}
+  <aside id="mm-preview-panel" class="ember-address-preview" aria-label="Address block preview">
+    <div class="ember-address-preview-head">
+      <h4>Address Block Preview</h4>
+      <span class="ember-address-drag-hint">Drag blocks to reposition</span>
+    </div>
+    <div id="mm-preview-canvas-wrap" class="ember-address-canvas-wrap">
+      <canvas id="mm-preview-canvas"></canvas>
+    </div>
+    <p id="mm-preview-label" class="ember-address-label"></p>
+    <p class="ember-address-legend">
+      Blue&nbsp;=&nbsp;address&nbsp;&nbsp;&middot;&nbsp;&nbsp;Amber&nbsp;=&nbsp;IMb barcode&nbsp;&nbsp;&middot;&nbsp;&nbsp;Green&nbsp;=&nbsp;tray ID
+    </p>
+    <hr class="ember-address-rule">
+    <p class="ember-address-chips-title">Click to insert field</p>
+    <div id="mm-field-chips" class="ember-address-chips"></div>
+    <p class="ember-address-hint">
+      Fields are substituted from the uploaded CSV. Blank fields are skipped automatically.
+    </p>
+  </aside>
 </div>
 
 <script>
@@ -113,15 +62,9 @@
       var field = pair[0], title = pair[1];
       var btn = document.createElement('button');
       btn.type = 'button';
+      btn.className = 'ember-field-chip';
       btn.textContent = '{' + field + '}';
       btn.title = title;
-      btn.style.cssText = (
-        'font-family:monospace; font-size:10px; padding:2px 6px; border-radius:3px; ' +
-        'border:1px solid #c0c0c0; background:#f8f8f8; cursor:pointer; color:#333; ' +
-        'white-space:nowrap;'
-      );
-      btn.addEventListener('mouseenter', function () { btn.style.background = '#e8f0fe'; btn.style.borderColor = '#4a8aef'; });
-      btn.addEventListener('mouseleave', function () { btn.style.background = '#f8f8f8'; btn.style.borderColor = '#c0c0c0'; });
       btn.addEventListener('click', function () {
         var token  = '{' + field + '}';
         var start  = ta.selectionStart;

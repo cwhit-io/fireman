@@ -132,7 +132,12 @@ class PaperStockAdmin(admin.ModelAdmin):
                     ("cmp_item", "carton"),
                     "price_per_m",
                     "notes",
-                ]
+                ],
+                "description": (
+                    "PaperStock is the paper record: stable key, local pricing, "
+                    "sheet size, and read-only Fiery media identity. Print settings "
+                    "live on PrinterProfile; cutter geometry lives on CutterProfile."
+                ),
             },
         ),
         (

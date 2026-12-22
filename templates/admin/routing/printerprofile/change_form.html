@@ -3,13 +3,11 @@
 
 {% block object-tools-items %}
   {% if original %}
-    <li>
-      <a href="{% url 'admin:routing_printerprofile_duplicate' original.pk %}"
-         class="btn btn-sm btn-info rounded-md">
-        Duplicate
-        <i class="fa fa-copy px-1"></i>
-      </a>
-    </li>
+    <a href="{% url 'admin:routing_printerprofile_duplicate' original.pk %}"
+       class="btn btn-sm btn-info rounded-md">
+      Duplicate
+      <i class="fa fa-copy px-1"></i>
+    </a>
   {% endif %}
   {{ block.super }}
 {% endblock %}
@@ -77,10 +75,12 @@
             <h2>Printer profile</h2>
           </header>
           <p class="tpl-card-desc">
-            A printer profile says <strong>how to print</strong> on its linked
+            A PrinterProfile says <strong>how to print</strong> on its linked
             paper stock: copies, duplex, color mode, finishing, Fiery options,
             and Hold/queue behaviour. Paper identity (pcmid and catalog media
-            attributes) stays on the <strong>PaperStock</strong>.
+            attributes) stays on the <strong>PaperStock</strong>; geometry,
+            barcode placement, and Duplo lines stay on the
+            <strong>CutterProfile</strong>.
           </p>
           <p class="tpl-card-desc">
             No geometry or tray numbers live here. PaperStock carries the

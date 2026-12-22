@@ -1,0 +1,28 @@
+{% load i18n %}
+<div id="admin-import-panel" class="ember-import-panel" hidden>
+  <h3 class="ember-import-title">Import {{ import_label }} from JSON</h3>
+
+  {% if import_note %}
+  <p class="ember-import-note">{{ import_note }}</p>
+  {% endif %}
+
+  <form method="post" enctype="multipart/form-data" action="" data-import-form>
+    {% csrf_token %}
+    <input type="hidden" name="import_json" value="1">
+    <div class="ember-import-grid">
+      <div class="ember-import-field">
+        <label for="import_file" class="ember-import-label">
+          JSON file <span class="ember-import-required">*</span>
+        </label>
+        <input id="import_file" name="import_file" type="file"
+               accept=".json,application/json" required>
+      </div>
+      <label class="ember-import-check">
+        <input type="checkbox" name="overwrite_import">
+        <span>{{ overwrite_label|default:"Overwrite existing entries with the same name" }}</span>
+      </label>
+      <button type="submit" class="btn btn-sm btn-primary">Import</button>
+    </div>
+    <progress class="ember-import-progress" data-import-progress hidden></progress>
+  </form>
+</div>

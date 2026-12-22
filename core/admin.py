@@ -17,7 +17,7 @@ class UserAdmin(ImportExportAdminMixin, BaseUserAdmin):
         "can_use_mail_merge",
     )
     fieldsets = BaseUserAdmin.fieldsets + (
-        ("Permissions (Fireman)", {"fields": ("can_use_mail_merge",)}),
+        ("Mail merge access", {"fields": ("can_use_mail_merge",)}),
     )
     import_label = "Users"
     export_filename = "users.json"

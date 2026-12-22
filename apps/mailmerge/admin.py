@@ -1,6 +1,9 @@
 from django.contrib import admin
+from django.core.exceptions import PermissionDenied
 from django.db import models as db_models
 from django.forms import Textarea
+from django.http import HttpResponseRedirect
+from django.urls import reverse
 
 from .models import AddressBlockConfig, MailMergeJob
 
@@ -77,7 +80,10 @@ class AddressBlockConfigAdmin(admin.ModelAdmin):
                     "addr_block_width_in",
                 ),
                 "classes": ("collapse",),
-                "description": "Used only for the old frontend preview — not required.",
+                "description": (
+                    "Used only to size the live preview canvas in the admin form; "
+                    "it does not affect job processing."
+                ),
             },
         ),
     )
@@ -99,9 +105,9 @@ class AddressBlockConfigAdmin(admin.ModelAdmin):
 
     def changelist_view(self, request, extra_context=None):
         # Redirect straight to the single edit page.
+        if not self.has_view_permission(request):
+            raise PermissionDenied
         obj = AddressBlockConfig.get_solo()
-        from django.http import HttpResponseRedirect
-        from django.urls import reverse
 
         return HttpResponseRedirect(
             reverse("admin:mailmerge_addressblockconfig_change", args=[obj.pk])

@@ -48,11 +48,16 @@ def test_desk_lists_the_shop(client: Client):
     assert "📃" not in html
     assert "fa-person-military-pointing" not in html
     assert html.index(">Print Jobs<") < html.index(">Templates<")
-    assert html.index(">Templates<") < html.index(">Printers<")
+    assert html.index(">Templates<") < html.index(">Cutter Profiles<")
+    assert html.index(">Cutter Profiles<") < html.index(">Printer Profiles<")
     assert html.index("Shop") < html.index("Setup") < html.index("Records")
     assert html.index(">People<") < html.index(">Users<")
     assert html.index(">Users<") < html.index(">Groups<")
     assert ">Access<" not in html
+    assert "Templates pair a cutter profile (geometry)" in html
+    assert "Pairings: cutter geometry + printer settings" in html
+    assert "Sheet/cut geometry, barcode, Duplo layout" in html
+    assert "Paper identity, local pricing, Fiery pcmid" in html
     assert "Advent poster" in html
     assert "Needs a look" in html
     error_card = html[

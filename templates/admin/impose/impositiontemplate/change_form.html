@@ -8,29 +8,23 @@
 
 {% block object-tools-items %}
   {% if original %}
-    <li>
-      <a href="{% url 'admin:cutter_cutterprofile_add' %}?template={{ original.pk }}"
-         class="btn btn-sm btn-secondary rounded-md">
-        New cutter profile
-        <i class="fa fa-scissors px-1"></i>
-      </a>
-    </li>
+    <a href="{% url 'admin:cutter_cutterprofile_add' %}?template={{ original.pk }}"
+       class="btn btn-sm btn-secondary rounded-md">
+      New cutter profile
+      <i class="fa fa-scissors px-1"></i>
+    </a>
     {% if original.cutter_profile_id %}
-      <li>
-        <a href="{% url 'admin:cutter_cutterprofile_add' %}?duplicate={{ original.cutter_profile_id }}&template={{ original.pk }}"
-           class="btn btn-sm btn-secondary rounded-md">
-          Duplicate cutter profile
-          <i class="fa fa-copy px-1"></i>
-        </a>
-      </li>
-    {% endif %}
-    <li>
-      <a href="{% url 'admin:impose_impositiontemplate_duplicate' original.pk %}"
-         class="btn btn-sm btn-info rounded-md">
-        Duplicate
+      <a href="{% url 'admin:cutter_cutterprofile_add' %}?duplicate={{ original.cutter_profile_id }}&template={{ original.pk }}"
+         class="btn btn-sm btn-secondary rounded-md">
+        Duplicate cutter profile
         <i class="fa fa-copy px-1"></i>
       </a>
-    </li>
+    {% endif %}
+    <a href="{% url 'admin:impose_impositiontemplate_duplicate' original.pk %}"
+       class="btn btn-sm btn-info rounded-md">
+      Duplicate
+      <i class="fa fa-copy px-1"></i>
+    </a>
   {% endif %}
   {{ block.super }}
 {% endblock %}
@@ -137,6 +131,20 @@
       </div>
 
       <aside class="tpl-admin-aside">
+        <section class="tpl-card">
+          <header class="tpl-card-head">
+            <h2>How a template pairs</h2>
+          </header>
+          <p class="tpl-card-desc">
+            A template is the pairing record. <strong>Cutter profile</strong>
+            supplies sheet/cut geometry, barcode placement, and Duplo lines.
+            <strong>Printer profile</strong> supplies print settings and Fiery
+            options for its linked <strong>PaperStock</strong>, which carries the
+            paper identity and Fiery pcmid. The optional default paper stock
+            here overrides the job default when it fits the cutter sheet.
+          </p>
+        </section>
+
         <section id="impose-layout-preview"
                  class="tpl-card tpl-preview"
                  data-preview-url="{{ layout_preview_url }}">
