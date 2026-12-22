@@ -30,6 +30,15 @@ def _stock_post(**overrides):
         "carton": "5000",
         "price_per_m": "12.34",
         "notes": "created in admin",
+        # Print preset fields (edited on the stock since PrinterProfile retired).
+        "duplex": "auto",
+        "color_mode": "auto",
+        "finishing": "",
+        "fiery_preset_id": "",
+        "printer_queue": "fiery_hold",
+        "hold": "on",
+        "fiery_options": "{}",
+        "extra_lpr_options": "",
     }
     data.update(overrides)
     return data

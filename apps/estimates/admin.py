@@ -5,6 +5,8 @@ from django.shortcuts import get_object_or_404
 from django.urls import path, reverse
 from django.utils.html import format_html
 
+from apps.impose.options import dims_label, stock_sheet_dims
+
 from .forms import PaperStockAdminForm
 from .models import Estimate, PaperStock
 
@@ -90,9 +92,9 @@ class PaperStockAdmin(admin.ModelAdmin):
         "kind",
         "sheet_column",
         "price_column",
+        "preset_column",
         "core",
         "sync_badge",
-        "fiery_pcmid",
         "updated_at",
     ]
     list_display_links = ["key", "name"]
@@ -108,6 +110,7 @@ class PaperStockAdmin(admin.ModelAdmin):
     ordering = ["name"]
     readonly_fields = [
         "sync_badge",
+        "sheet_dimensions",
         "fiery_pcmid",
         "fiery_catalog_name",
         "fiery_media_type",
@@ -129,14 +132,16 @@ class PaperStockAdmin(admin.ModelAdmin):
                     "name",
                     ("kind", "active", "core"),
                     "sheet_size",
+                    "sheet_dimensions",
                     ("cmp_item", "carton"),
                     "price_per_m",
                     "notes",
                 ],
                 "description": (
                     "PaperStock is the paper record: stable key, local pricing, "
-                    "sheet size, and read-only Fiery media identity. Print settings "
-                    "live on PrinterProfile; cutter geometry lives on CutterProfile."
+                    "sheet size, and read-only Fiery media identity. Cutter "
+                    "geometry lives on CutterProfile; print settings live in "
+                    "this stock's own print preset below."
                 ),
             },
         ),
@@ -159,6 +164,29 @@ class PaperStockAdmin(admin.ModelAdmin):
             },
         ),
         (
+            "Print preset",
+            {
+                "fields": [
+                    ("duplex", "color_mode"),
+                    "finishing",
+                    ("fiery_preset_id", "printer_queue"),
+                    "hold",
+                    "fiery_options",
+                    "extra_lpr_options",
+                ],
+                "description": (
+                    "Print settings applied when a job prints on this stock. "
+                    "These fields were folded from the stock's old "
+                    "PrinterProfile — that screen is retired, so edit the "
+                    "preset here. Duplex and color mode default to the printer "
+                    "default. Hold submits to the Fiery Hold queue (required "
+                    "by the API transport). Fiery options are PPD attributes "
+                    "sent as job attributes (JSON object); extra LPR options "
+                    "are appended verbatim to the lpr command, one per line."
+                ),
+            },
+        ),
+        (
             "Timestamps",
             {"fields": [("created_at", "updated_at")], "classes": ["collapse"]},
         ),
@@ -166,15 +194,27 @@ class PaperStockAdmin(admin.ModelAdmin):
 
     @admin.display(description="Sheet")
     def sheet_column(self, obj):
-        if obj.sheet_size_id:
-            return obj.sheet_size.label
-        return "—"
+        dims = stock_sheet_dims(obj)
+        if dims is None:
+            return "—"
+        return dims_label(*dims)
+
+    @admin.display(description="Sheet dimensions")
+    def sheet_dimensions(self, obj):
+        dims = stock_sheet_dims(obj)
+        if dims is None:
+            return "—"
+        return dims_label(*dims)
 
     @admin.display(description="Price / 1,000")
     def price_column(self, obj):
         if obj.price_per_m is None:
             return "Unknown"
         return f"${obj.price_per_m}"
+
+    @admin.display(description="Print preset")
+    def preset_column(self, obj):
+        return f"{obj.duplex} · {obj.color_mode} · {obj.printer_queue}"
 
     @admin.display(description="Sync status")
     def sync_badge(self, obj):
@@ -183,6 +223,36 @@ class PaperStockAdmin(admin.ModelAdmin):
         return format_html(
             '<span class="press-badge press-sync-{}">{}</span>', slug, status
         )
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        field = super().formfield_for_dbfield(db_field, request, **kwargs)
+        if field is None:
+            return field
+        labels = {
+            "duplex": "Duplex",
+            "color_mode": "Color mode",
+            "finishing": "Finishing",
+            "fiery_preset_id": "Fiery preset ID",
+            "printer_queue": "Printer queue",
+            "hold": "Hold on Fiery",
+            "fiery_options": "Fiery options (JSON object)",
+            "extra_lpr_options": "Extra LPR options",
+        }
+        if db_field.name in labels:
+            field.label = labels[db_field.name]
+        return field
+
+    def save_model(self, request, obj, form, change):
+        # Keep the denormalized sheet dimension columns mirroring the
+        # sheet_size FK (the FK stays authoritative until the runtime
+        # cutover lane; the columns are what option pairing reads first).
+        if obj.sheet_size_id:
+            obj.sheet_width = obj.sheet_size.width
+            obj.sheet_height = obj.sheet_size.height
+        else:
+            obj.sheet_width = None
+            obj.sheet_height = None
+        super().save_model(request, obj, form, change)
 
     def get_urls(self):
         custom = [
@@ -218,6 +288,14 @@ class PaperStockAdmin(admin.ModelAdmin):
                     "carton": source.carton,
                     "price_per_m": source.price_per_m,
                     "notes": source.notes,
+                    "duplex": source.duplex,
+                    "color_mode": source.color_mode,
+                    "finishing": source.finishing,
+                    "fiery_options": source.fiery_options,
+                    "extra_lpr_options": source.extra_lpr_options,
+                    "fiery_preset_id": source.fiery_preset_id,
+                    "printer_queue": source.printer_queue,
+                    "hold": source.hold,
                 }
         initial = super().get_changeform_initial_data(request)
         initial.setdefault("kind", PaperStock.Kind.SHEET)
