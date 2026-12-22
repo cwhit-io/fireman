@@ -150,9 +150,9 @@ def test_every_admin_page_and_app_index_renders(client: Client):
             check(reverse(f"{prefix}_change", args=[obj.pk]))
 
     visible_apps = {app["app_label"] for app in index.context["app_list"]}
-    # Synthetic sidebar groups (e.g. "daily") have no app index page.
-    real_apps = visible_apps & set(django_apps.app_configs)
-    for app_label in sorted(real_apps):
+    # Every sidebar entry carries a real app label with a working app index.
+    assert visible_apps <= set(django_apps.app_configs), visible_apps
+    for app_label in sorted(visible_apps):
         check(reverse("admin:app_list", kwargs={"app_label": app_label}))
 
     # The hidden LogEntry app is still reachable from the log breadcrumb.

@@ -1,7 +1,9 @@
-"""Option A admin structure: Daily/Technical grouping and retired screens."""
+"""Option A admin structure: retired screens and display relabels.
+
+Sidebar grouping (Tools / Jobs / Settings) lives in test_admin_nav.py.
+"""
 
 import pytest
-from django.apps import apps as django_apps
 from django.contrib import admin
 from django.urls import reverse
 
@@ -111,40 +113,6 @@ def test_legacy_config_redirects_still_land_on_live_screens(client, django_user_
         assert response.redirect_chain, legacy
 
 
-def test_sidebar_groups_daily_vs_technical(client, django_user_model):
-    _staff(client, django_user_model)
-    html = client.get(reverse("admin:index")).content.decode()
-    daily_at = html.index('sb-section">Daily<')
-    technical_at = html.index('sb-section">Technical<')
-    assert daily_at < technical_at
-    # Daily models appear under the Daily section, before Technical.
-    for label in (
-        'sb-label">Products<',
-        'sb-label">Paper Stocks<',
-        'sb-label">Categories<',
-    ):
-        assert label in html
-        assert daily_at < html.index(label) < technical_at, label
-    # Technical holds cutter profiles and the rest.
-    assert html.index('sb-label">Cutter Profiles<') > technical_at
-    # Retired screens are gone from the sidebar.
-    assert 'sb-label">Templates<' not in html
-    assert 'sb-label">Sizes<' not in html
-    assert 'sb-label">Printer Profiles<' not in html
-    # Stale per-app section dividers are replaced by the two groups.
-    assert 'sb-section">Shop<' not in html
-    assert 'sb-section">Setup<' not in html
-    assert 'sb-section">Records<' not in html
-
-
-def test_sidebar_grouping_applies_on_changelist_pages(client, django_user_model):
-    _staff(client, django_user_model)
-    html = client.get(reverse("admin:impose_product_changelist")).content.decode()
-    assert 'sb-section">Daily<' in html
-    assert 'sb-section">Technical<' in html
-    assert 'sb-label">Categories<' in html
-
-
 def test_index_shortcuts_point_at_option_a_screens(client, django_user_model):
     _staff(client, django_user_model)
     html = client.get(reverse("admin:index")).content.decode()
@@ -167,20 +135,6 @@ def test_impose_app_index_shows_products_and_categories(client, django_user_mode
     assert "Categories" in html
     assert reverse("admin:impose_product_changelist") in html
     assert reverse("admin:impose_productcategory_changelist") in html
-
-
-def test_app_index_listing_skips_synthetic_group_labels(client, django_user_model):
-    """Every real app label in the sidebar still resolves to an app index."""
-    _staff(client, django_user_model)
-    index = client.get(reverse("admin:index"))
-    app_labels = {app["app_label"] for app in index.context["app_list"]}
-    real_labels = app_labels & set(django_apps.app_configs)
-    assert "daily" in app_labels - real_labels  # the synthetic Daily group
-    for app_label in sorted(real_labels):
-        response = client.get(
-            reverse("admin:app_list", kwargs={"app_label": app_label})
-        )
-        assert response.status_code == 200, app_label
 
 
 def test_categories_relabel_does_not_touch_model_meta():

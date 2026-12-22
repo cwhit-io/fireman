@@ -17,7 +17,7 @@
 
       {% if app.models|length == 1 %}
         <a href="{{ app.models.0.admin_url }}" class="sb-item {% if app.models.0.admin_url and app.models.0.admin_url in request.path %}active{% endif %}">
-          {% include "admin/parts/_icon.html" with app_label=app.app_label %}
+          {% include "admin/parts/_icon.html" with app_label=app.icon|default:app.app_label %}
           <span class="sb-label">{{ app.name }}</span>
         </a>
       {% elif app.divider_title == app.name %}
@@ -30,7 +30,7 @@
       {% else %}
         <details {% if app.app_url in request.path %}open{% endif %}>
           <summary>
-            {% include "admin/parts/_icon.html" with app_label=app.app_label %}
+            {% include "admin/parts/_icon.html" with app_label=app.icon|default:app.app_label %}
             <span class="sb-label">{{ app.name }}</span>
             <svg class="sb-chevron" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
           </summary>
