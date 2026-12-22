@@ -13,6 +13,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import IO
 
+from apps.cutter.duplo_geometry import profile_barcode_value
+
 from .jobspec import resolve_geometry
 
 logger = logging.getLogger(__name__)
@@ -1173,6 +1175,14 @@ def get_template_effective_margins(template) -> dict:
     same cell positions as the imposed artwork.
     """
     geometry, warnings = resolve_geometry(template, validate_fit=False, warn=True)
+    profile = getattr(template, "cutter_profile", None)
+    barcode_value = profile_barcode_value(profile)
+    if barcode_value is None and str(geometry.duplo_code or "").strip():
+        logger.warning(
+            "Ignoring invalid Duplo task/barcode code %r on cutter profile %r.",
+            geometry.duplo_code,
+            getattr(profile, "name", None),
+        )
     bleed = geometry.bleed
     sheet_w = geometry.sheet_width
     sheet_h = geometry.sheet_height
@@ -1225,6 +1235,7 @@ def get_template_effective_margins(template) -> dict:
         "barcode_height": geometry.barcode_height,
         "print_barcode": geometry.print_barcode,
         "duplo_code": geometry.duplo_code,
+        "barcode_value": barcode_value,
         "crease_lines": geometry.crease_lines,
         "slit_lines": geometry.slit_lines,
         "perforation_lines": geometry.perforation_lines,
@@ -1334,7 +1345,10 @@ def impose_from_template(
 
     # ── Attach overlays (shared barcode Image XObject + cut marks) ────────
     # The paired CutterProfile is authoritative for barcode value/placement.
-    eff_barcode_value = layout["duplo_code"] or None
+    # profile_barcode_value() is shared with the Duplo .Jm646 codec: only a
+    # valid task number (1–250) is ever stamped so the sheet barcode always
+    # matches the cutter task number.
+    eff_barcode_value = layout.get("barcode_value")
     eff_barcode_x = layout["barcode_x"]
     eff_barcode_y = layout["barcode_y"]
     eff_barcode_width = layout["barcode_width"]

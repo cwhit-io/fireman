@@ -9,6 +9,20 @@
 {% block object-tools-items %}
   {% if original %}
     <li>
+      <a href="{% url 'admin:cutter_cutterprofile_export_jm646' original.pk %}"
+         class="btn btn-sm btn-info rounded-md">
+        Export .Jm646
+        <i class="fa fa-download px-1"></i>
+      </a>
+    </li>
+    <li>
+      <a href="{% url 'admin:cutter_cutterprofile_import_jm646_profile' original.pk %}"
+         class="btn btn-sm btn-info rounded-md">
+        Import .Jm646
+        <i class="fa fa-upload px-1"></i>
+      </a>
+    </li>
+    <li>
       <a href="{% url 'admin:cutter_cutterprofile_duplicate' original.pk %}"
          class="btn btn-sm btn-info rounded-md">
         Duplicate
@@ -57,6 +71,12 @@
         Saving will also pair this cutter profile into that template.
       </div>
     {% elif add %}
+      <div class="tpl-startfrom">
+        <a href="{% url 'admin:cutter_cutterprofile_import_jm646' %}"
+           class="btn btn-sm">
+          Import from .Jm646
+        </a>
+      </div>
       <div class="tpl-startfrom">
         <label for="cutter-start-from-template">Start from a template</label>
         <select id="cutter-start-from-template"
@@ -178,6 +198,100 @@
             Blue = trim · Orange = barcode. Geometry only: no paper, tray, or
             routing settings live on a cutter profile.
           </p>
+        </section>
+
+        <section id="cutter-duplo-layout"
+                 class="tpl-card tpl-preview cutter-duplo-card">
+          <header class="tpl-card-head">
+            <h2>Duplo DC-646 layout</h2>
+            <span class="tpl-muted">derived from cutter profile</span>
+          </header>
+          <div class="tpl-card-body">
+            <div class="tpl-derived cutter-duplo-summary">
+              <div class="tpl-derived-item">
+                <span class="tpl-metric-label">Task number</span>
+                <strong id="cutter-duplo-task">
+                  {% if preview_duplo.layout.task_number %}{{ preview_duplo.layout.task_number }}{% else %}—{% endif %}
+                </strong>
+              </div>
+              <div class="tpl-derived-item">
+                <span class="tpl-metric-label">Grid</span>
+                <strong id="cutter-duplo-grid">
+                  {% if preview_duplo.layout %}{{ preview_duplo.layout.grid.columns }} × {{ preview_duplo.layout.grid.rows }}{% else %}—{% endif %}
+                </strong>
+              </div>
+              <div class="tpl-derived-item">
+                <span class="tpl-metric-label">Job name</span>
+                <strong id="cutter-duplo-name">{{ preview_duplo.layout.duplo_job_name|default:"—" }}</strong>
+              </div>
+              <div class="tpl-derived-item">
+                <span class="tpl-metric-label">Barcode</span>
+                <strong id="cutter-duplo-barcode">{{ preview_duplo.layout.barcode_value|default:"—" }}</strong>
+              </div>
+            </div>
+            <div id="cutter-duplo-errors"
+                 class="tpl-preview-warnings"
+                 {% if not preview_duplo.errors %}hidden{% endif %}>
+              {% for error in preview_duplo.errors %}
+                <div>{{ error }}</div>
+              {% endfor %}
+            </div>
+            <div id="cutter-duplo-layout-body">
+              {% if preview_duplo.layout %}
+                <div class="cutter-duplo-block">
+                  <h3>Longitudinal cuts/slits (from right edge)</h3>
+                  <ul id="cutter-duplo-longitudinal">
+                    {% for line in preview_duplo.layout.longitudinal_cuts %}
+                      <li>{{ line.position_in }} in / {{ line.position_mm }} mm</li>
+                    {% endfor %}
+                  </ul>
+                </div>
+                <div class="cutter-duplo-block">
+                  <h3>Transverse cuts (from lead edge)</h3>
+                  <ul id="cutter-duplo-transverse">
+                    {% for line in preview_duplo.layout.transverse_cuts %}
+                      <li>{{ line.position_in }} in / {{ line.position_mm }} mm</li>
+                    {% endfor %}
+                  </ul>
+                </div>
+                <div class="cutter-duplo-block">
+                  <h3>Creases (from lead edge)</h3>
+                  <ul id="cutter-duplo-creases">
+                    {% for line in preview_duplo.layout.creases %}
+                      <li>{{ line.position_in }} in / {{ line.position_mm }} mm</li>
+                    {% empty %}
+                      <li>No creases</li>
+                    {% endfor %}
+                  </ul>
+                </div>
+                <div class="cutter-duplo-block">
+                  <h3>Perforations</h3>
+                  <ul id="cutter-duplo-perforations">
+                    {% for line in preview_duplo.layout.perforations %}
+                      <li>{{ line.orientation }}: {{ line.position_in }} in / {{ line.position_mm }} mm</li>
+                    {% empty %}
+                      <li>No perforations</li>
+                    {% endfor %}
+                  </ul>
+                </div>
+              {% else %}
+                <p class="tpl-muted">Choose sheet and cut sizes to derive the Duplo layout.</p>
+              {% endif %}
+            </div>
+            <div id="cutter-duplo-checks" class="cutter-duplo-checks">
+              {% for check in preview_duplo.checks %}
+                <div class="cutter-duplo-check {% if check.ok %}is-ok{% else %}is-fail{% endif %} cutter-duplo-check-{{ check.severity }}">
+                  <strong>{{ check.name }}</strong>
+                  <span>{{ check.detail }}</span>
+                </div>
+              {% endfor %}
+            </div>
+            <p class="tpl-legend">
+              Derived for PC Controller .Jm646 export only. Generated files must be
+              round-tripped in PC Controller and validated on the DC-646 before
+              reliance on press/cutter; nothing is auto-sent to hardware.
+            </p>
+          </div>
         </section>
 
         <div class="tpl-submit-wrap">

@@ -1,0 +1,77 @@
+{% extends "admin/base_site.html" %}
+{% load i18n admin_urls %}
+
+{% block breadcrumbs %}
+  <div class="breadcrumbs">
+    <a href="{% url 'admin:index' %}">{% translate 'Home' %}</a>
+    &rsaquo; <a href="{% url 'admin:app_list' app_label='cutter' %}">Cutter</a>
+    &rsaquo; <a href="{% url 'admin:cutter_cutterprofile_changelist' %}">Cutter Profiles</a>
+    &rsaquo; Import .Jm646
+  </div>
+{% endblock %}
+
+{% block content %}
+<div id="content-main" class="tpl-admin-page">
+  <style>
+    .jm646-import { max-width: 720px; }
+    .jm646-import .tpl-card { margin-bottom: 1rem; }
+    .jm646-import textarea { display: none; }
+    .jm646-warnings, .jm646-errors { margin: 0.5rem 0 0; padding-left: 1.25rem; }
+    .jm646-errors { color: #b91c1c; }
+    .jm646-warnings { color: #92400e; }
+  </style>
+  <div class="jm646-import">
+    <h1>Import .Jm646 job file</h1>
+    {% if target_profile %}
+      <div class="tpl-callout">
+        Populate existing cutter profile <strong>{{ target_profile.name }}</strong>
+        from an existing Duplo PC Controller <code>.Jm646</code> single-job file.
+        Its name, barcode placement, and notes are preserved.
+      </div>
+    {% else %}
+      <div class="tpl-callout">
+        Create a new cutter profile from an existing Duplo PC Controller
+        <code>.Jm646</code> single-job file.
+      </div>
+    {% endif %}
+
+    <section class="tpl-card">
+      <header class="tpl-card-head">
+        <h2>Upload a .Jm646 file</h2>
+      </header>
+      <div class="tpl-card-body">
+        <p class="tpl-muted">
+          This is read-only parsing of the uploaded file. Fireman never contacts
+          the DC-646 or PC Controller, and never sends a generated file to
+          hardware. Bleed and barcode placement are not encoded in the file, so
+          review and set them on the profile afterward. Generated or edited
+          files must be validated in PC Controller and on the DC-646 before
+          production reliance.
+        </p>
+        {% if errors %}
+          <div class="alert alert-error tpl-error-summary" role="alert">
+            <strong>Could not import this .Jm646 file.</strong>
+            <ul class="jm646-errors">
+              {% for error in errors %}<li>{{ error }}</li>{% endfor %}
+            </ul>
+          </div>
+        {% endif %}
+        <form method="post" enctype="multipart/form-data" novalidate>
+          {% csrf_token %}
+          <div class="form-row">
+            <label for="id_jm646_file"><strong>.Jm646 file</strong></label>
+            <input type="file" name="jm646_file" id="id_jm646_file"
+                   accept=".jm646,.Jm646,.m646,.M646,.am646,application/octet-stream"
+                   required>
+          </div>
+          <div class="submit-row">
+            <input type="submit" value="Import (read-only parse)" class="default">
+            <a href="{% if target_profile %}{% url 'admin:cutter_cutterprofile_change' target_profile.pk %}{% else %}{% url 'admin:cutter_cutterprofile_changelist' %}{% endif %}"
+               class="button cancel-link">Cancel</a>
+          </div>
+        </form>
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}

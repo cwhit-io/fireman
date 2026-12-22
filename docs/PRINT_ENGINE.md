@@ -64,8 +64,8 @@ grid / barcode fields previously duplicated on `ImpositionTemplate`.
   `gutter_vertical`, `columns`, `rows`.
 - Barcode placement: `barcode_x`, `barcode_y` (bottom-left origin),
   `barcode_width`, `barcode_height`, `print_barcode`.
-- Future Duplo line data: `crease_lines`, `slit_lines`, `perforation_lines`
-  (structured JSON lists of line definitions; empty lists by default).
+- Duplo line data: `crease_lines`, `slit_lines`, `perforation_lines` (structured
+  JSON lists of line definitions; empty lists by default). See Stage 3 below.
 - Stage 1 traceability: `legacy_cutter_program` FK → old `CutterProgram`.
 - Validation (`clean()` / `full_clean()`): grid width/height fit the sheet
   including bleed and gutters; positive dimensions; non-negative margins/
@@ -425,6 +425,163 @@ legacy tables/fields after a dev-1 data audit.
   harness; `apps/impose/tests/test_golden_layouts.py` checks all 17 golden
   template layouts.
 
+### Stage 3 implementation map (Duplo DC-646 `.Jm646` end-game)
+
+Stage 3 makes the CutterProfile the single source for cutter geometry and
+barcode/task number from upload through imposition and `.Jm646` export. It
+adds no database migration.
+
+**Geometry derivation (`apps/cutter/duplo_geometry.py`)**
+
+- Converts CutterProfile geometry from PDF points to Duplo DC-646 **0.1 mm
+  units by truncation**, matching the observed PC Controller sample (e.g.
+  0.375 in = 27 pt → 95.25 → 95). `duplo_units_to_clean_points()` maps decoded
+  units back to 1/64 in or 0.001 in point values that re-encode to the exact
+  same unit (no 0.1 mm drift from the 3-decimal `CutterProfile` fields).
+- Derives **longitudinal cuts/slits measured from the right edge** (outer
+  right/left trims plus inner cell-boundary cuts) and **transverse cuts
+  measured from the lead edge** (outer lead/trailing trims plus inner
+  cell-boundary cuts) from the same `resolve_profile_geometry()` math used by
+  imposition (`resolve_geometry` now delegates to it).
+- Derives default **crease lines at each row's midpoint** measured from the
+  lead edge. Explicit `crease_lines` override them:
+  - `{"position": 351}` (points from the lead edge), or `position_pt`,
+    `position_in`, `position_mm`, `position_units` (0.1 mm),
+  - `{"row": 0, "fraction": 0.5}` / `{"row": 0, "at": "midpoint"}` for a
+    computed cell-row position,
+  - `{"enabled": false}`, `{"disabled": true}`, `{"mode": "none"}`, or
+    `"none"` to explicitly emit **no** creases.
+- Explicit `slit_lines` override the full longitudinal cut set (points from
+  the right edge, same position keys); `perforation_lines` accept
+  `orientation: "transverse" | "longitudinal"` plus position keys.
+- Consistency validation (`validate_duplo_profile` / `derive_duplo_layout`)
+  reports checks for:
+  - sheet/cut sizes present and positive,
+  - grid fits the sheet including bleed and gutters,
+  - derived longitudinal line count/positions match columns, and transverse
+    line count/positions match rows (custom overrides are validated in-bounds
+    and flagged when they differ from the grid),
+  - crease lines valid / midpoint count matches rows,
+  - Duplo task number valid **1–250** and barcode value equals the stamped
+    task number (an optional `stamped_barcode_value` lets callers prove
+    equality with the imposed barcode),
+  - barcode placement inside the sheet (or warning when overlay is on but
+    `barcode_x`/`barcode_y` are unset),
+  - `.Jm646` line capacity and ASCII job name (≤30 chars, writer truncates
+    longer names with a warning).
+- Shared helpers `profile_task_number()` / `profile_barcode_value()` are used
+  by both imposition/barcode stamping (`apps/impose/services.py`,
+  `core/services.py`, mail merge) and the `.Jm646` codec. Only a valid 1–250
+  task code is ever stamped as a barcode; an invalid/blank code logs a warning
+  and stamps no barcode.
+
+**`.Jm646` codec (`apps/cutter/duplo.py`)**
+
+The 696-byte DC-646 PC Controller single-job format has five chunks with
+4-byte headers (`0x006c` marker + tag) in observed order tags
+`0, 0x0101, 3, 2, 4` and sizes `190, 64, 190, 126, 126`.
+
+| Offset | Field | Confidence | Notes |
+|---|---|---|---|
+| `0x004` / `0x006` | sheet length / width (0.1 mm) | high | 19 in / 13 in in sample |
+| `0x00A` / `0x00C` | right trim / left trim position from right | high | 0.375 in / 12.625 in |
+| `0x00E` + 4-byte records | up to 4 inner longitudinal slit records (position + secondary word) | medium | sample records 6.375 in, 6.625 in, 0; secondary word unverified (zero) |
+| `0x01E` | up to 25 transverse cut positions from lead edge | high | sample 0.375, 9.375, 9.625, 18.625 in |
+| `0x050` | up to 24 crease positions from lead edge | high | sample 4.875, 14.125 in |
+| `0x080` / `0x082` | unknown words | unverified | sample 4738 (≈ trailing cut + 0.8 mm) and 1; writer uses those heuristics |
+| `0x084` | job name (58-byte NUL-padded ASCII buffer) | high | manual max 30 chars |
+| `0x0C2` / `0x0C4` | lead / right trim margins | medium | sample 0.375 in |
+| `0x0C6` / `0x0C8` | finished card width / length | high | sample 6×9 in |
+| `0x0CA` | cards-per-sheet bytes | medium | sample 2×2; axes order unverified |
+| `0x0CC` / `0x0D0` | inferred longitudinal / transverse gutter counts | low | sample 1 / 1; writer uses columns−1 / rows−1 |
+| `0x0CE`, `0x0D2`, `0x0EA` | zero/unmapped padding | unverified | preserved/flagged when non-zero |
+| `0x0E6` / `0x0E8` | duplicated sheet-length words | unverified | equal sheet length in sample |
+| `0x102` | **candidate task/job number** | low | sample value 1; filename prefix `0003` is not assumed to be the task number |
+| `0x104`–`0x1BB` | remaining job chunk payload | unverified | zero in sample |
+| `0x1BC` / `0x23A` chunks | optional-module channels (tags 2 and 4) | unverified | all zero in sample; no perforation fields known |
+
+Reader (`parse_duplo_file`) validates the 696-byte length and chunk headers,
+decodes the known fields, and returns a `DuploJob` with an `unknown_fields`
+list (offset, raw value/hex, note, non-zero flag) plus warnings. It preserves
+raw chunk payloads so read→write with no field changes is byte-identical even
+when unknown bytes are populated.
+
+Writer (`duplo_job_from_profile` / `write_duplo_file` / `serialize_duplo_job`)
+validates the profile and emits the observed byte layout for a CutterProfile:
+job name, sheet/trim/cut lines, creases, grid counts, gutter counts,
+finished size, task number, chunk tags and unused slots zeroed. Profiles with
+`perforation_lines` are rejected for `.Jm646` export because the optional
+module/perforation bytes are not verified.
+
+Import conversion (`duplo_job_to_profile_fields` /
+`apply_duplo_job_to_profile`) reconstructs a CutterProfile with:
+
+- sheet/cut `Size` rows and rows/columns from the file,
+- **bleed = 0** (not encoded in `.Jm646`) with the full trim gap stored as the
+  gutter, so derived cut lines round-trip exactly,
+- explicit crease overrides from the file's crease positions; a no-crease file
+  stores `[{"enabled": false}]` so default midpoint creases are not invented,
+- the candidate task number as a 3-digit `duplo_code` (e.g. `1` → `"001"`),
+- preserves name, notes, active, and barcode placement when populating an
+  existing profile; new profiles leave barcode placement unset (not in file).
+
+**Admin (`/admin/cutter/cutterprofile/`)**
+
+- The change form shows a **Duplo DC-646 layout** card with derived
+  longitudinal cuts/slits (from right), transverse cuts (from lead), creases,
+  perforations, grid rows/cols, job name, task number and barcode, plus
+  pass/fail consistency checks. The live preview endpoint returns the same
+  payload as fields change (including JSON line overrides).
+- **Export `.Jm646`** downloads a generated file for the saved profile
+  (attachment; invalid/incomplete profiles get an explanatory admin error).
+- **Import `.Jm646`** (changelist action, add-form link, profile object tool)
+  parses a `.Jm646` read-only and either creates a new CutterProfile or
+  populates the existing one. It never contacts PC Controller or the DC-646
+  and never sends anything to hardware.
+- Duplicate, start-from-template/profile, and **pair into template** flows are
+  unchanged.
+
+**End-to-end verification tests**
+
+- Synthetic 13×19 ThankYou fixture (no customer binary committed): decoded
+  sheet 13×19, 2×2 6×9, 0.375 in trims, 0.25 in gutters, creases
+  4.875/14.125 in; `read → profile → write → read` round-trips identically and
+  reproduces the fixture bytes for the same task/name. A read-only local
+  check against the customer sample (not committed) reproduced all 696 bytes
+  with the candidate task number `1`; only `0x102` differed when writing a
+  different task number.
+- Upload → template → impose → barcode → `.Jm646` parity is covered for a
+  fully paired template and for templates 26/28-shaped CutterProfiles
+  (`S13_6x9_4up_Half_Crease_Bleed` code `049`, `S13_5.5x8.5_Crease_A9_Wide`
+  code `056`). Imposed sheets use CutterProfile geometry and stamp `/Bc0` at
+  the profile barcode rect with the profile task code; the generated
+  `.Jm646` task/cut/crease/grid values match that same profile. Templates
+  26/28 still impose without a `PrinterProfile` and remain unsendable until
+  paired (unchanged).
+
+**Hardware validation still required (explicit caveat)**
+
+The `.Jm646` format is reverse-engineered from one sample file, not a public
+Duplo specification. Before relying on generated files on the press/cutter:
+
+1. Open a generated `.Jm646` in Duplo PC Controller and compare every screen
+   value (sheet, trims, slits, cuts, creases, cards per sheet, job name,
+   **task number**, lock/optional module settings).
+2. Test-download it to a real DC-646 and run a test sheet to confirm cut and
+   crease positions, slot ordering, gutter/count words, duplicated
+   sheet-length words, `0x080`/`0x082`, and the task-number location
+   (`0x102` is a low-confidence candidate; the sample's `0003` filename
+   prefix is not assumed to be the task number).
+3. Confirm barcode-to-task matching on the cutter (Code-39 barcode printed
+   from `CutterProfile.duplo_code` selects the stored task).
+4. Verify no-crease profiles, multi-column/row layouts, and (when hardware
+   supports it) optional-module/perforation settings that are not yet encoded.
+
+Never auto-send generated files to the cutter/PC Controller; there is no
+hardware/network path in this code. Barcode placement and the cutter's
+`Read Barcode` setting are not encoded in `.Jm646`; bleed is also not encoded
+and is reconstructed as 0 with gutters absorbing the trim gap on import.
+
 ## Stage 2 cutover and retirement steps
 
 Stage 2 should flip runtime reads to the new tables, verify parity, then drop
@@ -496,9 +653,13 @@ the old structure. Suggested order (each step shippable and revertible):
      dry run on a restored backup before applying.
 
 7. **Phase 3 (Duplo)**
-   - Once the `.Jm646` format is confirmed, generate cutter files from
-     `CutterProfile` geometry + `crease_lines`/`slit_lines`/`perforation_lines`;
-     barcode value must equal the cutter task number (`duplo_code`).
+   - **Implemented in Stage 3** (see the Stage 3 implementation map above):
+     derive Duplo lines from `CutterProfile` geometry + structured line
+     overrides, expose the layout and consistency checks in CutterProfile
+     admin, and read/write `.Jm646` files. Barcode value equals the cutter
+     task number (`duplo_code`). A real PC Controller/DC-646 round-trip is
+     still required before relying on generated files on hardware; never
+     auto-send generated files to hardware.
 
 ### Verification checklist for Stage 2
 
