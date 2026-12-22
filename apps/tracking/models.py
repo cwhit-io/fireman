@@ -77,6 +77,8 @@ class PrintLog(models.Model):
     # --- Media ------------------------------------------------------------
     media_size = models.CharField(max_length=100, blank=True)
     media_type = models.CharField(max_length=100, blank=True)
+    input_slot = models.CharField(max_length=100, blank=True)
+    printed_tray = models.CharField(max_length=100, blank=True)
     duplex = models.BooleanField(default=False)
 
     # --- Cost -------------------------------------------------------------

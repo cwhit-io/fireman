@@ -47,6 +47,8 @@ class PrintLogAdmin(admin.ModelAdmin):
         "color_mode",
         "media_size",
         "media_type",
+        "input_slot",
+        "printed_tray",
         "duplex",
         "cost_rate",
         "calculated_cost",

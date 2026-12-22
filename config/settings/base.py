@@ -355,6 +355,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.routing.tasks.reconcile_printer_status_task",
         "schedule": 120.0,
     },
+    # Import completed Fiery jobs into PrintLog for accounting.
+    "sync-fiery-job-log": {
+        "task": "apps.tracking.tasks.sync_fiery_logs_task",
+        "schedule": 900.0,
+    },
     "cleanup-qr-logos": {
         "task": "core.tasks.cleanup_qr_logos_task",
         "schedule": crontab(hour=3, minute=30),

@@ -4,8 +4,9 @@ Confirm with the printer what happened to jobs fireman has sent.
 API submissions use exact Fiery IDs. Only legacy submissions without an ID
 use IPP Get-Jobs. The resulting states are:
 
-* PRINTED – the Fiery finished the job (IPP state ``completed``)
-* ERROR   – the Fiery aborted or canceled it (IPP state ``aborted``/``canceled``)
+* PRINTED – the Fiery finished the job (IPP state ``completed``, or API
+  status ``done printing`` / ``freeform master``)
+* ERROR   – the Fiery aborted, canceled, or errored it
 * SENT    – still in progress, or the printer has not reported it yet
 
 Legacy jobs are matched by title (the ``-t`` value fireman sent) and by creation time
@@ -29,6 +30,46 @@ logger = logging.getLogger(__name__)
 LOOKBACK = timedelta(hours=48)
 # Allow a little clock skew between fireman and the printer.
 CLOCK_SKEW = timedelta(minutes=2)
+
+# Live Fiery API v5 job vocabularies (verified against Fiery-C4070).
+_API_ERROR_STATES = frozenset(
+    {"failed", "aborted", "canceled", "cancelled", "error", "errored"}
+)
+_API_PRINTED_STATUSES = frozenset({"done printing", "printed", "completed"})
+_API_MASTER_STATUSES = frozenset({"freeform master"})
+
+
+def _classify_exact_job(row: dict) -> tuple[str, str]:
+    """Classify a Fiery API job row as ``printed``, ``error``, ``pending`` or ``unmatched``.
+
+    Returns ``(outcome, printer_state)``. Live rows expose a human ``status``
+    (``done printing``, ``done spooling``, ``done ripping``, ``freeform master``),
+    a machine ``state`` (``completed``, ``canceled``, ``errored``, ...), and
+    ``pqm queue`` (``printed``, ``hold``, ``freeform master``). Canceled/errored
+    jobs can still report ``status=done printing``, so error states are checked
+    first. ``done spooling`` / ``done ripping`` on the Hold queue are still in
+    progress and must stay SENT.
+    """
+    raw_status = str(row.get("jobStatus") or row.get("status") or "").strip().lower()
+    machine_state = str(row.get("state") or "").strip().lower()
+    queue = str(row.get("pqm queue") or row.get("queue") or "").strip().lower()
+    state_text = raw_status or machine_state or queue
+    if not state_text:
+        return ("unmatched", "")
+
+    if raw_status in _API_ERROR_STATES or machine_state in _API_ERROR_STATES:
+        error_state = (
+            machine_state if machine_state in _API_ERROR_STATES else raw_status
+        )
+        return ("error", error_state[:20])
+    if raw_status in _API_PRINTED_STATUSES or machine_state == "completed":
+        return ("printed", state_text[:20])
+    if raw_status in _API_MASTER_STATUSES or machine_state == "master":
+        return ("printed", state_text[:20])
+    if queue == "printed":
+        return ("printed", state_text[:20])
+    # Pending, processing, held, done spooling, done ripping, etc.
+    return ("pending", state_text[:20])
 
 
 def _candidates(
@@ -83,8 +124,10 @@ def reconcile_sent_jobs() -> dict:
     """
     Check the printer for every recently sent job and update its status.
 
-    Returns a summary: {"checked": N, "printed": N, "failed": N, "unmatched": N}
-    or {"error": "..."} if the printer could not be queried.
+    Returns a summary:
+    {"checked": N, "printed": N, "failed": N, "unmatched": N, "not_found": N}
+    or {"error": "..."} if the printer could not be queried. ``not_found``
+    counts exact API jobs whose Fiery lookup returned 404.
     """
     from apps.jobs.models import PrintJob
 
@@ -97,7 +140,13 @@ def reconcile_sent_jobs() -> dict:
         .exclude(printer_job_name="", fiery_job_id="")
         .order_by("sent_at")
     )
-    summary = {"checked": len(pending), "printed": 0, "failed": 0, "unmatched": 0}
+    summary = {
+        "checked": len(pending),
+        "printed": 0,
+        "failed": 0,
+        "unmatched": 0,
+        "not_found": 0,
+    }
     from .fiery_api import FieryApiError, get_pooled_fiery_client
 
     exact = [job for job in pending if job.fiery_job_id]
@@ -112,29 +161,45 @@ def reconcile_sent_jobs() -> dict:
                     for row in client.list_jobs()
                     if isinstance(row, dict)
                 }
-            except FieryApiError:
+            except FieryApiError as exc:
+                logger.warning("Fiery job index unavailable: %s", exc)
                 index = {}
         for job in exact:
             key = job.fiery_job_id
-            try:
-                row = index.get(key, {}) if index is not None else client.get_job(key)
-            except FieryApiError:
-                row = {}
-            state = str(
-                row.get("jobStatus") or row.get("status") or row.get("state") or ""
-            ).lower()
-            if str(row.get("id")) != key or not state:
+            if index is not None:
+                row = index.get(key)
+                if not isinstance(row, dict) or str(row.get("id")) != key:
+                    summary["unmatched"] += 1
+                    continue
+            else:
+                try:
+                    row = client.get_job(key)
+                except FieryApiError as exc:
+                    summary["unmatched"] += 1
+                    if exc.status_code == 404:
+                        summary["not_found"] += 1
+                        logger.warning(
+                            "Fiery job %s was not found on the press (404)", key
+                        )
+                    else:
+                        logger.warning("Fiery job %s lookup failed: %s", key, exc)
+                    continue
+            if not isinstance(row, dict) or str(row.get("id")) != key:
+                summary["unmatched"] += 1
+                continue
+            outcome, state = _classify_exact_job(row)
+            if outcome == "unmatched":
                 summary["unmatched"] += 1
                 continue
             changes = {"printer_state": state[:20]}
-            if state in {"printed", "completed"}:
+            if outcome == "printed":
                 changes.update(
                     status=PrintJob.Status.PRINTED,
                     printed_at=timezone.now(),
                     error_message="",
                 )
                 summary["printed"] += 1
-            elif state in {"failed", "aborted", "canceled", "cancelled", "error"}:
+            elif outcome == "error":
                 changes.update(
                     status=PrintJob.Status.ERROR,
                     error_message=f"Fiery job {state}",

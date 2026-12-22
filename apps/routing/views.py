@@ -47,11 +47,6 @@ class PresetDuplicateView(View):
         new_preset = RoutingPreset(
             name=candidate,
             printer_queue=preset.printer_queue,
-            media_type=preset.media_type,
-            media_size=preset.media_size,
-            duplex=preset.duplex,
-            color_mode=preset.color_mode,
-            tray=preset.tray,
             copies=preset.copies,
             fiery_options=copy.deepcopy(preset.fiery_options),
             extra_lpr_options=preset.extra_lpr_options,
