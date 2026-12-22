@@ -9,6 +9,13 @@
 {% block object-tools-items %}
   {% if original %}
     <li>
+      <a href="{% url 'admin:cutter_cutterprofile_add' %}?template={{ original.pk }}"
+         class="btn btn-sm btn-secondary rounded-md">
+        New cutter profile
+        <i class="fa fa-scissors px-1"></i>
+      </a>
+    </li>
+    <li>
       <a href="{% url 'admin:impose_impositiontemplate_duplicate' original.pk %}"
          class="btn btn-sm btn-info rounded-md">
         Duplicate

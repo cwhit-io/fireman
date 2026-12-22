@@ -15,7 +15,7 @@ from django.utils.html import conditional_escape
 from django.utils.safestring import mark_safe
 
 from .fiery_options import FIERY_OPTION_SECTIONS
-from .models import RoutingPreset
+from .models import PrinterProfile, RoutingPreset
 
 # Sections that should be expanded (open) by default in the admin form.
 _DEFAULT_OPEN = {
@@ -157,3 +157,45 @@ class RoutingPresetAdminForm(forms.ModelForm):
             "extra_lpr_options",
             "active",
         ]
+
+
+class PrinterProfileAdminForm(forms.ModelForm):
+    fiery_options = FieryOptionsFormField(
+        required=False,
+        label="Fiery Print Options",
+        help_text=(
+            "Options left at the printer default are not sent. Media identity "
+            "comes from the linked PaperStock."
+        ),
+    )
+
+    class Meta:
+        model = PrinterProfile
+        fields = [
+            "name",
+            "active",
+            "paper_stock",
+            "copies",
+            "duplex",
+            "color_mode",
+            "finishing",
+            "fiery_preset_id",
+            "printer_queue",
+            "hold",
+            "needs_review",
+            "notes",
+            "fiery_options",
+            "extra_lpr_options",
+        ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["paper_stock"].label = "Paper stock"
+        self.fields[
+            "paper_stock"
+        ].help_text = "Local paper identity + Fiery pcmid/media attributes."
+        self.fields["printer_queue"].label = "Queue / Hold behavior"
+        self.fields["fiery_preset_id"].label = "Optional Fiery preset id"
+        self.fields["needs_review"].label = "Needs review"
+        self.fields["copies"].widget.attrs.setdefault("min", 1)
+        self.fields["notes"].widget.attrs.setdefault("rows", 2)

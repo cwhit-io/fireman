@@ -681,3 +681,32 @@ details.tpl-collapsible[open] > summary.tpl-card-head::after { transform: rotate
 }
 
 .tpl-error-summary { margin-bottom: 1rem; }
+
+/* ── Press catalog / print engine admin ──────────── */
+.press-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 650;
+  line-height: 1.4;
+  background: color-mix(in srgb, var(--color-base-content) 10%, transparent);
+  white-space: nowrap;
+}
+
+.press-sync-synced {
+  background: color-mix(in srgb, var(--color-success) 18%, transparent);
+  color: var(--color-success);
+}
+
+.press-sync-no-catalog-match {
+  background: color-mix(in srgb, var(--color-warning) 20%, transparent);
+  color: color-mix(in srgb, var(--color-warning) 80%, var(--color-base-content));
+}
+
+.press-sync-not-synced,
+.press-sync-inactive {
+  background: color-mix(in srgb, var(--color-base-content) 12%, transparent);
+  color: color-mix(in srgb, var(--color-base-content) 60%, transparent);
+}
