@@ -19,7 +19,6 @@ from apps.impose.jobspec import job_spec_from_job
 from apps.impose.models import Product
 from apps.jobs.models import PrintJob
 from apps.jobs.services import impose_job_to_storage
-from apps.routing.models import PrinterProfile
 
 pytestmark = pytest.mark.django_db
 
@@ -100,15 +99,12 @@ def _full_paired_option():
         print_barcode=True,
     )
     stock = PaperStock.objects.get(key="13x19-60-omnilux")
-    printer = PrinterProfile.objects.create(
-        name="Stage3 Full 13x19 Printer", paper_stock=stock
-    )
     product = Product.objects.create(
         name="Stage3 Full 6x9 Product",
         final_width=Decimal("432.000"),
         final_height=Decimal("648.000"),
     )
-    return product, profile, stock, printer
+    return product, profile, stock
 
 
 def _upload_job(client, user, product, profile, stock, monkeypatch):
@@ -220,10 +216,10 @@ def test_upload_impose_barcode_and_jm646_parity_for_options_26_28(
 def test_fully_paired_upload_impose_barcode_matches_generated_jm646(
     client, user, monkeypatch
 ):
-    product, profile, stock, printer = _full_paired_option()
+    product, profile, stock = _full_paired_option()
     job = _upload_job(client, user, product, profile, stock, monkeypatch)
     assert job.paper_stock_id == stock.pk
-    assert job.printer_profile_id == printer.pk
+    assert job.job_spec["print"]["source"] == "paper_stock"
     geometry = job.job_spec["geometry"]
     assert geometry["duplo_code"] == "003"
     assert geometry["sheet_width"] == 936.0

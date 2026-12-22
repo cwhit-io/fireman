@@ -526,9 +526,9 @@ def send_to_fiery(
     - ``"api"``: sends to the Fiery Hold queue via Fiery REST API v5 and returns
       a dict including ``fiery_job_id``.
 
-    When *job_spec* is supplied (PrinterProfile + PaperStock snapshot), the API
-    path maps attributes from it and the CUPS path uses an equivalent preset
-    adapter built from it.
+    When *job_spec* is supplied (PaperStock print preset + media snapshot),
+    the API path maps attributes from it and the CUPS path uses an equivalent
+    preset adapter built from it.
     """
     transport = get_fiery_transport()
     if transport == "api":

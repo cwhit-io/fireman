@@ -6,7 +6,6 @@ from django.core.exceptions import ValidationError
 
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
-from apps.routing.models import PrinterProfile
 
 pytestmark = pytest.mark.django_db
 
@@ -112,22 +111,11 @@ def test_cutter_profile_sheet_matches_paper_stock():
     assert profile.sheet_matches_paper_stock(None) is False
 
 
-def test_printer_profile_defaults_and_paper_stock_link():
-    sheet = _size("13 × 19 in", "936", "1368")
-    stock = PaperStock.objects.create(
-        key="printer-stock",
-        name="13×19 Test",
-        sheet_width=sheet.width,
-        sheet_height=sheet.height,
-    )
-    profile = PrinterProfile.objects.create(
-        name="13x19 Test Profile", paper_stock=stock
-    )
-    assert profile.active is True
-    assert profile.copies == 1
-    assert profile.duplex == PrinterProfile.Duplex.AUTO
-    assert profile.color_mode == PrinterProfile.ColorMode.AUTO
-    assert profile.hold is True
-    assert profile.paper_stock_id == stock.pk
-    assert str(profile) == "13x19 Test Profile"
-    assert stock.printer_profiles.count() == 1
+def test_paper_stock_print_preset_defaults():
+    """The stock's own preset columns carry the print defaults post-drop."""
+    stock = PaperStock.objects.create(key="preset-defaults", name="Preset Defaults")
+    assert stock.duplex == PaperStock.Duplex.AUTO
+    assert stock.color_mode == PaperStock.ColorMode.AUTO
+    assert stock.hold is True
+    assert stock.printer_queue == "fiery_hold"
+    assert stock.fiery_options == {}

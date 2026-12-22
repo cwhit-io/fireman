@@ -27,7 +27,6 @@ from apps.mailmerge.options import (
     resolve_option_choice,
 )
 from apps.mailmerge.tasks import process_mail_merge_task
-from apps.routing.models import PrinterProfile
 
 pytestmark = pytest.mark.django_db
 
@@ -359,9 +358,6 @@ class TestSendJobspec:
     def test_option_send_resolves_product_job_spec(
         self, client, django_user_model, mm_setup
     ):
-        printer = PrinterProfile.objects.create(
-            name="MM Option Printer", paper_stock=mm_setup["stock"], copies=2
-        )
         _staff(client, django_user_model)
         job = self._job_with_file(mm_setup, "gangup_file")
         with mock.patch(
@@ -374,16 +370,13 @@ class TestSendJobspec:
         send.assert_called_once()
         _args, kwargs = send.call_args
         spec = kwargs["job_spec"]
-        assert spec.print.source == "printer_profile"
-        assert spec.print.printer_profile_id == printer.pk
+        assert spec.print.source == "paper_stock"
         assert spec.media.paper_stock_key == STOCK_KEY
         assert kwargs["extra_attributes"] == {"EFCreateMaster": "formC1"}
 
-    def test_option_send_uses_stock_preset_without_mapped_profile(
-        self, client, django_user_model, mm_setup
-    ):
-        # No PrinterProfile mapped to the stock: the send resolves through the
-        # PaperStock's own folded print preset fields (source "paper_stock").
+    def test_option_send_uses_stock_preset(self, client, django_user_model, mm_setup):
+        # The send resolves through the PaperStock's own print preset fields
+        # (source "paper_stock").
         _staff(client, django_user_model)
         job = self._job_with_file(mm_setup, "gangup_file")
         with mock.patch(
@@ -415,9 +408,6 @@ class TestSendJobspec:
         send.assert_not_called()
 
     def test_address_send_uses_option_path(self, client, django_user_model, mm_setup):
-        PrinterProfile.objects.create(
-            name="MM Addr Printer", paper_stock=mm_setup["stock"]
-        )
         _staff(client, django_user_model)
         job = self._job_with_file(mm_setup, "address_pdf_file")
         with mock.patch(
@@ -433,9 +423,6 @@ class TestSendJobspec:
         assert kwargs["extra_attributes"] == {"EFUseMaster": "formC1"}
 
     def test_resolve_mailmerge_job_spec_option_path(self, mm_setup):
-        PrinterProfile.objects.create(
-            name="MM Spec Printer", paper_stock=mm_setup["stock"]
-        )
         job = MailMergeJob.objects.create(
             name="Spec",
             product=mm_setup["product"],
@@ -453,25 +440,21 @@ class TestSendJobspec:
 
 
 class TestModelProperties:
-    def test_printer_display_name_from_mapped_profile(self, mm_setup):
-        PrinterProfile.objects.create(
-            name="MM Display Printer", paper_stock=mm_setup["stock"]
-        )
+    def test_printer_display_name_from_paper_stock(self, mm_setup):
         job = MailMergeJob.objects.create(
             name="Display",
             product=mm_setup["product"],
             cutter_profile=mm_setup["profile"],
             paper_stock=mm_setup["stock"],
         )
-        assert job.printer_display_name == "MM Display Printer"
+        assert job.printer_display_name == mm_setup["stock"].name
         assert job.has_printer_target
 
-    def test_printer_display_name_empty_without_mapped_profile(self, mm_setup):
+    def test_printer_display_name_empty_without_paper_stock(self, mm_setup):
         job = MailMergeJob.objects.create(
             name="No printer",
             product=mm_setup["product"],
             cutter_profile=mm_setup["profile"],
-            paper_stock=mm_setup["stock"],
         )
         assert job.printer_display_name == ""
         assert not job.has_printer_target

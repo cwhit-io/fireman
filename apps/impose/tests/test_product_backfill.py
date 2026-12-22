@@ -14,51 +14,12 @@ from django.db import IntegrityError, transaction
 
 from apps.estimates.models import PaperStock
 from apps.impose.models import Product
-from apps.impose.product_backfill import fold_printer_profile_presets
-from apps.routing.models import PrinterProfile
 
 pytestmark = pytest.mark.django_db
 
 
 def make_stock(key, name, **fields):
     return PaperStock.objects.create(key=key, name=name, **fields)
-
-
-# ── PrinterProfile preset folding ──────────────────────────────────────────
-
-
-def test_fold_copies_preset_from_mapped_profile():
-    stock = make_stock(
-        "test-13x19-fold",
-        "Test 13x19 Fold",
-        sheet_width=Decimal("936"),
-        sheet_height=Decimal("1368"),
-    )
-    PrinterProfile.objects.create(
-        name="Test 13x19 Cover",
-        paper_stock=stock,
-        duplex=PrinterProfile.Duplex.DUPLEX_LONG,
-        color_mode=PrinterProfile.ColorMode.BW,
-        finishing="trim",
-        fiery_options={"EFMediaType": "Plain", "EFPrintSize": "13x19"},
-        extra_lpr_options="EFDuplex=TopTop",
-        fiery_preset_id="preset-1",
-        printer_queue="fiery_hold",
-        hold=True,
-    )
-
-    result = fold_printer_profile_presets(PaperStock, PrinterProfile)
-
-    stock.refresh_from_db()
-    assert stock.duplex == "duplex_long"
-    assert stock.color_mode == "bw"
-    assert stock.finishing == "trim"
-    assert stock.fiery_options == {"EFMediaType": "Plain", "EFPrintSize": "13x19"}
-    assert stock.extra_lpr_options == "EFDuplex=TopTop"
-    assert stock.fiery_preset_id == "preset-1"
-    assert stock.printer_queue == "fiery_hold"
-    assert stock.hold is True
-    assert result["paper_stocks_folded"] >= 1
 
 
 def test_dimension_label_fallback_format():

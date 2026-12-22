@@ -196,7 +196,6 @@ def test_resend_replaces_old_ids(client, django_user_model):
     from apps.cutter.models import CutterProfile
     from apps.estimates.models import PaperStock
     from apps.impose.models import Product
-    from apps.routing.models import PrinterProfile
 
     user = django_user_model.objects.create(username="owner")
     client.force_login(user)
@@ -211,7 +210,6 @@ def test_resend_replaces_old_ids(client, django_user_model):
         rows=1,
         bleed=Decimal("0"),
     )
-    profile = PrinterProfile.objects.create(name="Resend Profile", paper_stock=stock)
     product, _ = Product.objects.get_or_create(
         final_width=stock.sheet_width,
         final_height=stock.sheet_height,
@@ -222,7 +220,6 @@ def test_resend_replaces_old_ids(client, django_user_model):
         product=product,
         cutter_profile=cutter,
         paper_stock=stock,
-        printer_profile=profile,
         uses_product_option=True,
         fiery_job_id="old",
         printer_job_id=123,

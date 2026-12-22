@@ -135,7 +135,6 @@ def impose_job(
         from apps.impose.jobspec import JobSpecError
         from apps.impose.models import Product
         from apps.impose.options import derive_options, resolve_product_job_spec
-        from apps.routing.models import PrinterProfile
 
         if product_id is None or cutter_profile_id is None or paper_stock_id is None:
             raise HttpError(
@@ -170,11 +169,6 @@ def impose_job(
         job.paper_stock = stock
         job.uses_product_option = True
         job.product_option_label = option.label
-        job.printer_profile = (
-            PrinterProfile.objects.filter(pk=spec.print.printer_profile_id).first()
-            if spec.print.printer_profile_id
-            else None
-        )
         job.job_spec = spec.to_dict()
         fields.extend(
             [
@@ -183,7 +177,6 @@ def impose_job(
                 "paper_stock",
                 "uses_product_option",
                 "product_option_label",
-                "printer_profile",
                 "job_spec",
             ]
         )

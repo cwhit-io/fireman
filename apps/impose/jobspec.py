@@ -1,17 +1,15 @@
 """Immutable JobSpec resolution for the Ember print engine.
 
 A derived product option pairs geometry (``CutterProfile``) with print/media
-settings (``PaperStock`` print preset, optionally a ``PrinterProfile``
-override).  ``resolve_option_job_spec`` / ``resolve_product_job_spec``
-(apps/impose/options.py) resolve those relationships once, validate grid fit,
-cutter/stock sheet size, and live Fiery v4 property constraints, and return a
-frozen snapshot suitable for persisting on ``PrintJob.job_spec`` and replaying
-on resend/reprint.
+settings (the ``PaperStock`` print preset).  ``resolve_option_job_spec`` /
+``resolve_product_job_spec`` (apps/impose/options.py) resolve those
+relationships once, validate grid fit, cutter/stock sheet size, and live
+Fiery v4 property constraints, and return a frozen snapshot suitable for
+persisting on ``PrintJob.job_spec`` and replaying on resend/reprint.
 
 The resolver is pure: it only reads the objects it is given (plus optional
 property metadata) and never mutates the database. Geometry comes only from
-the CutterProfile; print/media settings come only from the PaperStock (and an
-optional PrinterProfile override).
+the CutterProfile; print/media settings come only from the PaperStock.
 """
 
 from __future__ import annotations
@@ -583,8 +581,8 @@ def _print_spec_from_fields(
 ) -> PrintSpec:
     """Build a PrintSpec from any object carrying the print preset fields.
 
-    Shared by the PrinterProfile path and the PaperStock folded-preset path
-    (Stage 1) so both map through the same code.
+    Used by the PaperStock folded-preset path (the only print path since the
+    PrinterProfile drop).
     """
     return PrintSpec(
         source=source,
@@ -602,37 +600,14 @@ def _print_spec_from_fields(
     )
 
 
-def _resolve_print(
-    template: Any,
-    printer_profile_override: Any,
-    warnings: list[str],
-) -> PrintSpec:
-    profile = printer_profile_override or _related(template, "printer_profile")
-    if profile is not None:
-        if bool(getattr(profile, "needs_review", False)):
-            warnings.append(
-                f"PrinterProfile {getattr(profile, 'name', profile)!r} is marked needs review."
-            )
-        return _print_spec_from_fields(
-            profile,
-            source="printer_profile",
-            profile_id=getattr(profile, "pk", None),
-            profile_name=str(getattr(profile, "name", "") or ""),
-            copies=getattr(profile, "copies", 1),
-        )
-
-    warnings.append("No PrinterProfile is paired.")
-    return PrintSpec(source="none")
-
-
 def print_spec_from_paper_stock(
     stock: Any, warnings: list[str] | None = None
 ) -> PrintSpec:
     """Build a PrintSpec from a PaperStock's folded print preset fields.
 
-    Stage 1 additive path used by the derived-options resolver when no
-    PrinterProfile is mapped to the stock; the runtime cutover lane can
-    switch print resolution to this path entirely.
+    This is the only print-resolution path since the PrinterProfile drop
+    (lane G slice E): the stock's preset columns carry copies/duplex/color/
+    finishing/Fiery options/queue/Hold.
     """
     if stock is None:
         if warnings is not None:
@@ -704,7 +679,6 @@ def resolve_option_job_spec(
     *,
     cutter_profile: Any,
     paper_stock: Any = None,
-    printer_profile: Any = None,
     template_name: str = "",
     fiery_properties: Any = None,
     validate_fiery: bool = True,
@@ -714,8 +688,8 @@ def resolve_option_job_spec(
 
     Geometry from
     :func:`resolve_profile_geometry`, media from the PaperStock, and print
-    settings from ``printer_profile`` when given, otherwise from the
-    PaperStock's folded print preset fields. Cutter/stock sheet-size agreement
+    settings from the PaperStock's folded print preset fields.
+    Cutter/stock sheet-size agreement
     is validated with the same tolerance as template resolution.
     """
     if cutter_profile is None:
@@ -746,10 +720,7 @@ def resolve_option_job_spec(
         )
 
     media = _media_from_stock(paper_stock)
-    if printer_profile is not None:
-        print_spec = _resolve_print(None, printer_profile, warnings)
-    else:
-        print_spec = print_spec_from_paper_stock(paper_stock, warnings)
+    print_spec = print_spec_from_paper_stock(paper_stock, warnings)
 
     spec = JobSpec(
         geometry=geometry,

@@ -21,7 +21,6 @@ from apps.estimates.models import PaperStock
 from apps.impose.models import Product, ProductCategory
 from apps.jobs.models import PrintJob
 from apps.mailmerge.models import AddressBlockConfig
-from apps.routing.models import PrinterProfile
 from apps.tracking.models import PrintLog
 
 pytestmark = pytest.mark.django_db
@@ -72,9 +71,6 @@ def _sample():
         barcode_height=Decimal("18.000"),
         print_barcode=True,
     )
-    printer = PrinterProfile.objects.create(
-        name="Smoke Printer", paper_stock=stock, copies=2
-    )
     product, _ = Product.objects.get_or_create(
         final_width=cut.width,
         final_height=cut.height,
@@ -91,7 +87,6 @@ def _sample():
         "category": category,
         "stock": stock,
         "cutter": cutter,
-        "printer": printer,
         "product": product,
     }
 
@@ -129,7 +124,6 @@ def test_every_admin_page_and_app_index_renders(client: Client):
         status=PrintJob.Status.ERROR,
         product=sample["product"],
         cutter_profile=sample["cutter"],
-        printer_profile=sample["printer"],
         paper_stock=sample["stock"],
     )
 
@@ -275,6 +269,10 @@ def test_jobs_reroute_action_name_and_apply(client: Client, monkeypatch):
         name="Reroute me",
         status=PrintJob.Status.ERROR,
         job_spec={"old": "spec"},
+        product=sample["product"],
+        cutter_profile=sample["cutter"],
+        paper_stock=sample["stock"],
+        uses_product_option=True,
     )
     calls = []
     monkeypatch.setattr(
@@ -300,14 +298,14 @@ def test_jobs_reroute_action_name_and_apply(client: Client, monkeypatch):
             "action": "reprocess_and_reroute",
             "_selected_action": [str(job.pk)],
             "apply": "1",
-            "printer_profile": str(sample["printer"].pk),
+            "paper_stock": str(sample["stock"].pk),
         },
     )
     assert response.status_code == 302
     job.refresh_from_db()
-    assert job.printer_profile_id == sample["printer"].pk
+    assert job.paper_stock_id == sample["stock"].pk
     assert job.status == PrintJob.Status.PENDING
-    assert job.job_spec == {}
+    assert job.job_spec["print"]["source"] == "paper_stock"
     assert calls == [str(job.pk)]
 
 

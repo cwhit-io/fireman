@@ -983,12 +983,13 @@ class TestIntakeService:
         assert result == "my_file"
 
     def test_compute_fiery_name_with_preset(self):
-        """With a routing preset the fiery name starts with the preset name."""
+        """With a snapshot preset name the fiery name starts with it."""
         from apps.jobs.models import PrintJob
-        from apps.routing.models import PrinterProfile
 
-        profile = PrinterProfile.objects.create(name="CoatedStock", printer_queue="q1")
-        job = PrintJob.objects.create(name="flyer.pdf", printer_profile=profile)
+        job = PrintJob.objects.create(
+            name="flyer.pdf",
+            job_spec={"print": {"printer_profile_name": "CoatedStock"}},
+        )
         from apps.jobs.services import compute_fiery_name
 
         result = compute_fiery_name(job)
@@ -1556,46 +1557,13 @@ class TestJobsApiUpload:
         response = client.post("/api/jobs/upload", {"file": pdf})
         assert response.status_code == 401
 
-    def test_upload_sets_printer_profile_override(
-        self, client, api_auth_headers, monkeypatch
-    ):
-        from apps.jobs.models import PrintJob
-        from apps.routing.models import PrinterProfile
-
-        monkeypatch.setattr(
-            "apps.jobs.tasks.process_job_task.delay", lambda *a, **kw: None
-        )
-        profile = PrinterProfile.objects.create(
-            name="API Profile", printer_queue="fiery_hold"
-        )
-        product, cutter, stock = _make_product_with_option(
-            "API Product", final_w=252, final_h=144
-        )
-        pdf = SimpleUploadedFile(
-            "sample.pdf", _make_minimal_pdf(), content_type="application/pdf"
-        )
-        response = client.post(
-            f"/api/jobs/upload?product_id={product.pk}"
-            f"&cutter_profile_id={cutter.pk}&paper_stock_id={stock.pk}"
-            f"&printer_profile_id={profile.pk}",
-            {"file": pdf, "name": "sample.pdf"},
-            **api_auth_headers,
-        )
-        assert response.status_code == 200
-        job = PrintJob.objects.get(pk=response.json()["id"])
-        assert job.printer_profile_id == profile.pk
-
     def test_upload_with_option_resolves_job_spec(
         self, client, api_auth_headers, monkeypatch
     ):
         from apps.jobs.models import PrintJob
-        from apps.routing.models import PrinterProfile
 
         monkeypatch.setattr(
             "apps.jobs.tasks.process_job_task.delay", lambda *a, **kw: None
-        )
-        profile = PrinterProfile.objects.create(
-            name="Option Upload Profile", printer_queue="fiery_hold"
         )
         product, cutter, stock = _make_product_with_option(
             "Upload API Product",
@@ -1609,8 +1577,7 @@ class TestJobsApiUpload:
         )
         response = client.post(
             f"/api/jobs/upload?product_id={product.pk}"
-            f"&cutter_profile_id={cutter.pk}&paper_stock_id={stock.pk}"
-            f"&printer_profile_id={profile.pk}",
+            f"&cutter_profile_id={cutter.pk}&paper_stock_id={stock.pk}",
             {"file": pdf, "name": "sample.pdf"},
             **api_auth_headers,
         )
@@ -1619,7 +1586,8 @@ class TestJobsApiUpload:
         assert job.product_id == product.pk
         assert job.cutter_profile_id == cutter.pk
         assert job.job_spec["geometry"]["sheet_width"] == 936.0
-        assert job.job_spec["print"]["printer_profile_name"] == profile.name
+        assert job.job_spec["print"]["source"] == "paper_stock"
+        assert job.job_spec["print"]["printer_profile_name"] == stock.name
 
 
 class TestEffectiveGeometryInJobUI:

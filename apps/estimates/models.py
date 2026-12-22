@@ -100,11 +100,11 @@ class PaperStock(models.Model):
         help_text="Press sheet height in points.",
     )
 
-    # ── Print preset (Stage 1; folded from the mapped PrinterProfile) ───────
-    # Values are copied from the PrinterProfile whose paper_stock FK points at
-    # this stock (debug Print-to-PDF profiles are ignored). Stocks without a
-    # mapped profile keep these defaults. PrinterProfile stays authoritative
-    # until the runtime cutover lane.
+    # ── Print preset (folded from the retired PrinterProfile) ───────────────
+    # Values were copied from the PrinterProfile whose paper_stock FK pointed
+    # at this stock (debug Print-to-PDF profiles were ignored). The
+    # PrinterProfile table is dropped (lane G slice E); these columns are now
+    # the authoritative print settings for the stock.
     duplex = models.CharField(
         max_length=20, choices=Duplex.choices, default=Duplex.AUTO
     )

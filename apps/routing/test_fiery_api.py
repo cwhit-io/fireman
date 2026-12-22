@@ -584,7 +584,6 @@ class TestTransportFeatureFlagAndHealth:
         from apps.estimates.models import PaperStock
         from apps.impose.models import Product
         from apps.jobs.models import PrintJob
-        from apps.routing.models import PrinterProfile
         from apps.routing.tasks import send_job_task
 
         settings.FIERY_TRANSPORT = "api"
@@ -599,9 +598,6 @@ class TestTransportFeatureFlagAndHealth:
             columns=1,
             rows=1,
         )
-        profile = PrinterProfile.objects.create(
-            name="Gloss", printer_queue="fiery_hold", copies=1
-        )
         product, _ = Product.objects.get_or_create(
             final_width=stock.sheet_width,
             final_height=stock.sheet_height,
@@ -612,7 +608,6 @@ class TestTransportFeatureFlagAndHealth:
             product=product,
             cutter_profile=cutter,
             paper_stock=stock,
-            printer_profile=profile,
             uses_product_option=True,
         )
         job.file.name = str(pdf)
@@ -634,7 +629,8 @@ class TestTransportFeatureFlagAndHealth:
         mock_api_send.assert_called_once()
         job.refresh_from_db()
         assert job.status == PrintJob.Status.SENT
-        assert job.printer_job_name == "Gloss_brochure"
+        # The Fiery job name prefix is the stock preset name (PrinterProfile dropped).
+        assert job.printer_job_name == f"{stock.name}_brochure"
         assert result["transport"] == "api"
         assert result["fiery_job_id"] == "A00244361.6B2993A6.7777"
         assert job.fiery_job_id == result["fiery_job_id"]
@@ -724,7 +720,6 @@ class TestTransportFeatureFlagAndHealth:
         from apps.estimates.models import PaperStock
         from apps.impose.models import Product
         from apps.jobs.models import PrintJob
-        from apps.routing.models import PrinterProfile
         from apps.routing.tasks import send_job_task
 
         settings.FIERY_TRANSPORT = "cups"
@@ -739,9 +734,6 @@ class TestTransportFeatureFlagAndHealth:
             columns=1,
             rows=1,
         )
-        profile = PrinterProfile.objects.create(
-            name="Plain", printer_queue="fiery_hold", copies=1
-        )
         product, _ = Product.objects.get_or_create(
             final_width=stock.sheet_width,
             final_height=stock.sheet_height,
@@ -752,7 +744,6 @@ class TestTransportFeatureFlagAndHealth:
             product=product,
             cutter_profile=cutter,
             paper_stock=stock,
-            printer_profile=profile,
             uses_product_option=True,
         )
         job.file.name = str(pdf)

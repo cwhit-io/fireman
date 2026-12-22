@@ -18,6 +18,7 @@ def test_legacy_models_are_gone():
         "cutter.CutterProgram",
         "routing.RoutingPreset",
         "impose.ImpositionTemplate",
+        "routing.PrinterProfile",
     ):
         assert retired not in labels
 
@@ -39,25 +40,22 @@ def test_legacy_template_and_job_fields_are_gone():
     from apps.cutter.models import CutterProfile
     from apps.jobs.models import PrintJob
     from apps.mailmerge.models import MailMergeJob
-    from apps.routing.models import PrinterProfile
 
     job_fields = {f.name for f in PrintJob._meta.get_fields()}
     assert "imposition_template" not in job_fields
-    assert {"cutter_program", "routing_preset"}.isdisjoint(job_fields)
+    assert {"cutter_program", "routing_preset", "printer_profile"}.isdisjoint(
+        job_fields
+    )
     # Option A reference fields are present instead.
     assert {"product", "cutter_profile", "paper_stock"} <= job_fields
-    assert "printer_profile" in job_fields  # retired in the PrinterProfile lane
 
     mailmerge_fields = {f.name for f in MailMergeJob._meta.get_fields()}
     assert "impose_template" not in mailmerge_fields
     assert {"product", "cutter_profile", "paper_stock"} <= mailmerge_fields
 
-    assert "legacy_cutter_program" not in {
-        f.name for f in CutterProfile._meta.get_fields()
-    }
-    assert "legacy_routing_preset" not in {
-        f.name for f in PrinterProfile._meta.get_fields()
-    }
+    cutter_fields = {f.name for f in CutterProfile._meta.get_fields()}
+    assert "legacy_cutter_program" not in cutter_fields
+    assert {"sheet_size", "cut_size"}.isdisjoint(cutter_fields)
 
 
 def test_legacy_pricing_constants_and_imports_are_gone():

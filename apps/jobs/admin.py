@@ -28,9 +28,13 @@ def _copy_field(value):
 
 @admin.action(description="Reprocess and reroute selected jobs")
 def reprocess_and_reroute(modeladmin, request, queryset):
-    """Bulk-change printer profile override, reset to PENDING, and re-queue jobs."""
+    """Bulk-change the paper stock (print preset follows the stock), reset to
+    PENDING, and re-queue jobs. Jobs whose product option does not fit the
+    chosen stock are skipped with a warning."""
+    from apps.estimates.models import PaperStock
+    from apps.impose.jobspec import JobSpecError
+    from apps.impose.options import resolve_product_job_spec
     from apps.jobs.tasks import process_job_task
-    from apps.routing.models import PrinterProfile
 
     if not modeladmin.has_change_permission(request):
         raise PermissionDenied
@@ -38,22 +42,33 @@ def reprocess_and_reroute(modeladmin, request, queryset):
     if request.POST.get("apply") == "1":
         if request.method != "POST":
             return None
-        profile_id = request.POST.get("printer_profile")
+        stock_id = request.POST.get("paper_stock")
         try:
-            profile = PrinterProfile.objects.get(pk=profile_id)
-        except PrinterProfile.DoesNotExist:
+            stock = PaperStock.objects.get(pk=stock_id)
+        except PaperStock.DoesNotExist:
             modeladmin.message_user(
-                request, "Invalid printer profile selected.", level="error"
+                request, "Invalid paper stock selected.", level="error"
             )
             return None
 
         count = 0
+        skipped = 0
         errors = 0
         for job in queryset:
-            job.printer_profile = profile
-            job.job_spec = {}
+            if not (job.product_id and job.cutter_profile_id):
+                skipped += 1
+                continue
+            try:
+                spec = resolve_product_job_spec(
+                    job.product, job.cutter_profile, stock, validate_fiery=False
+                )
+            except JobSpecError:
+                skipped += 1
+                continue
+            job.paper_stock = stock
+            job.job_spec = spec.to_dict()
             job.status = PrintJob.Status.PENDING
-            job.save(update_fields=["printer_profile", "job_spec", "status"])
+            job.save(update_fields=["paper_stock", "job_spec", "status"])
             try:
                 process_job_task.delay(str(job.pk))
                 count += 1
@@ -62,7 +77,14 @@ def reprocess_and_reroute(modeladmin, request, queryset):
         if count:
             modeladmin.message_user(
                 request,
-                f'Reprocessing {count} job(s) with profile "{profile.name}".',
+                f'Reprocessing {count} job(s) on stock "{stock.name}".',
+            )
+        if skipped:
+            modeladmin.message_user(
+                request,
+                f"{skipped} job(s) skipped (no product option, or the stock "
+                "does not fit the option's sheet size).",
+                level="warning",
             )
         if errors:
             modeladmin.message_user(
@@ -72,13 +94,13 @@ def reprocess_and_reroute(modeladmin, request, queryset):
             )
         return None
 
-    profiles = PrinterProfile.objects.filter(active=True).order_by("name")
+    stocks = PaperStock.objects.filter(active=True).order_by("name")
     return render(
         request,
         "admin/jobs/printjob/reroute_action.html",
         {
             "queryset": queryset,
-            "profiles": profiles,
+            "stocks": stocks,
             "opts": modeladmin.model._meta,
             "action_checkbox_name": admin.helpers.ACTION_CHECKBOX_NAME,
             "current_action": "reprocess_and_reroute",
@@ -163,7 +185,6 @@ class PrintJobAdmin(admin.ModelAdmin):
                     "product",
                     "cutter_profile",
                     "paper_stock",
-                    "printer_profile",
                     "uses_product_option",
                     "product_option_label",
                     "is_double_sided",
@@ -173,8 +194,7 @@ class PrintJobAdmin(admin.ModelAdmin):
                 "description": (
                     "The product option pairs a Product (final cut size) with a "
                     "CutterProfile (geometry) and a PaperStock (paper identity + "
-                    "print preset). The PrinterProfile field here is a per-job "
-                    "print-settings override."
+                    "print preset). Print settings come from the stock's preset."
                 ),
             },
         ),

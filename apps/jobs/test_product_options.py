@@ -16,7 +16,6 @@ from django.urls import reverse
 
 from apps.estimates.models import PaperStock
 from apps.jobs.models import PrintJob
-from apps.routing.models import PrinterProfile
 
 from .tests import _make_minimal_pdf, _make_product_with_option
 
@@ -224,27 +223,7 @@ class TestProductJobResolution:
         assert spec.geometry.columns == 2
         assert spec.media.paper_stock_id == stock.pk
 
-    def test_print_settings_follow_mapped_printer_profile(self):
-        from apps.jobs.services import resolve_job_spec_for_job
-
-        product, profile, stock = _make_product_with_option(
-            "Mapped Profile", final_w=432, final_h=648
-        )
-        printer = PrinterProfile.objects.create(
-            name="Mapped Preset", paper_stock=stock, printer_queue="fiery_hold"
-        )
-        job = PrintJob.objects.create(
-            name="mapped.pdf",
-            product=product,
-            cutter_profile=profile,
-            paper_stock=stock,
-            uses_product_option=True,
-        )
-        spec = resolve_job_spec_for_job(job)
-        assert spec.print.source == "printer_profile"
-        assert spec.print.printer_profile_id == printer.pk
-
-    def test_print_settings_fall_back_to_paper_stock_preset(self):
+    def test_print_settings_follow_paper_stock_preset(self):
         from apps.jobs.services import resolve_job_spec_for_job
 
         product, profile, stock = _make_product_with_option(
@@ -257,10 +236,13 @@ class TestProductJobResolution:
             paper_stock=stock,
             uses_product_option=True,
         )
+        stock.duplex = "duplex_long"
+        stock.save()
         spec = resolve_job_spec_for_job(job)
-        # No PrinterProfile is mapped to this stock in the test database.
         assert spec.print.source == "paper_stock"
         assert spec.print.printer_queue == stock.printer_queue
+        assert spec.print.duplex == "duplex_long"
+        assert spec.print.printer_profile_name == stock.name
 
     def test_process_job_task_imposes_product_job_from_profile(
         self, client, user, monkeypatch
@@ -466,7 +448,7 @@ class TestProductJobResend:
     def test_resend_uses_snapshot_with_paper_stock_preset(
         self, client, user, monkeypatch
     ):
-        """A product option whose stock has no mapped PrinterProfile can send."""
+        """A product option whose stock preset resolves can send."""
         job, product, profile, stock = self._make_imposed_product_job(user)
         assert job.job_spec["print"]["source"] == "paper_stock"
         sent = {}

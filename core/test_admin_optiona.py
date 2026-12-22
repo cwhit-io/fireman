@@ -8,7 +8,6 @@ from django.urls import reverse
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
 from apps.impose.models import Product, ProductCategory
-from apps.routing.models import PrinterProfile
 
 pytestmark = pytest.mark.django_db
 
@@ -22,10 +21,10 @@ def _staff(client, django_user_model, username="optiona-admin"):
 
 
 def test_retired_models_are_unregistered():
-    # ImpositionTemplate and Size no longer exist as models (dropped in
-    # lane G); PrinterProfile remains until its own drop migration.
-    for model in (PrinterProfile,):
-        assert model not in admin.site._registry
+    # ImpositionTemplate, Size, and PrinterProfile no longer exist as models
+    # (dropped in lane G); the routing app registers nothing.
+    routing_models = [m for m in admin.site._registry if m._meta.app_label == "routing"]
+    assert routing_models == []
     for model in (Product, ProductCategory, PaperStock, CutterProfile):
         assert model in admin.site._registry
 
@@ -196,7 +195,10 @@ def test_recent_history_skips_retired_models(client, django_user_model):
     from django.contrib.contenttypes.models import ContentType
 
     staff = _staff(client, django_user_model)
-    retired_type = ContentType.objects.get_for_model(PrinterProfile)
+    # A stale content type for the dropped PrinterProfile model.
+    retired_type, _ = ContentType.objects.get_or_create(
+        app_label="routing", model="printerprofile"
+    )
     LogEntry.objects.create(
         user=staff,
         content_type=retired_type,

@@ -5,10 +5,8 @@ geometry against the captured golden layouts
 (tests/golden/template_layouts.json), checks that every Product derives its
 sellable options (cutter profile x paper stock) and that each derived option
 resolves a JobSpec, checks PaperStock local pricing against the frozen
-approved rate sheet, reports PrinterProfile resolution state (including the
-documented needs_review exceptions), verifies every saved Estimate line stock
-key resolves, and checks that jobs with a product option resolve a JobSpec
-for send.
+approved rate sheet, verifies every saved Estimate line stock key resolves,
+and checks that jobs with a product option resolve a JobSpec for send.
 """
 
 from __future__ import annotations
@@ -36,22 +34,9 @@ from apps.impose.options import (
     resolve_product_job_spec,
 )
 from apps.jobs.models import PrintJob
-from apps.routing.models import PrinterProfile
-from apps.routing.profile_resolution import resolve_profile_stock
 
 TOL = 0.01
 GOLDEN_PATH = Path(settings.BASE_DIR) / "tests" / "golden" / "template_layouts.json"
-
-# Documented Stage 2b needs_review exceptions (no invented stock/pricing links).
-DOCUMENTED_NEEDS_REVIEW = {
-    "13x19 Text": (
-        "No local 13x19 CoatedMatteOffset / 177_216 matching PaperStock; "
-        "nullable paper_stock accepted, profile Fiery options carry media."
-    ),
-    "Print to PDF (Debug)": (
-        "Debug queue profile with no paper stock; PDF queue + hold=False."
-    ),
-}
 
 
 def _close(a, b) -> bool:
@@ -155,7 +140,6 @@ class Command(BaseCommand):
             "cutter_profiles": [],
             "products": [],
             "stocks": {},
-            "profiles": [],
             "estimates": {},
         }
         drift: list[str] = []
@@ -335,50 +319,12 @@ class Command(BaseCommand):
                 "PaperStock rows do not match the approved rate sheet keys/pricing"
             )
 
-        # PrinterProfile resolution state + documented needs_review exceptions.
-        profile_rows = list(
-            PrinterProfile.objects.select_related("paper_stock").order_by("id")
-        )
-        for profile in profile_rows:
-            analysis = resolve_profile_stock(profile.fiery_options or {}, stock_rows)
-            if profile.paper_stock_id:
-                resolution = f"linked:{profile.paper_stock.key}"
-            else:
-                resolution = f"unlinked:{analysis['status']}"
-            entry = {
-                "id": profile.pk,
-                "name": profile.name,
-                "needs_review": profile.needs_review,
-                "paper_stock": profile.paper_stock.key
-                if profile.paper_stock_id and profile.paper_stock
-                else None,
-                "resolution_status": resolution,
-                "resolution_candidates": analysis["candidate_keys"],
-                "resolution_reason": analysis["reason"],
-                "printer_queue": profile.printer_queue,
-                "hold": profile.hold,
-            }
-            if profile.needs_review:
-                expected_note = DOCUMENTED_NEEDS_REVIEW.get(profile.name)
-                if expected_note is None:
-                    drift.append(
-                        f"PrinterProfile {profile.pk} {profile.name!r} is needs_review "
-                        "(not a documented exception)"
-                    )
-                    entry["exception"] = None
-                else:
-                    entry["exception"] = expected_note
-            report["profiles"].append(entry)
         report["counts"] = {
             "cutter_profiles": len(report["cutter_profiles"]),
             "profiles_without_sheet_dims": skipped_no_dims,
             "products": len(report["products"]),
             "derived_options": option_count,
             "stocks": len(stock_rows),
-            "printer_profiles": len(profile_rows),
-            "needs_review_profiles": sum(
-                1 for p in report["profiles"] if p["needs_review"]
-            ),
             "golden_profiles_checked": len(seen_golden),
         }
 
@@ -437,7 +383,6 @@ class Command(BaseCommand):
                 "product",
                 "cutter_profile",
                 "paper_stock",
-                "printer_profile",
             )
         )
         job_errors = []
@@ -472,7 +417,6 @@ class Command(BaseCommand):
                 f"Print engine parity: {counts['cutter_profiles']} cutter profiles, "
                 f"{counts['products']} products ({counts['derived_options']} derived "
                 f"options), {counts['stocks']} stocks, "
-                f"{counts['printer_profiles']} printer profiles, "
                 f"{counts['golden_profiles_checked']} golden profile(s) checked"
             )
             self.stdout.write(
@@ -482,10 +426,6 @@ class Command(BaseCommand):
             self.stdout.write(
                 f"  PaperStock rate-sheet mismatches: "
                 f"{len(missing_keys) + len(extra_keys) + len(price_mismatches) + len(field_mismatches)}"
-            )
-            self.stdout.write(
-                f"  Needs-review profiles: {counts['needs_review_profiles']} "
-                f"({', '.join(p['name'] + ' -> ' + p['resolution_status'] for p in report['profiles'] if p['needs_review']) or 'none'})"
             )
             self.stdout.write(
                 f"  Estimates: {len(estimates)} with {estimate_lines} line(s), "

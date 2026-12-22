@@ -122,12 +122,11 @@ Cursor **Add MCP** URL: **`https://ember.bhm.li/mcp`**. Cursor registers via OAu
 | `fireman_health` | `GET /api/hello` (+ `GET /api/openapi.json`) | none; also reports `job_option_support` |
 | `fireman_list_jobs` | `GET /api/jobs/` | none (up to 100 jobs) |
 | `fireman_get_job` | `GET /api/jobs/{id}` | none |
-| `fireman_list_imposition_templates` | `GET /api/impose/templates` | none |
+| `fireman_list_products` | `GET /api/impose/products` | none; products + derived options (cutter profile x paper stock ids) |
 | `fireman_upload` | `POST /api/jobs/upload` | creates a PrintJob, queues `process_job_task` (no print) |
-| `fireman_impose` | `POST /api/impose/{job_id}/impose?template_id=` | writes `imposed_file` (no print) |
-| `fireman_list_presets` | `GET /api/routing/presets` | none |
+| `fireman_impose` | `POST /api/impose/{job_id}/impose` | writes `imposed_file` (no print) |
 | `fireman_send` | `POST /api/routing/{job_id}/send` | queues `send_job_task` → Fiery via CUPS |
-| `fireman_upload_and_print` | upload, optional impose, poll, send | same as upload + send |
+| `fireman_upload_and_print` | upload, poll, send | same as upload + send |
 
 ### Per-job options (exact Fireman enums)
 
@@ -153,22 +152,22 @@ Exactly one PDF source:
 - `file_path` — PDF the MCP host can read
 - `pdf_base64` — raw or data-URL base64 (small files only; large payloads exceed remote tool-call limits)
 - optional `name`, `product_type` (`business_card`, `postcard`, `rack_card`, `flyer`, `brochure`, `envelope`, `sticker`, `other`) — sent as **query** params, which is what Fireman's upload endpoint reads (form fields are ignored), so they are preserved for every source including `file_url`
-- optional `routing_preset_id` — sets `job.routing_preset` on upload
+- optional `product_id` + `cutter_profile_id` + `paper_stock_id` — one derived product option (ids from `fireman_list_products`); Fireman validates the pairing. Required for impose/send to resolve a JobSpec.
 - optional `duplex`, `fit_mode` (see above)
 
 ### `fireman_impose`
 
 Imposition only — never sends to a printer.
 
-- `job_id`, `template_id` (from `fireman_list_imposition_templates`; validated first, because Fireman otherwise silently falls back to the job's own template or skips)
+- `job_id`
+- optional `product_id` + `cutter_profile_id` + `paper_stock_id` — one derived product option (ids from `fireman_list_products`; validated first). Omit to impose through the job's currently assigned option.
 - optional `duplex`, `fit_mode`
 - `wait_seconds` (default 30), `poll_interval` (default 1) — poll until the job leaves `pending`/`processing`
 
 ### `fireman_send`
 
 - `job_id`
-- optional `routing_preset_id` — saved on the job before `send_job_task` is queued
-- optional `duplex` — overrides the preset's duplex for this send only
+- optional `duplex` — overrides the stock preset's duplex for this send only
 
 ### `fireman_upload_and_print`
 
@@ -176,13 +175,12 @@ Same upload args (`file_url` | `file_path` | `pdf_base64`), plus:
 
 - `wait_seconds` (default 15) — poll job status
 - `poll_interval` (default 0.5)
-- `impose_template_id` (default 0) — if set, also `POST /api/impose/{id}/impose`
-- `routing_preset_id` (default 0) — passed through to upload and send
+- `product_id` + `cutter_profile_id` + `paper_stock_id` — the derived product option assigned at upload (imposition and send both resolve through it)
 
 **Limitations**
 
-- `send_job_task` **no-ops** (warning in Celery logs) if the job has no `routing_preset`. Pass `routing_preset_id` on upload and/or send.
-- Without a template, `process_job_task` may leave `status=processing`.
+- `send_job_task` **no-ops** (warning in Celery logs) if the job's product option cannot resolve a JobSpec (the paper stock's print preset). Pass the option ids on upload, or use `fireman_impose` first.
+- Without a product option, `process_job_task` may leave `status=processing`.
 - Queued ≠ printed. Polling only watches Fireman job status, not the Fiery/CUPS queue or paper.
 - First real print needs operator / Christian / CoS yes.
 

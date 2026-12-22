@@ -27,8 +27,6 @@ from apps.impose.jobspec import (
     resolve_option_job_spec,
 )
 from apps.impose.models import Product
-from apps.impose.product_backfill import is_debug_printer_profile
-from apps.routing.models import PrinterProfile
 
 POINTS_PER_INCH = 72.0
 
@@ -222,31 +220,11 @@ def default_option(product: Product) -> ProductOption | None:
     return None
 
 
-def mapped_printer_profile(paper_stock: Any) -> PrinterProfile | None:
-    """The PrinterProfile mapped to *paper_stock* (active, non-debug, lowest pk).
-
-    Mirrors the Stage 1 preset fold in ``apps/impose/product_backfill.py``;
-    returns None when no profile maps to the stock.
-    """
-    if paper_stock is None or getattr(paper_stock, "pk", None) is None:
-        return None
-    candidates = [
-        profile
-        for profile in PrinterProfile.objects.filter(paper_stock_id=paper_stock.pk)
-        if not is_debug_printer_profile(profile)
-    ]
-    if not candidates:
-        return None
-    candidates.sort(key=lambda profile: (not profile.active, profile.pk))
-    return candidates[0]
-
-
 def resolve_product_job_spec(
     product: Product,
     cutter_profile: Any,
     paper_stock: Any,
     *,
-    printer_profile: Any = None,
     fiery_properties: Any = None,
     validate_fiery: bool = True,
     warn: bool = True,
@@ -256,9 +234,9 @@ def resolve_product_job_spec(
     Validates that the cutter profile's cut dimensions equal the product's
     final size, then delegates to :func:`resolve_option_job_spec` so geometry,
     media, sheet-match validation, and Fiery attribute mapping all reuse the
-    existing jobspec code paths. Print settings come from ``printer_profile``
-    when given, else from the PrinterProfile mapped to ``paper_stock``, else
-    from the PaperStock's own folded print preset fields.
+    existing jobspec code paths. Print settings come from the PaperStock's own
+    folded print preset fields (the only print path since the PrinterProfile
+    drop).
     """
     if product is None:
         raise JobSpecError("No product is assigned.")
@@ -274,12 +252,9 @@ def resolve_product_job_spec(
             f"Cutter profile {getattr(cutter_profile, 'name', cutter_profile)!r} "
             f"cut size {cut_dims} does not match product final size {final_dims}."
         )
-    if printer_profile is None:
-        printer_profile = mapped_printer_profile(paper_stock)
     return resolve_option_job_spec(
         cutter_profile=cutter_profile,
         paper_stock=paper_stock,
-        printer_profile=printer_profile,
         template_name=str(product),
         fiery_properties=fiery_properties,
         validate_fiery=validate_fiery,

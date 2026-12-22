@@ -11,7 +11,6 @@ from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
 from apps.impose.models import Product
 from apps.mailmerge.models import MailMergeJob
-from apps.routing.models import PrinterProfile
 
 pytestmark = pytest.mark.django_db
 
@@ -24,7 +23,7 @@ def _pdf_bytes(width=432, height=288):
     return buf.getvalue()
 
 
-def _option_setup(with_profile=True):
+def _option_setup():
     """A mail-merge eligible product option on 13×19 stock."""
     stock = PaperStock.objects.get(key="13x19-60-omnilux")
     cutter = CutterProfile.objects.create(
@@ -43,14 +42,9 @@ def _option_setup(with_profile=True):
         final_height=stock.sheet_height,
         allow_mailmerge=True,
     )
-    printer = (
-        PrinterProfile.objects.create(
-            name="Mailmerge Send Printer", paper_stock=stock, copies=2
-        )
-        if with_profile
-        else None
-    )
-    return product, cutter, stock, printer
+    stock.duplex = "duplex_long"
+    stock.save()
+    return product, cutter, stock
 
 
 def _staff(client, django_user_model):
@@ -77,7 +71,7 @@ def _job(product, cutter, stock, file_field="gangup_file"):
 
 
 def test_gangup_and_address_sends_resolve_jobspec(client, django_user_model):
-    product, cutter, stock, printer = _option_setup()
+    product, cutter, stock = _option_setup()
     _staff(client, django_user_model)
 
     gangup_job = _job(product, cutter, stock, "gangup_file")
@@ -91,8 +85,8 @@ def test_gangup_and_address_sends_resolve_jobspec(client, django_user_model):
     send.assert_called_once()
     args, kwargs = send.call_args
     spec = kwargs["job_spec"]
-    assert spec.print.source == "printer_profile"
-    assert spec.print.copies == 2
+    assert spec.print.source == "paper_stock"
+    assert spec.print.duplex == "duplex_long"
     assert spec.media.paper_stock_key == stock.key
     assert kwargs["sheet_size_pt"] == spec.sheet_size_pt
     assert args[1] is None
@@ -108,15 +102,13 @@ def test_gangup_and_address_sends_resolve_jobspec(client, django_user_model):
     assert response.status_code == 302
     send.assert_called_once()
     _args, kwargs = send.call_args
-    assert kwargs["job_spec"].print.source == "printer_profile"
+    assert kwargs["job_spec"].print.source == "paper_stock"
     assert kwargs["extra_attributes"] == {"EFUseMaster": "formC1"}
 
 
-def test_mailmerge_send_uses_stock_preset_without_mapped_profile(
-    client, django_user_model
-):
-    """Without a mapped PrinterProfile the stock's own preset drives the send."""
-    product, cutter, stock, _printer = _option_setup(with_profile=False)
+def test_mailmerge_send_uses_stock_preset(client, django_user_model):
+    """The stock's own preset drives the send."""
+    product, cutter, stock = _option_setup()
     _staff(client, django_user_model)
     job = _job(product, cutter, stock, "gangup_file")
     with mock.patch(

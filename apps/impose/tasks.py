@@ -13,7 +13,6 @@ def impose_job_task(job_id: str) -> None:
 
     try:
         job = PrintJob.objects.select_related(
-            "printer_profile",
             "paper_stock",
             "product",
             "cutter_profile",

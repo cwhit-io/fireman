@@ -106,7 +106,6 @@ class JobListView(LoginRequiredMixin, ListView):
             .get_queryset()
             .filter(is_saved=False)
             .select_related(
-                "printer_profile",
                 "paper_stock",
                 "product",
                 "cutter_profile",
@@ -133,7 +132,6 @@ class JobListView(LoginRequiredMixin, ListView):
             )
         ctx["saved_jobs"] = _apply_job_search(
             saved_qs.select_related(
-                "printer_profile",
                 "paper_stock",
                 "product",
                 "cutter_profile",
@@ -159,7 +157,6 @@ class JobDetailView(LoginRequiredMixin, DetailView):
             super()
             .get_queryset()
             .select_related(
-                "printer_profile",
                 "paper_stock",
                 "product",
                 "cutter_profile",
@@ -329,7 +326,6 @@ class JobUploadView(LoginRequiredMixin, View):
         """Create a job from a Product + derived option (Option A path)."""
         from apps.cutter.models import CutterProfile
         from apps.impose.options import derive_options, resolve_product_job_spec
-        from apps.routing.models import PrinterProfile
 
         try:
             product = Product.objects.get(pk=int(product_id), is_active=True)
@@ -385,11 +381,6 @@ class JobUploadView(LoginRequiredMixin, View):
             paper_stock=stock,
             uses_product_option=True,
             product_option_label=option.label,
-            printer_profile=(
-                PrinterProfile.objects.filter(pk=spec.print.printer_profile_id).first()
-                if spec.print.printer_profile_id
-                else None
-            ),
             job_spec=spec.to_dict(),
         )
         return self._finish_upload(request, job, file, repaired_bytes, pdf_warnings)
@@ -441,7 +432,6 @@ class JobApplyOptionView(LoginRequiredMixin, View):
 
         from apps.cutter.models import CutterProfile
         from apps.impose.options import derive_options, resolve_product_job_spec
-        from apps.routing.models import PrinterProfile
 
         product_id = request.POST.get("product_id", "").strip()
         option_raw = request.POST.get("option", "").strip()
@@ -489,11 +479,6 @@ class JobApplyOptionView(LoginRequiredMixin, View):
         job.paper_stock = stock
         job.uses_product_option = True
         job.product_option_label = option.label
-        job.printer_profile = (
-            PrinterProfile.objects.filter(pk=spec.print.printer_profile_id).first()
-            if spec.print.printer_profile_id
-            else None
-        )
         fit_mode = request.POST.get("fit_mode", "")
         if fit_mode in PrintJob.FitMode.values:
             job.fit_mode = fit_mode
@@ -512,7 +497,6 @@ class JobApplyOptionView(LoginRequiredMixin, View):
                 "paper_stock",
                 "uses_product_option",
                 "product_option_label",
-                "printer_profile",
                 "fit_mode",
                 "job_spec",
                 "status",
@@ -779,7 +763,6 @@ class JobApplyPaperStockView(LoginRequiredMixin, View):
     def _apply_product_stock(self, request, job, selected, pk):
         """Re-resolve a product-option job through its option with a new stock."""
         from apps.impose.options import derive_option_groups, resolve_product_job_spec
-        from apps.routing.models import PrinterProfile
 
         if selected is None:
             messages.error(request, "Choose a paper stock for this product option.")
@@ -810,17 +793,11 @@ class JobApplyPaperStockView(LoginRequiredMixin, View):
 
         job.paper_stock = selected
         job.product_option_label = option.label
-        job.printer_profile = (
-            PrinterProfile.objects.filter(pk=spec.print.printer_profile_id).first()
-            if spec.print.printer_profile_id
-            else None
-        )
         job.job_spec = spec.to_dict()
         job.save(
             update_fields=[
                 "paper_stock",
                 "product_option_label",
-                "printer_profile",
                 "job_spec",
                 "updated_at",
             ]

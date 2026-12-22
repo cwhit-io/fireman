@@ -179,12 +179,9 @@ class MailMergeJob(models.Model):
 
     @property
     def printer_display_name(self) -> str:
-        # Option A path: the PrinterProfile mapped to the chosen paper stock.
-        if self.paper_stock_id:
-            from apps.impose.options import mapped_printer_profile
-
-            profile = mapped_printer_profile(self.paper_stock)
-            return profile.name if profile is not None else ""
+        # Option A path: the print preset lives on the chosen paper stock.
+        if self.paper_stock_id and self.paper_stock is not None:
+            return self.paper_stock.name
         return ""
 
     @property

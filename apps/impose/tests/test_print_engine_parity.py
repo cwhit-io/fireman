@@ -14,18 +14,7 @@ from apps.jobs.models import PrintJob
 pytestmark = pytest.mark.django_db
 
 
-def test_parity_command_reports_clean_baseline_and_documented_exceptions():
-    from apps.routing.models import PrinterProfile
-
-    PrinterProfile.objects.create(
-        name="13x19 Text",
-        needs_review=True,
-        fiery_options={
-            "EFMediaType": "CoatedMatteOffset",
-            "EFPrintSize": "13x19",
-            "EFMediaWeight": "177_216",
-        },
-    )
+def test_parity_command_reports_clean_baseline():
     out = StringIO()
     call_command("print_engine_parity", "--json", stdout=out)
     report = json.loads(out.getvalue())
@@ -33,14 +22,7 @@ def test_parity_command_reports_clean_baseline_and_documented_exceptions():
     assert report["stocks"]["rate_sheet"] == 30
     assert report["stocks"]["price_mismatches"] == []
     assert report["stocks"]["field_mismatches"] == []
-    needs_review = {p["name"]: p for p in report["profiles"] if p["needs_review"]}
-    # Documented Stage 2b exceptions: no invented paper/pricing links.
-    assert "13x19 Text" in needs_review
-    assert needs_review["13x19 Text"]["paper_stock"] is None
-    assert needs_review["13x19 Text"]["exception"]
-    assert "Print to PDF (Debug)" in needs_review
-    assert needs_review["Print to PDF (Debug)"]["paper_stock"] is None
-    assert needs_review["Print to PDF (Debug)"]["hold"] is False
+    assert "profiles" not in report  # PrinterProfile section dropped
 
 
 def test_parity_command_flags_unresolved_estimate_stock_and_job_spec_errors():

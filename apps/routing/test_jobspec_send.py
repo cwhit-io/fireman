@@ -17,7 +17,6 @@ from apps.routing.fiery_api import (
     FieryValidationError,
     map_job_spec_to_fiery_attributes,
 )
-from apps.routing.models import PrinterProfile
 from apps.routing.profile_resolution import resolve_profile_stock
 from apps.routing.properties import PROPERTIES_CACHE_KEY, cache_fiery_properties
 
@@ -39,7 +38,7 @@ def _sample_pdf(tmp_path, name="sample.pdf"):
     return pdf
 
 
-def _build_spec(name="Spec Option", *, pcmid="123", with_profile=True):
+def _build_spec(name="Spec Option", *, pcmid="123"):
     stock = PaperStock.objects.get(key="13x19-60-omnilux")
     stock.fiery_pcmid = pcmid
     stock.fiery_catalog_name = "13x19_086gsm_Text_065#_Plain"
@@ -66,42 +65,36 @@ def _build_spec(name="Spec Option", *, pcmid="123", with_profile=True):
         barcode_width=Decimal("57.6"),
         barcode_height=Decimal("18"),
     )
-    printer = None
-    if with_profile:
-        printer = PrinterProfile.objects.create(
-            name=f"Printer {name}",
-            paper_stock=stock,
-            copies=2,
-            duplex="duplex_long",
-            color_mode="bw",
-            finishing="trim to bleed",
-            fiery_options={
-                "InputSlot": "Tray5",
-                "EFScaleToFit": "OFF",
-                "EFMediaColor": "EFMediaColorDEF",
-            },
-            extra_lpr_options="-o EFSort=Sort",
-            fiery_preset_id="42",
-            printer_queue="fiery_hold",
-            hold=True,
-        )
+    # Print preset fields live on the stock (PrinterProfile dropped).
+    stock.duplex = "duplex_long"
+    stock.color_mode = "bw"
+    stock.finishing = "trim to bleed"
+    stock.fiery_options = {
+        "InputSlot": "Tray5",
+        "EFScaleToFit": "OFF",
+        "EFMediaColor": "EFMediaColorDEF",
+    }
+    stock.extra_lpr_options = "-o EFSort=Sort"
+    stock.fiery_preset_id = "42"
+    stock.printer_queue = "fiery_hold"
+    stock.hold = True
+    stock.save()
     product, _ = Product.objects.get_or_create(
         final_width=Decimal("252.000"),
         final_height=Decimal("144.000"),
         defaults={"name": name},
     )
-    return product, cutter, stock, printer
+    return product, cutter, stock
 
 
-def test_map_job_spec_builds_attributes_from_printer_profile_and_paper_stock():
-    _product, cutter, stock, printer = _build_spec("Map Profile Option")
-    spec = resolve_option_job_spec(
-        cutter_profile=cutter, paper_stock=stock, printer_profile=printer
-    )
+def test_map_job_spec_builds_attributes_from_stock_preset_and_paper_stock():
+    _product, cutter, stock = _build_spec("Map Profile Option")
+    spec = resolve_option_job_spec(cutter_profile=cutter, paper_stock=stock)
     attrs, warnings = map_job_spec_to_fiery_attributes(
         spec, sheet_size_pt=spec.sheet_size_pt
     )
-    assert attrs["num copies"] == "2"
+    # Stock presets carry no copies field; the spec defaults to 1.
+    assert attrs["num copies"] == "1"
     assert attrs["EFDuplex"] == "TopTop"
     assert attrs["EFColorMode"] == "Grayscale"
     assert attrs["InputSlot"] == "Tray5"
@@ -118,9 +111,7 @@ def test_map_job_spec_builds_attributes_from_printer_profile_and_paper_stock():
     overridden, _ = map_job_spec_to_fiery_attributes(spec, copies=5)
     assert overridden["num copies"] == "5"
     # no stock -> no pcmid
-    _product2, cutter2, _stock2, _printer2 = _build_spec(
-        "No Stock Option", with_profile=False
-    )
+    _product2, cutter2, _stock2 = _build_spec("No Stock Option")
     spec2 = resolve_option_job_spec(cutter_profile=cutter2)
     attrs2, _ = map_job_spec_to_fiery_attributes(spec2)
     assert "pcmid" not in attrs2
@@ -180,10 +171,8 @@ def test_submit_and_update_support_pcmid_and_preset_as_api_parameters(tmp_path):
 
 
 def test_send_to_fiery_api_job_spec_passes_attributes_pcmid_and_preset(tmp_path):
-    _product, cutter, stock, printer = _build_spec("API Send Profile Option")
-    spec = resolve_option_job_spec(
-        cutter_profile=cutter, paper_stock=stock, printer_profile=printer
-    )
+    _product, cutter, stock = _build_spec("API Send Profile Option")
+    spec = resolve_option_job_spec(cutter_profile=cutter, paper_stock=stock)
     pdf = _sample_pdf(tmp_path)
     fake_client = mock.MagicMock(spec=FieryClient)
     fake_client.submit_pdf_to_hold.return_value = FierySubmitResult(
@@ -194,7 +183,7 @@ def test_send_to_fiery_api_job_spec_passes_attributes_pcmid_and_preset(tmp_path)
     )
     assert result["fiery_job_id"] == "JOB-1"
     kwargs = fake_client.submit_pdf_to_hold.call_args.kwargs
-    assert kwargs["attributes"]["num copies"] == "2"
+    assert kwargs["attributes"]["num copies"] == "1"
     assert kwargs["attributes"]["EFMediaType"] == "Plain"
     assert kwargs["pcmid"] == "123"
     assert kwargs["preset_id"] == "42"
@@ -211,10 +200,8 @@ def test_send_to_fiery_api_validates_cached_fiery_property_constraints(tmp_path)
 
     from apps.routing.services import send_to_fiery_api
 
-    _product, cutter, stock, printer = _build_spec("Bad Attr Send Option")
-    spec = resolve_option_job_spec(
-        cutter_profile=cutter, paper_stock=stock, printer_profile=printer
-    )
+    _product, cutter, stock = _build_spec("Bad Attr Send Option")
+    spec = resolve_option_job_spec(cutter_profile=cutter, paper_stock=stock)
     from dataclasses import replace
 
     spec = replace(
@@ -238,15 +225,13 @@ def test_send_to_fiery_api_validates_cached_fiery_property_constraints(tmp_path)
         cache.delete(PROPERTIES_CACHE_KEY)
 
 
-def test_cups_fallback_uses_profile_and_stock_identity(tmp_path, settings):
-    _product, cutter, stock, printer = _build_spec("CUPS Profile Option")
-    spec = resolve_option_job_spec(
-        cutter_profile=cutter, paper_stock=stock, printer_profile=printer
-    )
+def test_cups_fallback_uses_stock_preset_and_identity(tmp_path, settings):
+    _product, cutter, stock = _build_spec("CUPS Profile Option")
+    spec = resolve_option_job_spec(cutter_profile=cutter, paper_stock=stock)
     pdf = _sample_pdf(tmp_path)
     adapter = routing_services.build_cups_preset_from_spec(spec)
     assert adapter.printer_queue == "fiery_hold"
-    assert adapter.copies == 2
+    assert adapter.copies == 1
     assert adapter.fiery_options["EFDuplex"] == "TopTop"
     assert adapter.fiery_options["EFColorMode"] == "Grayscale"
     assert adapter.fiery_options["EFPCMID"] == "123"
@@ -268,7 +253,7 @@ def test_cups_fallback_uses_profile_and_stock_identity(tmp_path, settings):
     mock_ipp.assert_called_once()
     call_args = mock_ipp.call_args.args
     assert call_args[1] == "fiery_hold"
-    assert call_args[2].copies == 2
+    assert call_args[2].copies == 1
     assert call_args[2].fiery_options["EFPCMID"] == "123"
 
 
@@ -276,7 +261,7 @@ def test_send_job_task_writes_and_uses_job_spec_snapshot(tmp_path, settings):
     from apps.routing.tasks import send_job_task
 
     settings.FIERY_TRANSPORT = "api"
-    product, cutter, stock, _printer = _build_spec("Snapshot Send Option")
+    product, cutter, stock = _build_spec("Snapshot Send Option")
     pdf = _sample_pdf(tmp_path, "snapshot.pdf")
     job = PrintJob.objects.create(
         name="snapshot.pdf",
@@ -304,20 +289,18 @@ def test_send_job_task_writes_and_uses_job_spec_snapshot(tmp_path, settings):
         result = send_job_task(str(job.pk))
     assert result["status"] == PrintJob.Status.SENT
     assert mock_api.call_args.kwargs["job_spec"] is not None
-    assert mock_api.call_args.kwargs["job_spec"].print.copies == 2
+    assert mock_api.call_args.kwargs["job_spec"].print.copies == 1
     assert mock_api.call_args.kwargs["job_spec"].media.pcmid == "123"
     job.refresh_from_db()
     assert job.job_spec["media"]["pcmid"] == "123"
     assert job.status == PrintJob.Status.SENT
 
 
-def test_resend_uses_persisted_snapshot_after_profile_changes(
+def test_resend_uses_persisted_snapshot_after_stock_preset_changes(
     client, django_user_model, settings, tmp_path
 ):
-    product, cutter, stock, printer = _build_spec("Resend Snapshot Option")
-    spec = resolve_option_job_spec(
-        cutter_profile=cutter, paper_stock=stock, printer_profile=printer
-    )
+    product, cutter, stock = _build_spec("Resend Snapshot Option")
+    spec = resolve_option_job_spec(cutter_profile=cutter, paper_stock=stock)
     pdf = _sample_pdf(tmp_path, "resume.pdf")
     owner = django_user_model.objects.create_user("resender", password="pw-test-123")
     job = PrintJob.objects.create(
@@ -333,10 +316,9 @@ def test_resend_uses_persisted_snapshot_after_profile_changes(
         "resume_imposed.pdf", ContentFile(pdf.read_bytes()), save=True
     )
 
-    # Change the live profile after the snapshot was captured.
-    printer.copies = 9
-    printer.duplex = "simplex"
-    printer.save()
+    # Change the live stock preset after the snapshot was captured.
+    stock.duplex = "simplex"
+    stock.save()
     client.force_login(owner)
     with mock.patch(
         "apps.routing.services.send_to_fiery", return_value={}
@@ -344,7 +326,7 @@ def test_resend_uses_persisted_snapshot_after_profile_changes(
         response = client.post(reverse("jobs:resend", kwargs={"pk": job.pk}))
     assert response.status_code == 302
     sent_spec = mock_send.call_args.kwargs["job_spec"]
-    assert sent_spec.print.copies == 2
+    assert sent_spec.print.copies == 1
     assert sent_spec.print.duplex == "duplex_long"
     assert sent_spec.media.pcmid == "123"
     job.refresh_from_db()
@@ -381,7 +363,7 @@ def test_send_job_task_requires_resolvable_jobspec_and_profile():
     assert send_job_task(str(job.pk)) is None
 
 
-def test_profile_without_paper_stock_is_supported_with_warning():
+def test_resolve_without_paper_stock_warns():
     stock = PaperStock.objects.get(key="13x19-60-omnilux")
     from apps.cutter.models import CutterProfile
 
@@ -395,25 +377,11 @@ def test_profile_without_paper_stock_is_supported_with_warning():
         columns=2,
         rows=2,
     )
-    profile = PrinterProfile.objects.create(
-        name="13x19 Text Duplicate",
-        paper_stock=None,
-        needs_review=True,
-        fiery_options={
-            "EFMediaType": "CoatedMatteOffset",
-            "EFPrintSize": "13x19",
-            "EFMediaWeight": "177_216",
-        },
-    )
-    spec = resolve_option_job_spec(
-        cutter_profile=cutter, printer_profile=profile, validate_fiery=False
-    )
+    spec = resolve_option_job_spec(cutter_profile=cutter, validate_fiery=False)
     assert spec.media.paper_stock_id is None
-    assert spec.print.source == "printer_profile"
-    assert spec.print.has_target is True
-    assert spec.print.attributes["EFMediaType"] == "CoatedMatteOffset"
+    assert spec.print.source == "none"
+    assert spec.print.has_target is False
     assert any("No paper stock resolved" in w for w in spec.warnings)
-    assert any("needs review" in w for w in spec.warnings)
 
 
 def test_send_job_task_accepts_product_option_job_with_stock_preset(tmp_path, settings):

@@ -8,7 +8,6 @@ from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
 from apps.impose.models import Product
 from apps.jobs.models import PrintJob
-from apps.routing.models import PrinterProfile
 
 pytestmark = pytest.mark.django_db
 
@@ -26,7 +25,7 @@ def _minimal_pdf_bytes():
 
 
 def _option_with_pairing(name="Engine Job Option"):
-    """Product + cutter profile + mapped printer + stock (one derived option)."""
+    """Product + cutter profile + stock (one derived option)."""
     stock = PaperStock.objects.get(key="13x19-60-omnilux")
     stock.fiery_pcmid = "999"
     stock.fiery_media_type = "Plain"
@@ -49,21 +48,16 @@ def _option_with_pairing(name="Engine Job Option"):
         barcode_width=Decimal("57.6"),
         barcode_height=Decimal("18"),
     )
-    printer = PrinterProfile.objects.create(
-        name=f"Printer {name}",
-        paper_stock=stock,
-        copies=1,
-    )
     product = Product.objects.create(
         name=name,
         final_width=Decimal("432"),
         final_height=Decimal("288"),
     )
-    return product, cutter, printer, stock
+    return product, cutter, stock
 
 
 def test_upload_defaults_to_option_stock_and_writes_job_spec(client, user, monkeypatch):
-    product, cutter, printer, stock = _option_with_pairing("Default Stock Option")
+    product, cutter, stock = _option_with_pairing("Default Stock Option")
     monkeypatch.setattr("apps.jobs.views.process_job_task.delay", lambda *a, **kw: None)
     client.force_login(user)
     pdf = SimpleUploadedFile(
@@ -83,7 +77,8 @@ def test_upload_defaults_to_option_stock_and_writes_job_spec(client, user, monke
     assert job.job_spec["geometry"]["duplo_code"] == "049"
     assert job.job_spec["media"]["paper_stock_key"] == stock.key
     assert job.job_spec["media"]["pcmid"] == "999"
-    assert job.job_spec["print"]["printer_profile_name"] == printer.name
+    assert job.job_spec["print"]["source"] == "paper_stock"
+    assert job.job_spec["print"]["printer_profile_name"] == stock.name
     assert job.job_spec["geometry"]["columns"] == 2
     assert job.job_spec["geometry"]["rows"] == 4
 
@@ -91,7 +86,7 @@ def test_upload_defaults_to_option_stock_and_writes_job_spec(client, user, monke
 def test_upload_accepts_matching_stock_option_and_rejects_mismatch(
     client, user, monkeypatch
 ):
-    product, cutter, _printer, _stock = _option_with_pairing("Override Stock Option")
+    product, cutter, _stock = _option_with_pairing("Override Stock Option")
     override = PaperStock.objects.get(key="13x19-130-finch-cover")
     wrong = PaperStock.objects.get(key="8.5x11-60-omnilux")
     monkeypatch.setattr("apps.jobs.views.process_job_task.delay", lambda *a, **kw: None)
@@ -131,7 +126,7 @@ def test_upload_accepts_matching_stock_option_and_rejects_mismatch(
 def test_api_upload_with_option_and_paper_stock_override(
     client, api_auth_headers, monkeypatch
 ):
-    product, cutter, _printer, _stock = _option_with_pairing("API Stock Option")
+    product, cutter, _stock = _option_with_pairing("API Stock Option")
     override = PaperStock.objects.get(key="13x19-80-blazer-text")
     monkeypatch.setattr("apps.jobs.tasks.process_job_task.delay", lambda *a, **kw: None)
     pdf = SimpleUploadedFile(
@@ -163,7 +158,7 @@ def test_api_upload_with_option_and_paper_stock_override(
 
 
 def test_job_detail_lists_matching_stocks_and_applies_override(client, user):
-    product, cutter, _printer, stock = _option_with_pairing("Detail Stock Option")
+    product, cutter, stock = _option_with_pairing("Detail Stock Option")
     override = PaperStock.objects.get(key="13x19-130-finch-cover")
     job = PrintJob.objects.create(
         name="detail.pdf",
@@ -201,7 +196,7 @@ def test_job_detail_lists_matching_stocks_and_applies_override(client, user):
 
 
 def test_job_detail_offers_send_for_option_job(client, user):
-    product, cutter, _printer, stock = _option_with_pairing("Option Send")
+    product, cutter, stock = _option_with_pairing("Option Send")
     job = PrintJob.objects.create(
         name="optiononly.pdf",
         owner=user,

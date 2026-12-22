@@ -17,7 +17,6 @@ from apps.impose.services import (
     get_template_effective_margins,
     profile_imposition_target,
 )
-from apps.routing.models import PrinterProfile
 
 pytestmark = pytest.mark.django_db
 
@@ -333,19 +332,16 @@ def test_job_spec_is_immutable_and_round_trips_dict():
     stock.fiery_media_weight = "81_91"
     stock.fiery_media_color = "White"
     stock.fiery_print_size = "13x19"
+    stock.duplex = "duplex_long"
     stock.save()
-    printer = PrinterProfile.objects.create(
-        name="Roundtrip Profile", paper_stock=stock, copies=2, duplex="duplex_long"
-    )
     profile = _make_profile(name="Roundtrip Cutter Profile")
-    spec = resolve_option_job_spec(
-        cutter_profile=profile, paper_stock=stock, printer_profile=printer
-    )
+    spec = resolve_option_job_spec(cutter_profile=profile, paper_stock=stock)
     assert isinstance(spec, JobSpec)
     assert spec.version == JOB_SPEC_VERSION
     assert spec.media.pcmid == "123"
     assert spec.media.paper_stock_key == "13x19-60-omnilux"
-    assert spec.print.source == "printer_profile"
+    assert spec.print.source == "paper_stock"
+    assert spec.print.duplex == "duplex_long"
     assert spec.geometry.duplo_code == "003"
     with pytest.raises(FrozenInstanceError):
         spec.geometry.sheet_width = 1
@@ -376,10 +372,9 @@ def test_resolver_rejects_grid_overflow_from_cutter_profile():
 
 
 def test_resolver_validates_live_fiery_v4_property_constraints():
-    valid_profile = PrinterProfile.objects.create(
-        name="Valid Property Profile",
-        fiery_options={"EFMediaType": "Plain", "EFPrintSize": "13x19"},
-    )
+    stock = PaperStock.objects.get(key="13x19-60-omnilux")
+    stock.fiery_options = {"EFMediaType": "Plain", "EFPrintSize": "13x19"}
+    stock.save()
     profile = _make_profile(name="Property Validation Profile", duplo="003")
     properties = [
         {"id": "EFMediaType", "values": ["Plain", "CoatedMatteOffset"]},
@@ -387,20 +382,18 @@ def test_resolver_validates_live_fiery_v4_property_constraints():
     ]
     spec = resolve_option_job_spec(
         cutter_profile=profile,
-        printer_profile=valid_profile,
+        paper_stock=stock,
         fiery_properties=properties,
     )
     assert spec.print.attributes["EFMediaType"] == "Plain"
 
-    bad_profile = PrinterProfile.objects.create(
-        name="Bad Property Profile",
-        fiery_options={"EFMediaType": "BogusMedia"},
-    )
+    stock.fiery_options = {"EFMediaType": "BogusMedia"}
+    stock.save()
     profile2 = _make_profile(name="Bad Property Cutter Profile")
     with pytest.raises(JobSpecError, match="EFMediaType"):
         resolve_option_job_spec(
             cutter_profile=profile2,
-            printer_profile=bad_profile,
+            paper_stock=stock,
             fiery_properties=properties,
         )
 

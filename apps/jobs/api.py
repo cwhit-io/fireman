@@ -58,7 +58,6 @@ def upload_job(
     file: UploadedFile,
     name: str = "",
     product_type: str = "",
-    printer_profile_id: int | None = None,
     paper_stock_id: int | None = None,
     product_id: int | None = None,
     cutter_profile_id: int | None = None,
@@ -74,9 +73,6 @@ def upload_job(
     the product's derived options and the job resolves through
     ``resolve_product_job_spec``.
 
-    Optional printer_profile_id assigns a per-job PrinterProfile override so a
-    later send resolves through JobSpec.
-
     Optional duplex (simplex / duplex_long / duplex_short) sets
     job.is_double_sided for imposition; optional fit_mode (cover / center)
     sets job.fit_mode. Omitted values keep the model defaults.
@@ -88,14 +84,6 @@ def upload_job(
     from apps.impose.models import Product
     from apps.jobs.models import PrintJob
     from apps.jobs.tasks import process_job_task
-    from apps.routing.models import PrinterProfile
-
-    profile = None
-    if printer_profile_id is not None:
-        profile = get_object_or_404(
-            PrinterProfile.objects.select_related("paper_stock"),
-            pk=printer_profile_id,
-        )
 
     options = {}
     if duplex is not None:
@@ -139,15 +127,9 @@ def upload_job(
     cutter_profile = get_object_or_404(CutterProfile, pk=cutter_profile_id)
     stock = get_object_or_404(PaperStock, pk=paper_stock_id)
     try:
-        spec = resolve_product_job_spec(
-            product, cutter_profile, stock, printer_profile=profile
-        )
+        spec = resolve_product_job_spec(product, cutter_profile, stock)
     except JobSpecError as exc:
         raise HttpError(400, str(exc)) from None
-    if profile is None and spec.print.printer_profile_id:
-        profile = PrinterProfile.objects.filter(
-            pk=spec.print.printer_profile_id
-        ).first()
     options.update(
         product=product,
         cutter_profile=cutter_profile,
@@ -156,9 +138,6 @@ def upload_job(
         product_option_label=option.label,
         job_spec=spec.to_dict(),
     )
-
-    if profile is not None:
-        options["printer_profile"] = profile
 
     job = PrintJob.objects.create(
         name=name or file.name,

@@ -16,11 +16,9 @@ from apps.impose.options import (
     default_option,
     derive_option_groups,
     derive_options,
-    mapped_printer_profile,
     resolve_product_job_spec,
     stock_sheet_dims,
 )
-from apps.routing.models import PrinterProfile
 
 pytestmark = pytest.mark.django_db
 
@@ -131,33 +129,24 @@ def world(db):
         name="6 × 9 in", final_width=Decimal("432.000"), final_height=Decimal("648.000")
     )
 
-    pp13 = PrinterProfile.objects.create(
-        name="Opt 13x19 Cover",
-        paper_stock=stock13c,
-        copies=2,
-        duplex="duplex_long",
-        color_mode="color",
-        finishing="trim",
-        fiery_options={"EFMediaType": "Plain", "EFPrintSize": "13x19"},
-        printer_queue="fiery_hold",
-        hold=True,
-    )
-    pp12 = PrinterProfile.objects.create(
-        name="Opt 12x18 Cover",
-        paper_stock=stock12a,
-        duplex="duplex_long",
-        fiery_options={"EFPrintSize": "TabloidExtra"},
-        printer_queue="fiery_hold",
-        hold=True,
-    )
-    pp_letter = PrinterProfile.objects.create(
-        name="Opt Letter BW",
-        paper_stock=stock_letter,
-        color_mode="bw",
-        fiery_options={"EFColorMode": "Grayscale"},
-        printer_queue="fiery_hold",
-        hold=True,
-    )
+    # Print presets live on the stocks themselves (PrinterProfile dropped).
+    stock13c.duplex = "duplex_long"
+    stock13c.color_mode = "color"
+    stock13c.finishing = "trim"
+    stock13c.fiery_options = {"EFMediaType": "Plain", "EFPrintSize": "13x19"}
+    stock13c.printer_queue = "fiery_hold"
+    stock13c.hold = True
+    stock13c.save()
+    stock12a.duplex = "duplex_long"
+    stock12a.fiery_options = {"EFPrintSize": "TabloidExtra"}
+    stock12a.printer_queue = "fiery_hold"
+    stock12a.hold = True
+    stock12a.save()
+    stock_letter.color_mode = "bw"
+    stock_letter.fiery_options = {"EFColorMode": "Grayscale"}
+    stock_letter.printer_queue = "fiery_hold"
+    stock_letter.hold = True
+    stock_letter.save()
 
     return SimpleNamespace(
         cut5x7=cut5x7,
@@ -183,9 +172,6 @@ def world(db):
         cp_nosheet=cp_nosheet,
         product5x7=product5x7,
         product6x9=product6x9,
-        pp13=pp13,
-        pp12=pp12,
-        pp_letter=pp_letter,
     )
 
 
@@ -358,68 +344,29 @@ def test_default_option_ignores_invalid_explicit_defaults(world):
     assert default_option(world.product5x7) is None
 
 
-# ── PrinterProfile mapping helper ──────────────────────────────────────────
-
-
-def test_mapped_printer_profile(world):
-    assert mapped_printer_profile(world.stock13c) == world.pp13
-    assert mapped_printer_profile(world.stock13d) is None
-    assert mapped_printer_profile(None) is None
-
-
-def test_mapped_printer_profile_ignores_debug_and_prefers_active(world):
-    PrinterProfile.objects.create(
-        name="Opt PDF Debug",
-        paper_stock=world.stock13d,
-        printer_queue="PDF",
-        hold=False,
-    )
-    assert mapped_printer_profile(world.stock13d) is None
-
-    inactive = PrinterProfile.objects.create(
-        name="Opt Inactive PP", paper_stock=world.stock13d, active=False
-    )
-    # Only inactive + debug map to the stock: the inactive one is the mapping.
-    assert mapped_printer_profile(world.stock13d) == inactive
-
-    active = PrinterProfile.objects.create(
-        name="Opt Active PP", paper_stock=world.stock13d, active=True
-    )
-    assert mapped_printer_profile(world.stock13d) == active
-
-
 # ── Resolver parity with template resolution ───────────────────────────────
 
 
-def test_resolve_product_job_spec_with_explicit_profile(world):
+def test_resolve_product_job_spec_uses_stock_preset(world):
     spec = resolve_product_job_spec(
         world.product5x7,
         world.cp13_flat,
         world.stock13c,
-        printer_profile=world.pp13,
         validate_fiery=False,
     )
     assert spec.template_id is None
     assert spec.template_name == "5 × 7 in"
-    assert spec.print.source == "printer_profile"
-    assert spec.print.printer_profile_id == world.pp13.pk
-    assert spec.print.copies == 2
+    assert spec.print.source == "paper_stock"
+    assert spec.print.printer_profile_name == world.stock13c.name
+    assert spec.print.duplex == "duplex_long"
+    assert spec.print.color_mode == "color"
+    assert spec.print.finishing == "trim"
     assert spec.media.paper_stock_key == world.stock13c.key
     assert spec.geometry.sheet_width == 936.0
     assert spec.geometry.sheet_height == 1368.0
 
 
-def test_resolve_product_job_spec_default_uses_mapped_profile(world):
-    # No explicit printer_profile: the stock-mapped profile is found.
-    spec = resolve_product_job_spec(
-        world.product5x7, world.cp13_flat, world.stock13c, validate_fiery=False
-    )
-    assert spec.print.source == "printer_profile"
-    assert spec.print.printer_profile_id == world.pp13.pk
-    assert spec.media.paper_stock_key == world.stock13c.key
-
-
-def test_resolve_product_job_spec_falls_back_to_stock_preset(world):
+def test_resolve_product_job_spec_reads_all_stock_preset_fields(world):
     stock = world.stock13d
     stock.duplex = "simplex"
     stock.color_mode = "bw"
@@ -472,14 +419,13 @@ def test_job_spec_resolution_across_option_archetypes(world):
     stock13d.save()
 
     archetypes = [
-        # (profile, stock, explicit printer profile)
-        (world.cp12_flat, world.stock12a, world.pp12),
-        (world.cp13_flat, world.stock13c, world.pp13),
-        (world.cp_letter, world.stock_letter, world.pp_letter),
-        (world.cp13_creased, stock13d, None),
+        (world.cp12_flat, world.stock12a),
+        (world.cp13_flat, world.stock13c),
+        (world.cp_letter, world.stock_letter),
+        (world.cp13_creased, stock13d),
     ]
 
-    for profile, stock, printer_profile in archetypes:
+    for profile, stock in archetypes:
         cut_dims = cutter_cut_dims(profile)
         product, _ = Product.objects.get_or_create(
             final_width=cut_dims[0],
@@ -490,25 +436,18 @@ def test_job_spec_resolution_across_option_archetypes(world):
             product,
             profile,
             stock,
-            printer_profile=printer_profile,
             validate_fiery=False,
         )
         sheet_dims = cutter_sheet_dims(profile)
         assert spec.geometry.sheet_width == float(sheet_dims[0])
         assert spec.geometry.sheet_height == float(sheet_dims[1])
         assert spec.media.paper_stock_key == stock.key
-        if printer_profile is not None:
-            assert spec.print.source == "printer_profile"
-            assert spec.print.printer_profile_id == printer_profile.pk
+        assert spec.print.source == "paper_stock"
 
-        # Default resolution: print follows the stock-mapped profile when one
-        # exists, else the stock's folded preset.
+        # Resolution is deterministic: same option, same spec.
         spec_default = resolve_product_job_spec(
             product, profile, stock, validate_fiery=False
         )
         assert spec_default.geometry.to_dict() == spec.geometry.to_dict()
         assert spec_default.media.to_dict() == spec.media.to_dict()
-        if mapped_printer_profile(stock) is not None:
-            assert spec_default.print.source == "printer_profile"
-        else:
-            assert spec_default.print.source == "paper_stock"
+        assert spec_default.print.to_dict() == spec.print.to_dict()

@@ -116,14 +116,6 @@ class PrintJob(models.Model):
     )
     notes = models.TextField(blank=True)
     error_message = models.TextField(blank=True)
-    printer_profile = models.ForeignKey(
-        "routing.PrinterProfile",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="print_jobs",
-        help_text="Optional per-job PrinterProfile override for print settings.",
-    )
     paper_stock = models.ForeignKey(
         "estimates.PaperStock",
         null=True,
@@ -268,7 +260,12 @@ class PrintJob(models.Model):
     def product_display_name(self) -> str:
         """Product name with its final size label, e.g. 'Business Card (3.5 × 2 in)'."""
         if self.product_id and self.product is not None:
-            return f"{self.product.name} ({self.product.label})"
+            name = str(self.product.name)
+            label = str(self.product.label)
+            # Products are often named after their size already; do not repeat it.
+            if label and label not in name:
+                return f"{name} ({label})"
+            return name
         return ""
 
     @property
@@ -286,19 +283,21 @@ class PrintJob(models.Model):
 
     @property
     def printer_display_name(self) -> str:
+        """Print preset name from the JobSpec snapshot (the stock's preset)."""
         print_block = self._spec_print()
         if print_block is not None:
             name = str(print_block.get("printer_profile_name") or "").strip()
             if name:
                 return name
-        if self.printer_profile_id and self.printer_profile is not None:
-            return self.printer_profile.name
         return ""
 
     @property
     def has_printer_target(self) -> bool:
         print_block = self._spec_print()
-        if print_block is not None and print_block.get("source") == "printer_profile":
+        if print_block is not None and print_block.get("source") in (
+            "printer_profile",  # pre-drop snapshots
+            "paper_stock",
+        ):
             return True
         return bool(self.printer_display_name)
 

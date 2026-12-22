@@ -67,7 +67,7 @@ DuplexArg = Annotated[
             "Per-job duplex override (Fireman API DuplexMode): "
             "'simplex' = 1-sided, 'duplex_long' = 2-sided long-edge, "
             "'duplex_short' = 2-sided short-edge. Omit/null to use the "
-            "job/template/preset default."
+            "job/stock-preset default."
         )
     ),
 ]
@@ -184,27 +184,18 @@ def fireman_get_job_file(job_id: str) -> dict[str, Any]:
 
 
 @mcp.tool()
-def fireman_list_imposition_templates() -> dict[str, Any]:
-    """List imposition templates (GET /api/impose/templates). Read-only.
+def fireman_list_products() -> dict[str, Any]:
+    """List products with their derived options (GET /api/impose/products). Read-only.
 
-    Each template has id, name, sheet_width / sheet_height (points; 72 pt =
-    1 in) and the columns x rows grid. Pass a template id to fireman_impose
-    (impose only, no print) or impose_template_id on fireman_upload_and_print.
+    Each product is one final cut size; its ``options`` are the sellable
+    cutter profile x paper stock pairings. Pass a product id plus one option's
+    ``cutter_profile_id`` and ``paper_stock_id`` to fireman_upload /
+    fireman_impose / fireman_upload_and_print.
     """
     try:
-        templates = _client().list_templates()
-        if isinstance(templates, list):
-            for t in templates:
-                if isinstance(t, dict):
-                    try:
-                        w = float(t.get("sheet_width") or 0) / 72
-                        h = float(t.get("sheet_height") or 0) / 72
-                        t["sheet_size_in"] = f"{w:.4g} x {h:.4g}"
-                        t["up"] = int(t.get("columns") or 0) * int(t.get("rows") or 0)
-                    except (TypeError, ValueError):
-                        pass
-        count = len(templates) if isinstance(templates, list) else None
-        return {"ok": True, "count": count, "templates": templates}
+        products = _client().list_products()
+        count = len(products) if isinstance(products, list) else None
+        return {"ok": True, "count": count, "products": products}
     except Exception as exc:
         return error_payload(exc)
 
@@ -215,7 +206,9 @@ def fireman_upload(
     pdf_base64: str = "",
     name: str = "",
     product_type: str = "",
-    printer_profile_id: int = 0,
+    product_id: int = 0,
+    cutter_profile_id: int = 0,
+    paper_stock_id: int = 0,
     file_url: str = "",
     duplex: DuplexArg = None,
     fit_mode: FitArg = None,
@@ -233,8 +226,9 @@ def fireman_upload(
     name: job name (defaults to the file name). Preserved for every source.
     product_type: business_card, postcard, rack_card, flyer, brochure,
       envelope, sticker, or other.
-    Optional printer_profile_id assigns a per-job PrinterProfile override; a
-    template with a paired PrinterProfile is still required for impose/send.
+    Optional product_id + cutter_profile_id + paper_stock_id select one
+    derived product option (ids from fireman_list_products); Fireman validates
+    the pairing against the product. Required for impose/send to resolve.
     Optional duplex / fit_mode set the job's double-sided and fit options
     (exact Fireman enums). If the live Fireman API does not accept them yet,
     the tool refuses before uploading rather than silently dropping them.
@@ -250,24 +244,33 @@ def fireman_upload(
             pdf_base64=pdf_base64 or None,
             file_url=file_url or None,
         )
-        profile_id = printer_profile_id if printer_profile_id else None
+        option_ids = {
+            "product_id": product_id or None,
+            "cutter_profile_id": cutter_profile_id or None,
+            "paper_stock_id": paper_stock_id or None,
+        }
         job = client.upload_pdf(
             filename=filename,
             content=content,
             name=name or filename,
             product_type=product_type,
-            printer_profile_id=profile_id,
+            product_id=option_ids["product_id"],
+            cutter_profile_id=option_ids["cutter_profile_id"],
+            paper_stock_id=option_ids["paper_stock_id"],
             duplex=duplex,
             fit_mode=fit_mode,
         )
         notes = [
             "Job created and process_job_task queued. "
             + (
-                f"printer_profile_id={profile_id}."
-                if profile_id
+                "Product option assigned: "
+                f"product_id={option_ids['product_id']}, "
+                f"cutter_profile_id={option_ids['cutter_profile_id']}, "
+                f"paper_stock_id={option_ids['paper_stock_id']}."
+                if all(option_ids.values())
                 else (
-                    "No printer_profile assigned; the template's paired "
-                    "PrinterProfile is used at impose/send."
+                    "No product option assigned; assign one via "
+                    "fireman_impose before sending."
                 )
             )
         ]
@@ -288,22 +291,24 @@ def fireman_upload(
 @mcp.tool()
 def fireman_impose(
     job_id: str,
-    template_id: int,
+    product_id: int = 0,
+    cutter_profile_id: int = 0,
+    paper_stock_id: int = 0,
     duplex: DuplexArg = None,
     fit_mode: FitArg = None,
     wait_seconds: float = 30.0,
     poll_interval: float = 1.0,
 ) -> dict[str, Any]:
-    """Impose an existing job with an imposition template. Does NOT print.
+    """Impose an existing job through its product option. Does NOT print.
 
-    Calls POST /api/impose/{job_id}/impose?template_id=... which runs
-    impose_job_task and writes job.imposed_file (status -> imposed, or
-    error with error_message). Nothing is sent to the Fiery/CUPS; use
-    fireman_send separately (operator-approved) to print.
+    Calls POST /api/impose/{job_id}/impose which runs impose_job_task and
+    writes job.imposed_file (status -> imposed, or error with error_message).
+    Nothing is sent to the Fiery/CUPS; use fireman_send separately
+    (operator-approved) to print.
 
-    template_id: an id from fireman_list_imposition_templates (validated
-    first; Fireman would otherwise silently fall back to the job's own
-    template or skip imposition).
+    product_id + cutter_profile_id + paper_stock_id select one derived product
+    option (ids from fireman_list_products; Fireman validates the pairing).
+    Omit them to impose through the job's currently assigned option.
     duplex: 'duplex_long'/'duplex_short' impose double-sided (each source
     page fills its own sheet so fronts/backs line up); 'simplex' gangs pages
     single-sided. fit_mode: 'cover' (stretch to trim + bleed) or 'center'
@@ -313,15 +318,25 @@ def fireman_impose(
     """
     client = _client()
     try:
-        if not template_id or template_id <= 0:
-            raise ValueError(
-                "template_id is required (see fireman_list_imposition_templates)"
-            )
         client.require_params("post", IMPOSE_PATH, _option_params(duplex, fit_mode))
-        template = client.get_template(template_id)  # 404 -> FiremanError
+        option_ids = {
+            "product_id": product_id or None,
+            "cutter_profile_id": cutter_profile_id or None,
+            "paper_stock_id": paper_stock_id or None,
+        }
+        product = None
+        if option_ids["product_id"]:
+            product = client.get_product(
+                option_ids["product_id"]
+            )  # 404 -> FiremanError
         before = job_as_dict(client.get_job(job_id))  # 404 -> FiremanError
         queued = client.impose_job(
-            job_id, template_id, duplex=duplex, fit_mode=fit_mode
+            job_id,
+            product_id=option_ids["product_id"],
+            cutter_profile_id=option_ids["cutter_profile_id"],
+            paper_stock_id=option_ids["paper_stock_id"],
+            duplex=duplex,
+            fit_mode=fit_mode,
         )
         last, settled = _poll_job(client, job_id, wait_seconds, poll_interval)
         status = str(last.get("status") or "").lower()
@@ -339,7 +354,7 @@ def fireman_impose(
         return {
             "ok": status != "error",
             "job_id": job_id,
-            "template": template,
+            "product": product,
             "options": {"duplex": duplex, "fit_mode": fit_mode},
             "status_before": before.get("status"),
             "impose": queued,
@@ -352,45 +367,17 @@ def fireman_impose(
 
 
 @mcp.tool()
-def fireman_list_printer_profiles() -> dict[str, Any]:
-    """List active printer profiles (GET /api/routing/printer-profiles).
-
-    Each profile pairs print settings (copies, duplex, color_mode, finishing,
-    fiery_options, extra_lpr_options, fiery_preset_id, queue/Hold) with a
-    PaperStock (paper_stock_key) carrying the Fiery media identity. Print path
-    is Fiery/CUPS, not Brother email-to-print.
-    """
-    try:
-        profiles = _client().list_printer_profiles()
-        count = len(profiles) if isinstance(profiles, list) else None
-        return {"ok": True, "count": count, "printer_profiles": profiles}
-    except Exception as exc:
-        return error_payload(exc)
-
-
-@mcp.tool()
-def fireman_list_presets() -> dict[str, Any]:
-    """Deprecated alias for fireman_list_printer_profiles."""
-    result = fireman_list_printer_profiles()
-    if result.get("ok") and "printer_profiles" in result:
-        result = {**result, "presets": result["printer_profiles"]}
-    return result
-
-
-@mcp.tool()
 def fireman_send(
     job_id: str,
-    printer_profile_id: int = 0,
     duplex: DuplexArg = None,
 ) -> dict[str, Any]:
     """Queue a job to the Fiery via Fireman (POST /api/routing/{job_id}/send).
 
     This only enqueues send_job_task, which resolves the job's JobSpec from
-    its imposition template + paired PrinterProfile (and JobSpec snapshot) and
-    uses job.imposed_file or job.file to reach the Fiery. Pass
-    printer_profile_id to override the template's profile for this job before
-    queueing.
-    duplex overrides the profile's duplex for this send only (exact Fireman
+    its product option (cutter profile + paper stock print preset, or the
+    JobSpec snapshot) and uses job.imposed_file or job.file to reach the
+    Fiery.
+    duplex overrides the preset's duplex for this send only (exact Fireman
     enum: simplex / duplex_long / duplex_short). If the live API does not
     accept it yet, the tool refuses and nothing is sent.
     Fit/scaling is baked in at imposition (fit_mode on fireman_impose /
@@ -402,17 +389,17 @@ def fireman_send(
     try:
         client = _client()
         client.require_params("post", SEND_PATH, _option_params(duplex, None))
-        profile_id = printer_profile_id if printer_profile_id else None
-        result = client.send_job(job_id, printer_profile_id=profile_id, duplex=duplex)
+        result = client.send_job(job_id, duplex=duplex)
         return {
             "ok": True,
             "queued": result,
             "options": {"duplex": duplex},
             "note": (
-                "send_job_task queued. The job must have an imposition template "
-                "with a paired PrinterProfile or a per-job printer_profile; "
-                "otherwise Celery logs a warning and does not print. Check "
-                "Fireman job status / celery logs; do not assume paper came out."
+                "send_job_task queued. The job must have a product option "
+                "(product + cutter profile + paper stock) whose stock preset "
+                "resolves a JobSpec; otherwise Celery logs a warning and does "
+                "not print. Check Fireman job status / celery logs; do not "
+                "assume paper came out."
             ),
         }
     except Exception as exc:
@@ -427,8 +414,9 @@ def fireman_upload_and_print(
     product_type: str = "",
     wait_seconds: float = 15.0,
     poll_interval: float = 0.5,
-    impose_template_id: int = 0,
-    printer_profile_id: int = 0,
+    product_id: int = 0,
+    cutter_profile_id: int = 0,
+    paper_stock_id: int = 0,
     file_url: str = "",
     duplex: DuplexArg = None,
     fit_mode: FitArg = None,
@@ -446,19 +434,23 @@ def fireman_upload_and_print(
     imposition uses them) and duplex is also passed to send. If the live
     API does not accept them yet, the tool refuses before uploading.
 
+    product_id + cutter_profile_id + paper_stock_id select one derived
+    product option (ids from fireman_list_products); Fireman validates the
+    pairing. The option is assigned at upload, so imposition and send both
+    resolve through it.
+
     Steps:
       0. If file_url: fetch the PDF server-side (fails before any upload)
-      1. POST /api/jobs/upload (optional printer_profile_id, duplex, fit_mode)
-      2. Optionally POST /api/impose/{id}/impose if impose_template_id > 0
-      3. Poll GET /api/jobs/{id} until status leaves pending/processing,
-         or wait_seconds elapses
-      4. POST /api/routing/{id}/send (optional printer_profile_id, duplex)
+      1. POST /api/jobs/upload (product option ids, duplex, fit_mode)
+      2. Poll GET /api/jobs/{id} until status leaves pending/processing,
+         or wait_seconds elapses (process_job_task imposes via the option)
+      3. POST /api/routing/{id}/send (optional duplex)
 
     Limitations:
-      - send_job_task needs an imposition template whose paired PrinterProfile
-        resolves a JobSpec. Pass impose_template_id or use fireman_impose
-        before fireman_send; a per-job printer_profile_id can override it.
-      - Without a template, process_job_task may leave status=processing.
+      - send_job_task needs the job's product option to resolve a JobSpec
+        (the paper stock's print preset). Pass the option ids here or use
+        fireman_impose before fireman_send.
+      - Without a product option, process_job_task may leave status=processing.
       - Polling cannot wait for paper; send only queues Celery.
       - Print path is Fiery/CUPS (e.g. fiery_hold), not Brother email.
 
@@ -471,22 +463,27 @@ def fireman_upload_and_print(
         # Capability checks first: refuse before any side effect.
         client.require_params("post", UPLOAD_PATH, _option_params(duplex, fit_mode))
         client.require_params("post", SEND_PATH, _option_params(duplex, None))
-        if impose_template_id:
-            client.get_template(impose_template_id)  # 404 before upload
+        option_ids = {
+            "product_id": product_id or None,
+            "cutter_profile_id": cutter_profile_id or None,
+            "paper_stock_id": paper_stock_id or None,
+        }
+        if option_ids["product_id"]:
+            client.get_product(option_ids["product_id"])  # 404 before upload
         filename, content, source = load_pdf_source(
             file_path=file_path or None,
             pdf_base64=pdf_base64 or None,
             file_url=file_url or None,
         )
-        profile_id = printer_profile_id if printer_profile_id else None
         job = job_as_dict(
             client.upload_pdf(
                 filename=filename,
                 content=content,
                 name=name or filename,
                 product_type=product_type,
-                template_id=impose_template_id or None,
-                printer_profile_id=profile_id,
+                product_id=option_ids["product_id"],
+                cutter_profile_id=option_ids["cutter_profile_id"],
+                paper_stock_id=option_ids["paper_stock_id"],
                 duplex=duplex,
                 fit_mode=fit_mode,
             )
@@ -498,13 +495,6 @@ def fireman_upload_and_print(
         if pt_note:
             notes.append(pt_note)
 
-        impose_result = None
-        if impose_template_id:
-            impose_result = client.impose_job(job_id, impose_template_id)
-            notes.append(
-                f"Queued impose_job_task with template_id={impose_template_id}."
-            )
-
         last, settled = _poll_job(client, job_id, wait_seconds, poll_interval)
         if not settled:
             notes.append(
@@ -512,13 +502,11 @@ def fireman_upload_and_print(
                 f"(last status={last.get('status')!r}). Sending anyway."
             )
 
-        send_result = client.send_job(
-            job_id, printer_profile_id=profile_id, duplex=duplex
-        )
+        send_result = client.send_job(job_id, duplex=duplex)
         notes.append(
-            "send_job_task queued. The job needs a template with a paired "
-            "PrinterProfile or a printer_profile override, or the worker will "
-            "not print. First real print needs operator/CoS approval."
+            "send_job_task queued. The job needs its product option to resolve "
+            "a JobSpec (the stock's print preset), or the worker will not "
+            "print. First real print needs operator/CoS approval."
         )
         return {
             "ok": True,
@@ -526,7 +514,6 @@ def fireman_upload_and_print(
             "source": source,
             "options": {"duplex": duplex, "fit_mode": fit_mode},
             "job_after_wait": last,
-            "impose": impose_result,
             "send": send_result,
             "notes": notes,
         }
@@ -611,9 +598,8 @@ def fireman_estimate_options() -> dict[str, Any]:
     """List what an estimate part can use (GET /api/estimates/options). Read-only.
 
     Returns job_types (sheet, booklet, cut_9_5x13, envelope), stocks (each with
-    a key such as "8.5x11-60-omnilux" to pass as stock_key), and ink choices
-    (color / bw). Sheet parts also need a template id from
-    fireman_list_imposition_templates.
+    a key such as "8.5x11-60-omnilux" to pass as stock_key), products (final
+    cut sizes), and ink choices (color / bw).
     """
     try:
         return {"ok": True, **_client().estimate_options()}
@@ -633,9 +619,10 @@ def fireman_create_estimate(
     """Create and price an estimate (POST /api/estimates/). It appears in Ember's Estimates list.
 
     lines holds exactly one part. Its fields are the same as the Ember estimate
-    form: job_type ("sheet" by default), quantity, template (imposition template
-    id, required for sheet parts), stock_key (from fireman_estimate_options),
-    sides (1 or 2), side1 / side2 ("color" or "bw"), spoilage_pct, staples_each.
+    form: job_type ("sheet" by default), quantity, product (product id from
+    fireman_estimate_options) and option (cutter profile id) for sheet parts,
+    stock_key (from fireman_estimate_options), sides (1 or 2), side1 / side2
+    ("color" or "bw"), spoilage_pct, staples_each.
     Booklets also take booklet_size, inside_pages, inside_stock_key,
     cover_pages, cover_stock_key. Omitted fields take the Ember form defaults.
 

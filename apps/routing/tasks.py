@@ -31,7 +31,6 @@ def send_job_task(job_id: str, duplex_override: str | None = None) -> dict | Non
 
     try:
         job = PrintJob.objects.select_related(
-            "printer_profile__paper_stock",
             "paper_stock",
             "product",
             "cutter_profile",

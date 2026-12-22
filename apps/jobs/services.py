@@ -31,24 +31,18 @@ def resolve_job_spec_for_job(
     """Resolve a job's JobSpec through its Option A product option.
 
     Jobs carry their product option reference fields (product + cutter
-    profile + paper stock, plus an optional per-job PrinterProfile override);
-    geometry comes from the chosen CutterProfile, media from the chosen
-    PaperStock, and print settings from the job's PrinterProfile override,
-    else the PrinterProfile mapped to the stock, else the stock's own folded
-    preset. Jobs without a product option cannot resolve and raise
-    ``ValueError``.
+    profile + paper stock); geometry comes from the chosen CutterProfile,
+    media from the chosen PaperStock, and print settings from the stock's own
+    folded print preset. Jobs without a product option cannot resolve and
+    raise ``ValueError``.
     """
     if getattr(job, "product_id", None) and getattr(job, "cutter_profile_id", None):
         from apps.impose.options import resolve_product_job_spec
 
-        printer_profile = (
-            job.printer_profile if getattr(job, "printer_profile_id", None) else None
-        )
         return resolve_product_job_spec(
             job.product,
             job.cutter_profile,
             job.paper_stock,
-            printer_profile=printer_profile,
             fiery_properties=fiery_properties,
             validate_fiery=validate_fiery,
             warn=warn,
@@ -77,8 +71,6 @@ def compute_fiery_name(job) -> str:
     if isinstance(spec, dict):
         print_block = spec.get("print") if isinstance(spec.get("print"), dict) else {}
         preset_name = str(print_block.get("printer_profile_name") or "")
-    if not preset_name and getattr(job, "printer_profile_id", None):
-        preset_name = job.printer_profile.name if job.printer_profile else ""
     raw_name = Path(job.name).stem if job.name else f"job-{job.pk}"
     bc = get_job_barcode_config(job)
     barcode_suffix = f"_{bc['barcode_value']}" if bc["barcode_value"] else ""
