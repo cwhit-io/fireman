@@ -1,0 +1,11 @@
+{% extends "admin/change_list.html" %}
+{% load i18n %}
+
+{% block object-tools-items %}
+  <a href="{% url 'admin:cutter_cutterprofile_import_jm646' %}"
+     class="btn btn-sm btn-secondary">
+    Import .Jm646
+    <i class="fa fa-upload px-1"></i>
+  </a>
+  {{ block.super }}
+{% endblock %}

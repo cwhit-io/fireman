@@ -8,27 +8,21 @@
 
 {% block object-tools-items %}
   {% if original %}
-    <li>
-      <a href="{% url 'admin:cutter_cutterprofile_export_jm646' original.pk %}"
-         class="btn btn-sm btn-info rounded-md">
-        Export .Jm646
-        <i class="fa fa-download px-1"></i>
-      </a>
-    </li>
-    <li>
-      <a href="{% url 'admin:cutter_cutterprofile_import_jm646_profile' original.pk %}"
-         class="btn btn-sm btn-info rounded-md">
-        Import .Jm646
-        <i class="fa fa-upload px-1"></i>
-      </a>
-    </li>
-    <li>
-      <a href="{% url 'admin:cutter_cutterprofile_duplicate' original.pk %}"
-         class="btn btn-sm btn-info rounded-md">
-        Duplicate
-        <i class="fa fa-copy px-1"></i>
-      </a>
-    </li>
+    <a href="{% url 'admin:cutter_cutterprofile_export_jm646' original.pk %}"
+       class="btn btn-sm btn-info rounded-md">
+      Export .Jm646
+      <i class="fa fa-download px-1"></i>
+    </a>
+    <a href="{% url 'admin:cutter_cutterprofile_import_jm646_profile' original.pk %}"
+       class="btn btn-sm btn-info rounded-md">
+      Import .Jm646
+      <i class="fa fa-upload px-1"></i>
+    </a>
+    <a href="{% url 'admin:cutter_cutterprofile_duplicate' original.pk %}"
+       class="btn btn-sm btn-info rounded-md">
+      Duplicate
+      <i class="fa fa-copy px-1"></i>
+    </a>
   {% endif %}
   {{ block.super }}
 {% endblock %}

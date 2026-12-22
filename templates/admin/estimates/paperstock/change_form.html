@@ -3,13 +3,11 @@
 
 {% block object-tools-items %}
   {% if original %}
-    <li>
-      <a href="{% url 'admin:estimates_paperstock_duplicate' original.pk %}"
-         class="btn btn-sm btn-info rounded-md">
-        Duplicate
-        <i class="fa fa-copy px-1"></i>
-      </a>
-    </li>
+    <a href="{% url 'admin:estimates_paperstock_duplicate' original.pk %}"
+       class="btn btn-sm btn-info rounded-md">
+      Duplicate
+      <i class="fa fa-copy px-1"></i>
+    </a>
   {% endif %}
   {{ block.super }}
 {% endblock %}
@@ -77,14 +75,15 @@
             <h2>Paper stock identity</h2>
           </header>
           <p class="tpl-card-desc">
-            The <strong>key</strong> is the stable slug saved estimate lines
-            point at. Local pricing fields are authoritative; the Fiery
-            <em>press identity</em> fields come only from the read-only
-            catalog sync and are never edited here.
+            A PaperStock carries <strong>paper identity</strong>: the stable
+            <strong>key</strong> saved estimate lines point at, local pricing,
+            sheet size, and the read-only Fiery press identity (pcmid/catalog
+            attributes). Print settings live on PrinterProfile; cutter geometry
+            lives on CutterProfile.
           </p>
           <p class="tpl-card-desc">
-            Sheet stocks need a sheet size in points. A paired cutter profile
-            must use the same sheet size before it can be saved into a template.
+            Sheet stocks need a sheet size. A paired cutter profile must use the
+            same sheet size before it can be saved into a template.
           </p>
         </section>
         <div class="tpl-submit-wrap">

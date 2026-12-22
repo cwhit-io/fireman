@@ -1,6 +1,7 @@
 from decimal import Decimal
 
 from django.contrib import admin, messages
+from django.core.exceptions import PermissionDenied
 from django.db.models import Count, DecimalField, Sum
 from django.db.models.functions import Coalesce
 
@@ -77,6 +78,8 @@ class PrintLogAdmin(admin.ModelAdmin):
         from celery.result import EagerResult
         from django.shortcuts import redirect
 
+        if not self.has_change_permission(request):
+            raise PermissionDenied
         try:
             task = sync_fiery_logs_task.delay()
             if not isinstance(task, EagerResult):

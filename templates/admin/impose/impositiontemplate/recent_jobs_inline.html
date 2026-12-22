@@ -1,0 +1,59 @@
+{% load i18n %}
+<div class="js-inline-admin-formset inline-group"
+     id="{{ inline_admin_formset.formset.prefix }}-group"
+     data-inline-type="tabular"
+     data-inline-formset="{{ inline_admin_formset.inline_formset_data }}">
+  {{ inline_admin_formset.formset.management_form }}
+  {% if inline_admin_formset.formset.non_form_errors %}
+  <div class="alert alert-error">{{ inline_admin_formset.formset.non_form_errors }}</div>
+  {% endif %}
+  {% if inline_admin_formset.formset.initial_form_count %}
+  <div class="desk-table-scroll">
+    <table class="ember-table">
+      <thead>
+        <tr>
+          <th class="tpl-inline-original">{% trans "Original" %}</th>
+          <th>{% trans "Job" %}</th>
+          <th>{% trans "Status" %}</th>
+          <th>{% trans "Created" %}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for inline_admin_form in inline_admin_formset %}
+          {% if inline_admin_form.original %}
+          <tr class="django-inline-form has_original"
+              id="{{ inline_admin_formset.formset.prefix }}-{{ forloop.counter0 }}">
+            <td class="original align-middle tpl-inline-original">
+              {% if inline_admin_form.needs_explicit_pk_field %}{{ inline_admin_form.pk_field.field }}{% endif %}
+              {% if inline_admin_form.fk_field %}{{ inline_admin_form.fk_field.field }}{% endif %}
+              {% spaceless %}
+                {% for fieldset in inline_admin_form %}
+                  {% for line in fieldset %}
+                    {% for field in line %}
+                      {% if not field.is_readonly and field.field.is_hidden %}{{ field.field }}{% endif %}
+                    {% endfor %}
+                  {% endfor %}
+                {% endfor %}
+              {% endspaceless %}
+            </td>
+            {% for fieldset in inline_admin_form %}
+              {% for line in fieldset %}
+                {% for field in line %}
+                  {% if field.is_readonly or not field.field.is_hidden %}
+                  <td class="align-middle field-{{ field.field.name }}">
+                    {% if field.is_readonly %}{{ field.contents }}{% else %}{{ field.field }}{% endif %}
+                  </td>
+                  {% endif %}
+                {% endfor %}
+              {% endfor %}
+            {% endfor %}
+          </tr>
+          {% endif %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="tpl-muted">No print jobs have used this template yet.</p>
+  {% endif %}
+</div>

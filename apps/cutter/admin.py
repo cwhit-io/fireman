@@ -78,6 +78,7 @@ def import_jm646_action(modeladmin, request, queryset):
 class CutterProfileAdmin(admin.ModelAdmin):
     form = CutterProfileAdminForm
     change_form_template = "admin/cutter/cutterprofile/change_form.html"
+    change_list_template = "admin/cutter/cutterprofile/change_list.html"
     list_display = [
         "name",
         "duplo_code",
@@ -120,8 +121,8 @@ class CutterProfileAdmin(admin.ModelAdmin):
                     ("columns", "rows"),
                 ],
                 "description": (
-                    "Paper-agnostic cutter geometry in points/inches. "
-                    "Sheet size must match the paired PaperStock sheet size."
+                    "Paper-agnostic cutter geometry, entered in inches and stored "
+                    "in points. A paired PaperStock must share this sheet size."
                 ),
             },
         ),
@@ -148,8 +149,8 @@ class CutterProfileAdmin(admin.ModelAdmin):
                 ],
                 "classes": ["collapse"],
                 "description": (
-                    "Structured JSON line lists for future Duplo .Jm646 "
-                    "generation. Leave as [] when not used."
+                    "Optional structured JSON line lists read and written by "
+                    "Duplo .Jm646 export/import. Leave as [] when not used."
                 ),
             },
         ),
@@ -241,6 +242,8 @@ class CutterProfileAdmin(admin.ModelAdmin):
         return custom + super().get_urls()
 
     def layout_preview_view(self, request):
+        if not self.has_view_permission(request):
+            raise PermissionDenied
         values = request.POST.copy() if request.method == "POST" else request.GET.copy()
         if request.method == "POST":
             values["print_barcode"] = "1" if request.POST.get("print_barcode") else "0"

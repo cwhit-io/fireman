@@ -8,7 +8,10 @@
 <div class="desk">
   <header class="desk-head">
     <h1>Admin</h1>
-    <p>The records behind the shop: jobs, templates, presets, and brand files.</p>
+    <p>
+      The records behind the shop. Templates pair a cutter profile (geometry)
+      with a printer profile (print settings) and paper stock (paper).
+    </p>
   </header>
 
   {% if job_stats %}
@@ -64,28 +67,36 @@
       <h2>Recent changes</h2>
       <a href="{{ logentry_changelist_url }}">{% trans "Show all" %}</a>
     </header>
-    <table>
-      <thead>
-        <tr>
-          <th>{% trans "What" %}</th>
-          <th>{% trans "Change" %}</th>
-          <th>{% trans "When" %}</th>
-          <th>{% trans "Who" %}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for history in latest_history %}
-        <tr>
-          <td><a href="{{ history.get_admin_url }}">{{ history.content_type }}</a></td>
-          <td>{{ history.get_action_flag_display }}</td>
-          <td>{{ history.action_time|naturaltime }}</td>
-          <td>{{ history.user }}</td>
-        </tr>
-        {% empty %}
-        <tr><td colspan="4" class="desk-empty">No changes yet.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
+    <div class="desk-table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>{% trans "What" %}</th>
+            <th>{% trans "Change" %}</th>
+            <th>{% trans "When" %}</th>
+            <th>{% trans "Who" %}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in recent_history %}
+          <tr>
+            <td>
+              {% if item.url %}
+              <a href="{{ item.url }}" title="{{ item.history.object_repr }}">{{ item.history.content_type }}</a>
+              {% else %}
+              {{ item.history.content_type }}
+              {% endif %}
+            </td>
+            <td>{{ item.history.get_action_flag_display }}</td>
+            <td>{{ item.history.action_time|naturaltime }}</td>
+            <td>{{ item.history.user }}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="4" class="desk-empty">No changes yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
   </section>
 </div>
 {% endblock %}

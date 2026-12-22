@@ -1,43 +1,69 @@
 {% extends "admin/base_site.html" %}
 {% load i18n %}
 
-{% block content %}
-<h1>Reprocess and Reroute Selected Jobs</h1>
-
-<p>Select a <strong>Printer Profile</strong> to apply to the {{ queryset.count }} selected job(s).
-Each job's status will be reset to <em>Pending</em> and re-queued for processing.</p>
-
-<form method="post">
-  {% csrf_token %}
-  <input type="hidden" name="action" value="reprocess_and_reroute" />
-  <input type="hidden" name="apply" value="1" />
-  {% for job in queryset %}
-    <input type="hidden" name="{{ action_checkbox_name }}" value="{{ job.pk }}" />
-  {% endfor %}
-
-  <div style="margin: 1.5em 0;">
-    <label for="printer_profile"><strong>Printer Profile:</strong></label>&nbsp;
-    <select name="printer_profile" id="printer_profile" required style="padding:4px 8px;">
-      <option value="">— choose a profile —</option>
-      {% for profile in profiles %}
-        <option value="{{ profile.pk }}">{{ profile.name }}</option>
-      {% endfor %}
-    </select>
-  </div>
-
-  <p>
-    <strong>Jobs that will be re-queued:</strong>
-  </p>
+{% block breadcrumbs %}
+<div class="breadcrumbs text-sm">
   <ul>
-    {% for job in queryset %}
-      <li>{{ job.name|default:job.pk }} (current status: {{ job.get_status_display }})</li>
-    {% endfor %}
+    <li><a href="{% url 'admin:index' %}" class="link link-hover">{% trans "Dashboard" %}</a></li>
+    <li><a href="{% url 'admin:jobs_printjob_changelist' %}" class="link link-hover">{% trans "Print Jobs" %}</a></li>
+    <li>Reprocess and reroute</li>
   </ul>
+</div>
+{% endblock %}
 
-  <div style="margin-top:1.5em;">
-    <input type="submit" value="Confirm Reroute" class="default" />
-    &nbsp;
-    <a href="{% url 'admin:jobs_printjob_changelist' %}">Cancel</a>
-  </div>
-</form>
+{% block content %}
+<div class="tpl-admin-page ember-reroute-page">
+  <header class="desk-head">
+    <h1>Reprocess and reroute selected jobs</h1>
+    <p>
+      Choose a printer profile for {{ queryset.count }} selected job(s). Each
+      job's status resets to Pending, its resolved JobSpec is cleared, and it is
+      re-queued for processing.
+    </p>
+  </header>
+
+  <form method="post" class="tpl-card">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="{{ current_action|default:'reprocess_and_reroute' }}">
+    <input type="hidden" name="apply" value="1">
+    {% for job in queryset %}
+      <input type="hidden" name="{{ action_checkbox_name }}" value="{{ job.pk }}">
+    {% endfor %}
+
+    <div class="ember-form-row">
+      <label for="printer_profile" class="ember-form-label">Printer profile</label>
+      <select name="printer_profile" id="printer_profile" class="ember-select" required>
+        <option value="">— choose a profile —</option>
+        {% for profile in profiles %}
+          <option value="{{ profile.pk }}">{{ profile.name }} — {{ profile.paper_stock|default:"no paper stock" }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <h2 class="ember-section-title">Jobs that will be re-queued</h2>
+    <div class="desk-table-scroll">
+      <table class="ember-table">
+        <thead>
+          <tr>
+            <th>Job</th>
+            <th>Current status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for job in queryset %}
+          <tr>
+            <td>{{ job.name|default:job.pk }}</td>
+            <td><span class="ember-status ember-status-{{ job.status }}">{{ job.get_status_display }}</span></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="ember-form-actions">
+      <button type="submit" class="btn btn-sm btn-primary">Confirm reroute</button>
+      <a href="{% url 'admin:jobs_printjob_changelist' %}" class="btn btn-sm btn-ghost">Cancel</a>
+    </div>
+  </form>
+</div>
 {% endblock %}

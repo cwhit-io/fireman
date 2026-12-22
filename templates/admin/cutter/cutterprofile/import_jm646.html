@@ -4,7 +4,7 @@
 {% block breadcrumbs %}
   <div class="breadcrumbs">
     <a href="{% url 'admin:index' %}">{% translate 'Home' %}</a>
-    &rsaquo; <a href="{% url 'admin:app_list' app_label='cutter' %}">Cutter</a>
+    &rsaquo; <a href="{% url 'admin:app_list' app_label='cutter' %}">Cutter Profiles</a>
     &rsaquo; <a href="{% url 'admin:cutter_cutterprofile_changelist' %}">Cutter Profiles</a>
     &rsaquo; Import .Jm646
   </div>
@@ -12,15 +12,7 @@
 
 {% block content %}
 <div id="content-main" class="tpl-admin-page">
-  <style>
-    .jm646-import { max-width: 720px; }
-    .jm646-import .tpl-card { margin-bottom: 1rem; }
-    .jm646-import textarea { display: none; }
-    .jm646-warnings, .jm646-errors { margin: 0.5rem 0 0; padding-left: 1.25rem; }
-    .jm646-errors { color: #b91c1c; }
-    .jm646-warnings { color: #92400e; }
-  </style>
-  <div class="jm646-import">
+  <div class="ember-narrow-page jm646-import">
     <h1>Import .Jm646 job file</h1>
     {% if target_profile %}
       <div class="tpl-callout">
@@ -41,7 +33,7 @@
       </header>
       <div class="tpl-card-body">
         <p class="tpl-muted">
-          This is read-only parsing of the uploaded file. Fireman never contacts
+          This is read-only parsing of the uploaded file. Ember never contacts
           the DC-646 or PC Controller, and never sends a generated file to
           hardware. Bleed and barcode placement are not encoded in the file, so
           review and set them on the profile afterward. Generated or edited
@@ -58,16 +50,16 @@
         {% endif %}
         <form method="post" enctype="multipart/form-data" novalidate>
           {% csrf_token %}
-          <div class="form-row">
-            <label for="id_jm646_file"><strong>.Jm646 file</strong></label>
+          <div class="ember-form-row">
+            <label for="id_jm646_file" class="ember-form-label"><strong>.Jm646 file</strong></label>
             <input type="file" name="jm646_file" id="id_jm646_file"
                    accept=".jm646,.Jm646,.m646,.M646,.am646,application/octet-stream"
                    required>
           </div>
-          <div class="submit-row">
-            <input type="submit" value="Import (read-only parse)" class="default">
+          <div class="ember-form-actions">
+            <input type="submit" value="Import (read-only parse)" class="btn btn-sm btn-primary">
             <a href="{% if target_profile %}{% url 'admin:cutter_cutterprofile_change' target_profile.pk %}{% else %}{% url 'admin:cutter_cutterprofile_changelist' %}{% endif %}"
-               class="button cancel-link">Cancel</a>
+               class="btn btn-sm btn-ghost">Cancel</a>
           </div>
         </form>
       </div>

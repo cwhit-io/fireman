@@ -16,13 +16,13 @@
       {% if app.divider_title %}<span class="sb-section">{{ app.divider_title }}</span>{% endif %}
 
       {% if app.models|length == 1 %}
-        <a href="{{ app.models.0.admin_url }}" class="sb-item {% if app.models.0.admin_url in request.path %}active{% endif %}">
+        <a href="{{ app.models.0.admin_url }}" class="sb-item {% if app.models.0.admin_url and app.models.0.admin_url in request.path %}active{% endif %}">
           {% include "admin/parts/_icon.html" with app_label=app.app_label %}
           <span class="sb-label">{{ app.name }}</span>
         </a>
       {% elif app.divider_title == app.name %}
         {% for model in app.models %}
-          <a href="{{ model.admin_url }}" class="sb-item {% if model.admin_url in request.path %}active{% endif %}">
+          <a href="{{ model.admin_url }}" class="sb-item {% if model.admin_url and model.admin_url in request.path %}active{% endif %}">
             <span class="sb-icon" aria-hidden="true"></span>
             <span class="sb-label">{{ model.name }}</span>
           </a>
@@ -36,7 +36,7 @@
           </summary>
           <div class="sb-subnav">
             {% for model in app.models %}
-              <a href="{{ model.admin_url }}" class="sb-subitem {% if model.admin_url in request.path %}active{% endif %}">{{ model.name }}</a>
+              <a href="{{ model.admin_url }}" class="sb-subitem {% if model.admin_url and model.admin_url in request.path %}active{% endif %}">{{ model.name }}</a>
             {% endfor %}
           </div>
         </details>

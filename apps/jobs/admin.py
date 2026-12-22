@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.core.exceptions import PermissionDenied
 from django.shortcuts import render
 from django.urls import reverse
 from django.utils.html import format_html
@@ -25,12 +26,18 @@ def _copy_field(value):
     )
 
 
-def _reprocess_and_reroute(modeladmin, request, queryset):
+@admin.action(description="Reprocess and reroute selected jobs")
+def reprocess_and_reroute(modeladmin, request, queryset):
     """Bulk-change printer profile override, reset to PENDING, and re-queue jobs."""
     from apps.jobs.tasks import process_job_task
     from apps.routing.models import PrinterProfile
 
-    if "apply" in request.POST:
+    if not modeladmin.has_change_permission(request):
+        raise PermissionDenied
+
+    if request.POST.get("apply") == "1":
+        if request.method != "POST":
+            return None
         profile_id = request.POST.get("printer_profile")
         try:
             profile = PrinterProfile.objects.get(pk=profile_id)
@@ -74,11 +81,9 @@ def _reprocess_and_reroute(modeladmin, request, queryset):
             "profiles": profiles,
             "opts": modeladmin.model._meta,
             "action_checkbox_name": admin.helpers.ACTION_CHECKBOX_NAME,
+            "current_action": "reprocess_and_reroute",
         },
     )
-
-
-_reprocess_and_reroute.short_description = "Reprocess and Reroute Selected Jobs"
 
 
 @admin.register(PrintJob)
@@ -112,7 +117,129 @@ class PrintJobAdmin(admin.ModelAdmin):
         "updated_at",
     ]
     date_hierarchy = "created_at"
-    actions = [_reprocess_and_reroute]
+    actions = [reprocess_and_reroute]
+    fieldsets = [
+        (
+            "Job",
+            {
+                "fields": [
+                    "job_id_with_copy",
+                    "name",
+                    "owner",
+                    ("status", "colored_status"),
+                    "product_type",
+                    "is_saved",
+                    "is_global",
+                    "notes",
+                    "error_message",
+                ],
+            },
+        ),
+        (
+            "Source file & previews",
+            {
+                "fields": [
+                    "file",
+                    "imposed_file",
+                    "thumbnail",
+                    "file_path_with_copy",
+                    "imposed_file_path_with_copy",
+                    "page_count",
+                    ("page_width", "page_height"),
+                    "page_size_label",
+                    "original_file_preview",
+                    "imposed_file_preview",
+                ],
+                "description": (
+                    "The uploaded original and the imposed output PDF. Page "
+                    "width/height are stored in points."
+                ),
+            },
+        ),
+        (
+            "Imposition pairing & print options",
+            {
+                "fields": [
+                    "imposition_template",
+                    "printer_profile",
+                    "paper_stock",
+                    "is_double_sided",
+                    "pages_are_unique",
+                    "fit_mode",
+                ],
+                "description": (
+                    "A template pairs a CutterProfile (geometry) with a "
+                    "PrinterProfile (print settings) and its PaperStock (paper "
+                    "identity). The PrinterProfile and PaperStock fields here are "
+                    "per-job overrides of the paired defaults."
+                ),
+            },
+        ),
+        (
+            "Resolved JobSpec (read-only)",
+            {
+                "fields": ["job_spec"],
+                "classes": ["collapse"],
+                "description": (
+                    "Immutable snapshot resolved from the pairing for impose/send/"
+                    "resend. Use the Reprocess and reroute action to clear it."
+                ),
+            },
+        ),
+        (
+            "Preflight",
+            {
+                "fields": [
+                    "preflight_status",
+                    "preflight_rules_triggered",
+                    "preflight_messages",
+                    "preflight_images",
+                    "preflight_notes",
+                    "preflight_acknowledged",
+                ],
+                "classes": ["collapse"],
+            },
+        ),
+        (
+            "Printer confirmation",
+            {
+                "fields": [
+                    "sent_at",
+                    "printer_job_name",
+                    "fiery_job_id",
+                    "printer_job_id",
+                    "printer_state",
+                    "printer_reasons",
+                    "printed_at",
+                    "impressions",
+                ],
+                "classes": ["collapse"],
+            },
+        ),
+        (
+            "Timestamps",
+            {
+                "fields": [("created_at", "updated_at")],
+                "classes": ["collapse"],
+            },
+        ),
+    ]
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        field = super().formfield_for_dbfield(db_field, request, **kwargs)
+        if field is None:
+            return field
+        if db_field.name == "sent_at":
+            field.help_text = "When Ember handed the job to CUPS/the printer."
+        elif db_field.name == "is_double_sided":
+            field.label = "Print double-sided"
+        elif db_field.name == "is_saved":
+            field.label = "Saved (keep beyond 30 days)"
+        elif db_field.name == "is_global":
+            field.label = "Visible to all users"
+        elif db_field.name == "fit_mode":
+            field.label = "Artwork fit"
+        return field
 
     @admin.display(description="Status", ordering="status")
     def colored_status(self, obj):
