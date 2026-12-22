@@ -1,5 +1,5 @@
 from django.contrib import admin, messages
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Count
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, render
@@ -18,7 +18,7 @@ from .duplo import (
     write_duplo_file,
 )
 from .duplo_geometry import DuploGeometryError
-from .forms import INCH_FIELDS, CutterProfileAdminForm
+from .forms import GEOMETRY_FIELDS, INCH_FIELDS, CutterProfileAdminForm
 from .models import CutterProfile
 from .preview import build_cutter_preview_payload, preview_payload_from_cutter_form
 
@@ -263,7 +263,15 @@ class CutterProfileAdmin(admin.ModelAdmin):
             values["print_barcode"] = "1" if request.POST.get("print_barcode") else "0"
         elif "print_barcode" not in values:
             values["print_barcode"] = "1"
-        return JsonResponse(build_cutter_preview_payload(values))
+        geometry_changed = str(values.get("geometry_changed", "")).strip().lower() in {
+            "1",
+            "true",
+            "on",
+            "yes",
+        }
+        return JsonResponse(
+            build_cutter_preview_payload(values, geometry_changed=geometry_changed)
+        )
 
     def duplicate_view(self, request, pk):
         if not self.has_add_permission(request):
@@ -520,25 +528,8 @@ class CutterProfileAdmin(admin.ModelAdmin):
         return response
 
     def save_model(self, request, obj, form, change):
-        geometry_fields = {
-            "sheet_size",
-            "cut_size",
-            "bleed",
-            "margin_top",
-            "margin_right",
-            "margin_bottom",
-            "margin_left",
-            "gutter_horizontal",
-            "gutter_vertical",
-            "columns",
-            "rows",
-            "crease_lines",
-            "slit_lines",
-            "perforation_lines",
-        }
         if (
-            change
-            and geometry_fields.intersection(form.changed_data)
+            any(field in form.changed_data for field in GEOMETRY_FIELDS)
             and isinstance(obj.duplo_settings, dict)
             and obj.duplo_settings
         ):
@@ -553,9 +544,19 @@ class CutterProfileAdmin(admin.ModelAdmin):
         template = form.cleaned_data.get("pair_template")
         if template is not None and template.cutter_profile_id != obj.pk:
             template.cutter_profile = obj
-            template.save(update_fields=["cutter_profile"])
-            self.message_user(
-                request,
-                f"Paired cutter profile '{obj.name}' into template '{template.name}'.",
-                level=messages.SUCCESS,
-            )
+            try:
+                template.full_clean()
+            except ValidationError as exc:
+                self.message_user(
+                    request,
+                    f"Could not pair cutter profile '{obj.name}' into template "
+                    f"'{template.name}': " + "; ".join(exc.messages),
+                    level=messages.ERROR,
+                )
+            else:
+                template.save(update_fields=["cutter_profile", "updated_at"])
+                self.message_user(
+                    request,
+                    f"Paired cutter profile '{obj.name}' into template '{template.name}'.",
+                    level=messages.SUCCESS,
+                )

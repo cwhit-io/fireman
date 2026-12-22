@@ -22,6 +22,14 @@
     var svgBox = document.getElementById('cutter-preview-svg');
     var warningBox = document.getElementById('cutter-preview-warnings');
     var csrfInput = form.querySelector('[name=csrfmiddlewaretoken]');
+    var geometryFieldIds = [
+      'id_sheet_size', 'id_cut_size',
+      'id_bleed', 'id_columns', 'id_rows',
+      'id_margin_top', 'id_margin_right', 'id_margin_bottom', 'id_margin_left',
+      'id_gutter_horizontal', 'id_gutter_vertical',
+      'id_crease_lines', 'id_slit_lines', 'id_perforation_lines',
+    ];
+    var initialGeometry = {};
 
     function el(id) {
       return document.getElementById(id);
@@ -30,6 +38,18 @@
     function val(id) {
       var node = el(id);
       return node ? node.value : '';
+    }
+
+    // Capture the server-rendered geometry so previews can mirror save_model,
+    // which drops imported exact line arrays when geometry fields are edited.
+    geometryFieldIds.forEach(function (id) {
+      initialGeometry[id] = val(id);
+    });
+
+    function geometryChanged() {
+      return geometryFieldIds.some(function (id) {
+        return val(id) !== initialGeometry[id];
+      });
     }
 
     function num(id) {
@@ -145,6 +165,7 @@
         slit_lines: val('id_slit_lines'),
         perforation_lines: val('id_perforation_lines'),
         duplo_settings: val('id_duplo_settings'),
+        geometry_changed: geometryChanged() ? '1' : '0',
         print_barcode:
           el('id_print_barcode') && el('id_print_barcode').checked ? '1' : '0',
       });
