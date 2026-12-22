@@ -197,12 +197,17 @@ class MailMergeJobUploadView(MailMergeAccessMixin, View):
             card_height = p["height_pt"]
 
         # Product + derived option selection (Option A).
+        # Product + option is required for every new mail-merge upload so a
+        # job cannot be created without a resolvable press option (the legacy
+        # optionless error job 6a59a5b4-... is a pre-existing exception only).
         product = None
         cutter_profile = None
         paper_stock = None
         product_id = request.POST.get("product_id", "").strip()
         option_value = request.POST.get("option", "").strip()
-        if product_id and option_value:
+        if not product_id or not option_value:
+            errors.append("Pick both a product and a layout option.")
+        else:
             from .options import resolve_option_choice
 
             resolved = resolve_option_choice(product_id, option_value)
@@ -210,8 +215,6 @@ class MailMergeJobUploadView(MailMergeAccessMixin, View):
                 errors.append("That product option is not available for mail merge.")
             else:
                 product, cutter_profile, paper_stock = resolved
-        elif product_id or option_value:
-            errors.append("Pick both a product and a layout option.")
 
         if errors:
             for msg in errors:
@@ -430,10 +433,11 @@ class MailMergeJobEditView(MailMergeAccessMixin, View):
             else:
                 messages.error(request, "Pick both a product and a layout option.")
         elif "product_id" in request.POST:
-            # Product picker rendered but nothing chosen: clear the option.
-            job.product = None
-            job.cutter_profile = None
-            job.paper_stock = None
+            # Product picker rendered but nothing chosen. Keep the accepted
+            # legacy optionless exception NULL; refuse to clear an existing
+            # option so an edit cannot create a new unresolvable job.
+            if not job.is_legacy_unassigned:
+                messages.error(request, "Pick both a product and a layout option.")
 
         # Optional per-job address position override
         for field in ("addr_x_in", "addr_y_in"):

@@ -68,15 +68,19 @@ def _product_out(product, *, include_inactive: bool = False) -> dict:
 
 @router.get("/products", response=list[ProductOut], summary="List products + options")
 def list_products(request):
-    """Return active products with their derived options (cutter × stock)."""
+    """Return active products that have at least one derived option."""
     from apps.impose.models import Product
+    from apps.impose.options import derive_options
 
     products = (
         Product.objects.filter(is_active=True)
         .select_related("category")
         .order_by("name")
     )
-    return [_product_out(p) for p in products]
+    # Defensive: zero-option products are deactivated by curation/data
+    # migration, but are also excluded from the API so no picker can select
+    # an unresolvable product.
+    return [_product_out(p) for p in products if derive_options(p)]
 
 
 @router.get(
@@ -85,12 +89,15 @@ def list_products(request):
     summary="Get a single product with its derived options",
 )
 def get_product(request, product_id: int):
-    """Return one active product and its derived options."""
+    """Return one active product with derived options (zero-option -> 404)."""
     from apps.impose.models import Product
+    from apps.impose.options import derive_options
 
     product = get_object_or_404(
         Product.objects.select_related("category"), pk=product_id, is_active=True
     )
+    if not derive_options(product):
+        raise HttpError(404, "Product not found.")
     return _product_out(product)
 
 
@@ -129,9 +136,10 @@ def list_templates_deprecated(request):
 def get_template_deprecated(request, template_id: int):
     """Deprecated alias for GET /api/impose/products/{id} (templates retired)."""
     from apps.impose.models import Product
+    from apps.impose.options import derive_options
 
     product = Product.objects.filter(pk=template_id, is_active=True).first()
-    if product is None:
+    if product is None or not derive_options(product):
         raise HttpError(404, _TEMPLATE_DEPRECATION)
     return _product_out(product)
 

@@ -1,9 +1,8 @@
-"""Idempotent Option A backfill pairing legacy PrintJobs with product fields.
+"""Legacy migration-only Option A backfill for PrintJobs (jobs 0015).
 
 Called from the jobs migration with *historical* model classes
-(``apps.get_model(...)``) and from views/services/tests with the real models,
-so this module must not import any app models at module level (mirroring
-``apps/impose/product_backfill.py``).
+(``apps.get_model(...)``), so this module must not import any app models at
+module level (mirroring ``apps/impose/product_backfill.py``).
 
 The backfill only fills still-NULL reference fields on jobs that resolve
 through a legacy ImpositionTemplate (``uses_product_option=False``):
@@ -18,6 +17,11 @@ through a legacy ImpositionTemplate (``uses_product_option=False``):
 
 ``uses_product_option`` jobs are never touched, and existing values are never
 overwritten, so re-running is a no-op.
+
+ImpositionTemplate and PrintJob.printer_profile are dropped. Runtime callers
+with the live models are guarded out with a RuntimeError before any dropped
+field is touched; only the historical migration state can run this. The JobSpec
+snapshot helper (``backfill_job_spec_snapshots``) remains live/migration-safe.
 """
 
 from __future__ import annotations
@@ -35,18 +39,52 @@ def _real_models():
 
 def _dimension_readers():
     """Stage 1 dimension readers (lazy import: options.py imports models)."""
-    from apps.impose.options import cutter_cut_dims, cutter_sheet_dims, stock_sheet_dims
+    from apps.impose.options import (
+        cutter_cut_dims,
+        cutter_sheet_dims,
+        dims_match,
+        normalized_dims,
+        stock_sheet_dims,
+    )
 
-    return cutter_cut_dims, cutter_sheet_dims, stock_sheet_dims
+    return (
+        cutter_cut_dims,
+        cutter_sheet_dims,
+        stock_sheet_dims,
+        normalized_dims,
+        dims_match,
+    )
+
+
+def _model_has_field(model, field_name: str) -> bool:
+    try:
+        return any(
+            getattr(field, "name", None) == field_name
+            for field in model._meta.get_fields()
+        )
+    except Exception:  # noqa: BLE001 - fake/minimal legacy model objects
+        return hasattr(model, field_name)
+
+
+def _require_legacy_job_model(job_model, function_name: str) -> None:
+    if not _model_has_field(job_model, "imposition_template"):
+        raise RuntimeError(
+            f"{function_name} is a legacy migration-only helper; "
+            "PrintJob.imposition_template is retired."
+        )
 
 
 def build_product_index(product_model=None) -> dict:
-    """Map (final_width, final_height) -> product for exact-dimension matching."""
+    """Map orientation-normalized final dims -> product."""
     if product_model is None:
         product_model, _ = _real_models()
+    from apps.impose.options import normalized_dims
+
     index = {}
     for product in product_model.objects.all().iterator():
-        index[(product.final_width, product.final_height)] = product
+        dims = normalized_dims((product.final_width, product.final_height))
+        if dims is not None:
+            index[dims] = product
     return index
 
 
@@ -87,6 +125,11 @@ def backfill_job_product_fields(
     Returns the list of field names changed. Only empty fields are filled and
     product-option jobs are skipped, so the function is idempotent.
     """
+    if not hasattr(job, "imposition_template_id"):
+        raise RuntimeError(
+            "backfill_job_product_fields is a legacy migration-only helper; "
+            "PrintJob.imposition_template is retired."
+        )
     if getattr(job, "uses_product_option", False):
         return []
     if not getattr(job, "imposition_template_id", None):
@@ -99,7 +142,13 @@ def backfill_job_product_fields(
         real_product, real_stock = _real_models()
         product_model = product_model or real_product
         paper_stock_model = paper_stock_model or real_stock
-    cutter_cut_dims, cutter_sheet_dims, stock_sheet_dims = _dimension_readers()
+    (
+        cutter_cut_dims,
+        cutter_sheet_dims,
+        stock_sheet_dims,
+        normalized_dims,
+        dims_match,
+    ) = _dimension_readers()
 
     changed: list[str] = []
 
@@ -111,7 +160,8 @@ def backfill_job_product_fields(
     if profile is not None and not job.product_id:
         if product_index is None:
             product_index = build_product_index(product_model)
-        product = product_index.get(cutter_cut_dims(profile))
+        cut_dims = cutter_cut_dims(profile)
+        product = product_index.get(normalized_dims(cut_dims))
         if product is not None:
             job.product = product
             changed.append("product")
@@ -126,7 +176,7 @@ def backfill_job_product_fields(
         if stock is not None and profile is not None:
             sheet = cutter_sheet_dims(profile)
             stock_sheet = stock_sheet_dims(stock)
-            if sheet is not None and stock_sheet is not None and sheet == stock_sheet:
+            if dims_match(sheet, stock_sheet):
                 job.paper_stock = stock
                 changed.append("paper_stock")
 
@@ -146,6 +196,7 @@ def backfill_all_jobs(
     paper_stock_model=None,
 ) -> dict:
     """Backfill every legacy job; used by the migration. Returns counts."""
+    _require_legacy_job_model(job_model, "backfill_all_jobs")
     if product_model is None or paper_stock_model is None:
         real_product, real_stock = _real_models()
         product_model = product_model or real_product

@@ -9,8 +9,10 @@ profile's sheet size::
       └── cutter profile (cut W×H == product final, sheet S)
             └── paper stock (sheet == S)
 
-Dimension readers prefer the denormalized columns and fall back to the Size
-FKs, so rows created after the backfill migration still resolve.
+Matching is orientation-normalized: a 180°-rotated cut or sheet (width and
+height swapped) is the same physical size, matching the curation plan's
+orientation-normalized Product groups. Dimension readers read the
+denormalized columns written at import/backfill time.
 """
 
 from __future__ import annotations
@@ -48,6 +50,28 @@ def _column_dims(
     if width is None or height is None:
         return None
     return (width, height)
+
+
+def normalized_dims(
+    dims: tuple[Decimal, Decimal] | None,
+) -> tuple[Decimal, Decimal] | None:
+    """Return *dims* as an orientation-normalized ``(min, max)`` pair."""
+    if dims is None:
+        return None
+    width, height = dims
+    if width is None or height is None:
+        return None
+    return (min(width, height), max(width, height))
+
+
+def dims_match(
+    first: tuple[Decimal, Decimal] | None,
+    second: tuple[Decimal, Decimal] | None,
+) -> bool:
+    """True when two dimension pairs match in either orientation."""
+    if first is None or second is None:
+        return False
+    return normalized_dims(first) == normalized_dims(second)
 
 
 def cutter_cut_dims(profile: Any) -> tuple[Decimal, Decimal] | None:
@@ -127,37 +151,66 @@ class ProductOptionGroup:
 
 
 def derive_option_groups(
-    product: Product, *, include_inactive: bool = False
+    product: Product,
+    *,
+    include_inactive: bool = False,
+    profiles: Any = None,
+    stocks: Any = None,
 ) -> list[ProductOptionGroup]:
     """Group derived options for *product* by cutter profile.
 
-    Each group is one active CutterProfile whose cut dimensions equal the
-    product's final size, with the active PaperStocks whose sheet dimensions
-    equal that profile's sheet size. Profiles without sheet dimensions or
-    without any matching stock produce no group.
+    Each group is one active CutterProfile whose cut dimensions match the
+    product's final size in either orientation, with the active PaperStocks
+    whose sheet dimensions match that profile's sheet size in either
+    orientation. Profiles without sheet dimensions or without any matching
+    stock produce no group.
+
+    ``profiles``/``stocks`` let read-only planners pass pre-filtered
+    iterables (e.g. excluding profiles queued for archiving) without
+    changing the default live-DB lookup.
     """
     final_width = _opt_decimal(getattr(product, "final_width", None))
     final_height = _opt_decimal(getattr(product, "final_height", None))
     if final_width is None or final_height is None:
         return []
-    final_dims = (final_width, final_height)
+    final_dims = normalized_dims((final_width, final_height))
 
-    profiles = CutterProfile.objects.order_by("name")
-    stocks = PaperStock.objects.order_by("name")
-    if not include_inactive:
-        profiles = profiles.filter(active=True)
-        stocks = stocks.filter(active=True)
-    stock_list = list(stocks)
+    if profiles is None:
+        profile_qs = CutterProfile.objects.order_by("name")
+        if not include_inactive:
+            profile_qs = profile_qs.filter(active=True)
+        profile_list = list(profile_qs)
+    else:
+        profile_list = sorted(
+            profiles,
+            key=lambda profile: (str(getattr(profile, "name", "")), profile.pk),
+        )
+        if not include_inactive:
+            profile_list = [p for p in profile_list if getattr(p, "active", True)]
+    if stocks is None:
+        stock_qs = PaperStock.objects.order_by("name")
+        if not include_inactive:
+            stock_qs = stock_qs.filter(active=True)
+        stock_list = list(stock_qs)
+    else:
+        stock_list = sorted(
+            stocks,
+            key=lambda stock: (str(getattr(stock, "name", "")), stock.pk),
+        )
+        if not include_inactive:
+            stock_list = [s for s in stock_list if getattr(s, "active", True)]
 
     groups: list[ProductOptionGroup] = []
-    for profile in profiles:
-        if cutter_cut_dims(profile) != final_dims:
+    for profile in profile_list:
+        if not dims_match(cutter_cut_dims(profile), final_dims):
             continue
         sheet_dims = cutter_sheet_dims(profile)
         if sheet_dims is None:
             continue
         paired = [
-            stock for stock in stock_list if stock_sheet_dims(stock) == sheet_dims
+            stock
+            for stock in stock_list
+            if dims_match(stock_sheet_dims(stock), sheet_dims)
         ]
         if not paired:
             continue
@@ -190,12 +243,21 @@ def derive_option_groups(
 
 
 def derive_options(
-    product: Product, *, include_inactive: bool = False
+    product: Product,
+    *,
+    include_inactive: bool = False,
+    profiles: Any = None,
+    stocks: Any = None,
 ) -> list[ProductOption]:
     """Flattened derived options for *product* (cutter profile × paper stock)."""
     return [
         option
-        for group in derive_option_groups(product, include_inactive=include_inactive)
+        for group in derive_option_groups(
+            product,
+            include_inactive=include_inactive,
+            profiles=profiles,
+            stocks=stocks,
+        )
         for option in group.options
     ]
 
@@ -232,11 +294,11 @@ def resolve_product_job_spec(
     """Resolve one derived option into the existing JobSpec.
 
     Validates that the cutter profile's cut dimensions equal the product's
-    final size, then delegates to :func:`resolve_option_job_spec` so geometry,
-    media, sheet-match validation, and Fiery attribute mapping all reuse the
-    existing jobspec code paths. Print settings come from the PaperStock's own
-    folded print preset fields (the only print path since the PrinterProfile
-    drop).
+    final size in either orientation, then delegates to
+    :func:`resolve_option_job_spec` so geometry, media, sheet-match
+    validation, and Fiery attribute mapping all reuse the existing jobspec
+    code paths. Print settings come from the PaperStock's own folded print
+    preset fields (the only print path since the PrinterProfile drop).
     """
     if product is None:
         raise JobSpecError("No product is assigned.")
@@ -247,7 +309,7 @@ def resolve_product_job_spec(
     if final_dims[0] is None or final_dims[1] is None:
         raise JobSpecError(f"Product {product!r} has no final dimensions.")
     cut_dims = cutter_cut_dims(cutter_profile)
-    if cut_dims is None or cut_dims != final_dims:
+    if cut_dims is None or not dims_match(cut_dims, final_dims):
         raise JobSpecError(
             f"Cutter profile {getattr(cutter_profile, 'name', cutter_profile)!r} "
             f"cut size {cut_dims} does not match product final size {final_dims}."

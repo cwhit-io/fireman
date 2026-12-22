@@ -91,11 +91,21 @@ class Command(BaseCommand):
             f" ({counts['profiles_already_inactive']} already inactive)"
         )
         self.stdout.write(
+            f"  orphan zero-option profiles:     {counts['orphan_profiles_to_archive']}"
+        )
+        self.stdout.write(
             f"  duplicate products to deactivate: {counts['products_to_deactivate']}"
+        )
+        self.stdout.write(
+            f"  zero-option products to deactivate: "
+            f"{counts['zero_option_products_to_deactivate']}"
         )
         self.stdout.write(
             f"  products to update:              {counts['products_to_update']}"
             f" ({counts['product_field_changes']} field changes)"
+        )
+        self.stdout.write(
+            f"  job product FK repoints:         {counts['job_product_repoints']}"
         )
         self.stdout.write(
             f"  stock presets to clone:          {counts['stock_presets_to_clone']}"
@@ -120,6 +130,22 @@ class Command(BaseCommand):
                     f"{merge['deactivated_name']!r} (duplicate of "
                     f"{merge['canonical_id']} {merge['canonical_name']!r})"
                 )
+        for entry in plan.get("zero_option_products", []):
+            if entry["changes"]:
+                self.stdout.write(
+                    f"  deactivate zero-option product {entry['id']} {entry['name']!r}"
+                )
+        for entry in plan.get("orphan_profiles", []):
+            if entry["changes"]:
+                self.stdout.write(
+                    f"  deactivate orphan profile {entry['id']} {entry['name']!r}: "
+                    f"{entry['reason']}"
+                )
+        for entry in plan.get("job_product_repoints", []):
+            self.stdout.write(
+                f"  repoint {entry['model']} {entry['job_id']} product "
+                f"{entry['from_product_id']} -> {entry['to_product_id']}"
+            )
         for update in plan["product_updates"]:
             fields = ", ".join(c["field"] for c in update["changes"])
             self.stdout.write(

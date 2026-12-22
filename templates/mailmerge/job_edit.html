@@ -83,11 +83,11 @@
              x-init="filterMmOptions()">
           <div class="form-control">
             <label class="label" for="product_id">
-              <span class="label-text font-medium">Product <span class="text-base-content/40">(optional)</span></span>
+              <span class="label-text font-medium">Product</span>
             </label>
             <select name="product_id" id="product_id" class="select select-bordered w-full"
                     x-model="product" @change="option = ''; filterMmOptions()">
-              <option value="">— None (auto-compute gang-up grid) —</option>
+              <option value="">— Select a product —</option>
               {% for p in products %}
               <option value="{{ p.id }}" {% if job.product_id == p.id %}selected{% endif %}>{{ p.name }} ({{ p.label }})</option>
               {% endfor %}

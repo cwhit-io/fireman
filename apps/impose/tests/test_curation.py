@@ -126,6 +126,10 @@ def test_archive_second_run_reports_already_inactive():
 def test_flipped_duplicate_products_merge_to_one_active():
     keep = make_product("Portrait", 432, 648)
     flip = make_product("Landscape", 648, 432)
+    # Give the canonical product an option so it is not a zero-option product.
+    sheet = make_size(936, 1368, "13x19")
+    cut = make_size(432, 648, "6x9")
+    make_profile("Portrait Option Profile", cut=cut, sheet=sheet)
     merges, _updates, _warnings, info = plan_products(set())
     assert len(merges) == 1
     merge = merges[0]
@@ -228,6 +232,111 @@ def test_default_skipped_when_profile_has_no_matching_stock():
     _merges, updates, warnings, _info = plan_products(set())
     assert all(u["id"] != product.pk for u in updates)
     assert any("no matching paper stock" in w for w in warnings)
+
+
+def test_zero_option_product_deactivated_and_unpublished():
+    profile = make_profile(
+        "Zero Option Profile",
+        cut=make_size(200, 300, "cut"),
+        sheet=make_size(1000, 1000, "no stock sheet"),
+    )
+    zero = make_product("Zero Product", 200, 300, is_published=True)
+    _merges, _updates, _warnings, _info = plan_products(set())
+
+    plan = build_curation_plan()
+    entry = next(e for e in plan["zero_option_products"] if e["id"] == zero.pk)
+    assert {c["field"] for c in entry["changes"]} == {"is_active", "is_published"}
+
+    applied = apply_curation_plan(plan)
+    assert applied["zero_option_products_deactivated"] == 1
+    zero.refresh_from_db()
+    assert zero.is_active is False
+    assert zero.is_published is False
+
+    # The profile without stock is also deactivated as an orphan.
+    profile.refresh_from_db()
+    assert profile.active is False
+
+
+def test_product_with_flipped_option_stays_active():
+    # Product 8 (8.5 × 11.315) gets options from the flipped 11.315 × 8.5
+    # profile on a 12×18 stock.
+    sheet = make_size(864, 1296, "12x18")
+    make_stock("test-12x18-flip", "Test 12x18 Flip", sheet=sheet)
+    flipped_cut = make_size(814.680, 612, "11.315x8.5")
+    make_profile("Flipped Booklet Option", cut=flipped_cut, sheet=sheet)
+    product = make_product("8.5 × 11.315 in", 612, 814.680, is_published=True)
+
+    plan = build_curation_plan()
+    assert all(e["id"] != product.pk for e in plan["zero_option_products"])
+    apply_curation_plan(plan)
+    product.refresh_from_db()
+    assert product.is_active is True
+
+
+def test_orphan_profile_skipped_when_referenced_by_job():
+    profile = make_profile(
+        "Job Orphan Profile",
+        cut=make_size(200, 300, "cut"),
+        sheet=make_size(1000, 1000, "sheet"),
+    )
+    product = make_product("Job Orphan Product", 200, 300)
+    PrintJob.objects.create(name="orphan.pdf", cutter_profile=profile)
+    plan = build_curation_plan()
+    assert all(e["id"] != profile.pk for e in plan["orphan_profiles"])
+    assert any("history safety" in w for w in plan["warnings"])
+    # Product has no active option (profile has no stock) and is deactivated.
+    assert any(e["id"] == product.pk for e in plan["zero_option_products"])
+
+
+def test_job_product_fks_repointed_from_deactivated_duplicate():
+    keep = make_product("Letter Canonical", 612, 792, is_published=True)
+    duplicate = make_product("Letter Duplicate", 792, 612, is_active=False)
+    sheet = make_size(936, 1368, "13x19")
+    cut = make_size(612, 792, "Letter")
+    profile = make_profile("Letter Cut Profile", cut=cut, sheet=sheet)
+    job = PrintJob.objects.create(
+        name="letter.pdf",
+        product=duplicate,
+        cutter_profile=profile,
+        job_spec={"geometry": {"sheet_width": 936.0}, "sentinel": True},
+    )
+    from apps.mailmerge.models import MailMergeJob
+
+    mm_job = MailMergeJob.objects.create(name="legacy unassigned")
+    mm_dup_job = MailMergeJob.objects.create(
+        name="mm duplicate",
+        product=duplicate,
+        cutter_profile=profile,
+    )
+
+    plan = build_curation_plan()
+    repoints = {
+        (entry["model"], str(entry["job_id"])): entry
+        for entry in plan["job_product_repoints"]
+    }
+    assert repoints[("PrintJob", str(job.pk))]["to_product_id"] == keep.pk
+    assert repoints[("MailMergeJob", str(mm_dup_job.pk))]["to_product_id"] == keep.pk
+    assert ("MailMergeJob", str(mm_job.pk)) not in repoints
+
+    applied = apply_curation_plan(plan)
+    assert applied["print_jobs_repointed"] == 1
+    assert applied["mailmerge_jobs_repointed"] == 1
+    job.refresh_from_db()
+    assert job.product_id == keep.pk
+    assert job.cutter_profile_id == profile.pk
+    assert job.job_spec == {
+        "geometry": {"sheet_width": 936.0},
+        "sentinel": True,
+    }
+    mm_job.refresh_from_db()
+    assert (
+        mm_job.product_id,
+        mm_job.cutter_profile_id,
+        mm_job.paper_stock_id,
+    ) == (None, None, None)
+    mm_dup_job.refresh_from_db()
+    assert mm_dup_job.product_id == keep.pk
 
 
 # ── PaperStock preset clone plan ────────────────────────────────────────────
@@ -350,6 +459,12 @@ def test_build_plan_apply_replan_total_changes_zero():
     make_profile("ss1", pk=66)
     keep = make_product("Portrait", 432, 648)
     make_product("Landscape", 648, 432)
+    sheet = make_size(936, 1368, "13x19")
+    make_profile(
+        "Portrait Option Profile",
+        cut=make_size(432, 648, "6x9"),
+        sheet=sheet,
+    )
     _letter_source_with_preset()
     letter = make_size(612, 792, "Letter")
     make_stock("test-letter-full", "Test Letter Full", sheet=letter)

@@ -705,9 +705,13 @@ def resolve_option_job_spec(
                 f"Paper stock {getattr(paper_stock, 'key', paper_stock)!r} has no press sheet "
                 "size and cannot be paired with cutter geometry."
             )
+        # A physical press sheet matches in either orientation (180° rotation),
+        # consistent with the orientation-normalized Product options.
+        stock_sorted = sorted(stock_dims)
+        cutter_sorted = sorted((geometry.sheet_width, geometry.sheet_height))
         if (
-            abs(stock_dims[0] - geometry.sheet_width) > 0.01
-            or abs(stock_dims[1] - geometry.sheet_height) > 0.01
+            abs(stock_sorted[0] - cutter_sorted[0]) > 0.01
+            or abs(stock_sorted[1] - cutter_sorted[1]) > 0.01
         ):
             raise JobSpecError(
                 f"Paper stock {getattr(paper_stock, 'key', paper_stock)!r} sheet size "

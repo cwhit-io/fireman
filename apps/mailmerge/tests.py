@@ -61,6 +61,34 @@ def _sample_csv_bytes() -> bytes:
     )
 
 
+def _mailmerge_product_option():
+    """A mail-merge-eligible Product with one derived option."""
+    from decimal import Decimal
+
+    from apps.cutter.models import CutterProfile
+    from apps.estimates.models import PaperStock
+    from apps.impose.models import Product
+
+    profile = CutterProfile.objects.create(
+        name="Mailmerge Upload Cutter",
+        sheet_width=Decimal("936"),
+        sheet_height=Decimal("1368"),
+        cut_width=Decimal("432"),
+        cut_height=Decimal("288"),
+        bleed=Decimal("0"),
+        columns=2,
+        rows=2,
+    )
+    product = Product.objects.create(
+        name="Mailmerge Upload Product",
+        final_width=Decimal("432"),
+        final_height=Decimal("288"),
+        allow_mailmerge=True,
+    )
+    stock = PaperStock.objects.get(key="13x19-60-omnilux")
+    return product, profile, stock
+
+
 # ── Unit tests: CSV parsing ───────────────────────────────────────────────
 
 
@@ -384,6 +412,7 @@ class TestMailMergeUploadView:
         self, client, user, monkeypatch
     ):
         client.force_login(user)
+        product, profile, stock = _mailmerge_product_option()
         monkeypatch.setattr(
             "apps.mailmerge.views.process_mail_merge_task.delay",
             lambda *a, **kw: None,
@@ -396,16 +425,26 @@ class TestMailMergeUploadView:
         )
         response = client.post(
             reverse("mailmerge:upload"),
-            {"artwork_file": artwork, "csv_file": csv_f, "name": "Spring Run"},
+            {
+                "artwork_file": artwork,
+                "csv_file": csv_f,
+                "name": "Spring Run",
+                "product_id": str(product.pk),
+                "option": f"{profile.pk}:{stock.pk}",
+            },
         )
         assert response.status_code == 302
         job = MailMergeJob.objects.get(name="Spring Run")
         assert str(job.pk) in response["Location"]
+        assert job.product_id == product.pk
+        assert job.cutter_profile_id == profile.pk
+        assert job.paper_stock_id == stock.pk
 
     def test_post_stores_merge_page_and_address_position(
         self, client, user, monkeypatch
     ):
         client.force_login(user)
+        product, profile, stock = _mailmerge_product_option()
         monkeypatch.setattr(
             "apps.mailmerge.views.process_mail_merge_task.delay",
             lambda *a, **kw: None,
@@ -425,6 +464,8 @@ class TestMailMergeUploadView:
                 "merge_page": "2",
                 "addr_x_in": "1.5",
                 "addr_y_in": "2.0",
+                "product_id": str(product.pk),
+                "option": f"{profile.pk}:{stock.pk}",
             },
         )
         assert response.status_code == 302
@@ -433,6 +474,28 @@ class TestMailMergeUploadView:
         assert job.artwork_page_count == 2
         assert float(job.addr_x_in) == pytest.approx(1.5)
         assert float(job.addr_y_in) == pytest.approx(2.0)
+        assert job.product_id == product.pk
+
+    def test_post_without_product_option_is_rejected(self, client, user, monkeypatch):
+        client.force_login(user)
+        _mailmerge_product_option()
+        monkeypatch.setattr(
+            "apps.mailmerge.views.process_mail_merge_task.delay",
+            lambda *a, **kw: None,
+        )
+        artwork = SimpleUploadedFile(
+            "card.pdf", _make_minimal_pdf(), content_type="application/pdf"
+        )
+        csv_f = SimpleUploadedFile(
+            "addr.csv", _sample_csv_bytes(), content_type="text/csv"
+        )
+        response = client.post(
+            reverse("mailmerge:upload"),
+            {"artwork_file": artwork, "csv_file": csv_f, "name": "No Option"},
+        )
+        assert response.status_code == 400
+        assert not MailMergeJob.objects.filter(name="No Option").exists()
+        assert "Pick both a product and a layout option" in response.content.decode()
 
 
 class TestMailMergeArtworkInspectView:

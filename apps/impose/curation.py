@@ -10,10 +10,18 @@ crashing.
   name verification and a job-history safety skip via PrintJob.cutter_profile):
   ``active=False``. Rows are never deleted.
 - Products: merge orientation-flipped duplicate Products (one active Product
-  per orientation-normalized final size), fill NULL categories via
+  per orientation-normalized final size), deactivate/unpublish active
+  Products with zero derived options, fill NULL categories via
   ``infer_product_category_name`` over the matching profile names (ambiguous
   stays NULL with a warning), and set ``default_cutter_profile`` /
   ``default_paper_stock`` only where the derived options are unambiguous.
+- Cutter profiles: deactivate active profiles that derive zero options (no
+  active Product match in either cut orientation or no active PaperStock
+  match in either sheet orientation), with job-history safety. All matching
+  is orientation-normalized.
+- Jobs: repoint PrintJob/MailMergeJob product FKs from deactivated duplicate
+  Products to the active canonical Product (same orientation-normalized final
+  size), keeping cutter_profile/paper_stock/JobSpec intact.
 - PaperStock print presets: clone the sheet-class source stock's preset onto
   active sheet stocks whose preset fields are still at field defaults, with
   ``InputSlot=Tray2`` → ``AutoSelect`` and, for Fiery-synced stocks,
@@ -36,10 +44,18 @@ from typing import Any
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
 from apps.impose.models import Product, ProductCategory
-from apps.impose.options import cutter_cut_dims, cutter_sheet_dims, stock_sheet_dims
+from apps.impose.options import (
+    cutter_cut_dims,
+    cutter_sheet_dims,
+    derive_options,
+    dims_match,
+    normalized_dims,
+    stock_sheet_dims,
+)
 from apps.impose.product_backfill import PRESET_FIELDS
 from apps.impose.template_sync import infer_product_category_name
 from apps.jobs.models import PrintJob
+from apps.mailmerge.models import MailMergeJob
 
 POINTS_PER_INCH = 72.0
 
@@ -213,13 +229,15 @@ def plan_products(
     def is_active_profile(profile: CutterProfile) -> bool:
         return profile.active and profile.pk not in archived_profile_ids
 
+    active_profiles = [profile for profile in profiles if is_active_profile(profile)]
+
     def matching_profiles(product: Product) -> list[CutterProfile]:
-        """Active profiles whose cut dims equal the product's exact final dims."""
+        """Active profiles whose cut dims match the final dims either way."""
         final = (product.final_width, product.final_height)
         return [
             profile
-            for profile in profiles
-            if is_active_profile(profile) and cutter_cut_dims(profile) == final
+            for profile in active_profiles
+            if dims_match(cutter_cut_dims(profile), final)
         ]
 
     def profiles_with_stocks(
@@ -231,7 +249,7 @@ def plan_products(
             sheet = cutter_sheet_dims(profile)
             if sheet is None:
                 continue
-            if any(stock_sheet_dims(stock) == sheet for stock in stocks):
+            if any(dims_match(stock_sheet_dims(stock), sheet) for stock in stocks):
                 result.append(profile)
         return result
 
@@ -341,9 +359,7 @@ def plan_products(
                 )
 
         # Defaults: only where unambiguous, only fill NULLs.
-        from apps.impose.options import derive_options
-
-        options = derive_options(product)
+        options = derive_options(product, profiles=active_profiles, stocks=stocks)
         candidates = matching_profiles(product)
         option_candidates = profiles_with_stocks(candidates)
         if product.default_cutter_profile_id is None:
@@ -417,6 +433,235 @@ def plan_products(
             )
 
     return merges, updates, warnings, info
+
+
+# ── Zero-option products / orphan profiles / job repoints ───────────────────
+
+
+def plan_zero_option_products(
+    archived_profile_ids: set[int],
+    *,
+    excluded_product_ids: set[int] | None = None,
+) -> tuple[list[dict], list[str], list[str]]:
+    """Plan deactivation of active Products that derive zero options.
+
+    Uses orientation-normalized cut/sheet matching after excluding profiles
+    already planned for archiving and Products already planned for duplicate
+    deactivation. Returns ``(entries, warnings, info)``.
+    """
+    excluded = excluded_product_ids or set()
+    warnings: list[str] = []
+    info: list[str] = []
+    entries: list[dict] = []
+    profiles = [
+        profile
+        for profile in CutterProfile.objects.order_by("id")
+        if profile.active and profile.pk not in archived_profile_ids
+    ]
+    stocks = list(PaperStock.objects.filter(active=True).order_by("id"))
+    products = (
+        Product.objects.filter(is_active=True).exclude(pk__in=excluded).order_by("id")
+    )
+    for product in products:
+        options = derive_options(product, profiles=profiles, stocks=stocks)
+        if options:
+            continue
+        changes: list[dict] = []
+        if product.is_active:
+            changes.append(
+                _change(
+                    "is_active",
+                    True,
+                    False,
+                    "zero derived options (no active cutter profile x paper "
+                    "stock pair in either orientation)",
+                )
+            )
+        if product.is_published:
+            changes.append(
+                _change(
+                    "is_published",
+                    True,
+                    False,
+                    "zero-option product is deactivated and unpublished",
+                )
+            )
+        entries.append(
+            {
+                "id": product.pk,
+                "name": product.name,
+                "final_size": product.label,
+                "reason": "zero derived options",
+                "changes": changes,
+            }
+        )
+    if entries:
+        info.append(
+            f"{len(entries)} active product(s) derive zero options and are "
+            "planned for deactivation/unpublish"
+        )
+    return entries, warnings, info
+
+
+def plan_zero_option_profiles(
+    archived_profile_ids: set[int],
+    *,
+    deactivated_product_ids: set[int] | None = None,
+) -> tuple[list[dict], list[str], list[str]]:
+    """Plan deactivation of active CutterProfiles that derive zero options.
+
+    A dimension-bearing profile is kept only when an active (remaining)
+    Product matches its cut size in either orientation and an active
+    PaperStock matches its sheet size in either orientation. Profiles
+    referenced by a job are skipped for history safety.
+    """
+    deactivated = deactivated_product_ids or set()
+    warnings: list[str] = []
+    info: list[str] = []
+    entries: list[dict] = []
+    active_products = list(
+        Product.objects.filter(is_active=True)
+        .exclude(pk__in=deactivated)
+        .order_by("id")
+    )
+    product_norms = {
+        normalized_dims((product.final_width, product.final_height))
+        for product in active_products
+    }
+    stocks = list(PaperStock.objects.filter(active=True).order_by("id"))
+    stock_norms = {normalized_dims(stock_sheet_dims(stock)) for stock in stocks}
+    for profile in CutterProfile.objects.filter(active=True).order_by("id"):
+        if profile.pk in archived_profile_ids:
+            continue
+        cut_dims = cutter_cut_dims(profile)
+        sheet_dims = cutter_sheet_dims(profile)
+        if cut_dims is None or sheet_dims is None:
+            continue
+        cut_norm = normalized_dims(cut_dims)
+        sheet_norm = normalized_dims(sheet_dims)
+        if cut_norm in product_norms and sheet_norm in stock_norms:
+            continue
+        job_count = PrintJob.objects.filter(cutter_profile=profile).count()
+        mailmerge_job_count = MailMergeJob.objects.filter(
+            cutter_profile=profile
+        ).count()
+        if job_count or mailmerge_job_count:
+            warnings.append(
+                f"profile id={profile.pk} {profile.name!r} derives zero options "
+                f"but is referenced by {job_count} print job(s) and "
+                f"{mailmerge_job_count} mail-merge job(s); skipped (history "
+                "safety)"
+            )
+            continue
+        entries.append(
+            {
+                "id": profile.pk,
+                "name": profile.name,
+                "duplo_code": profile.duplo_code,
+                "reason": "zero derived options (no active product/stock match)",
+                "already_inactive": not profile.active,
+                "changes": [
+                    _change(
+                        "active",
+                        True,
+                        False,
+                        "zero derived options (no active product match in "
+                        "either cut orientation or no active stock match in "
+                        "either sheet orientation)",
+                    )
+                ],
+            }
+        )
+    if entries:
+        info.append(
+            f"{len(entries)} active profile(s) derive zero options and are "
+            "planned for deactivation"
+        )
+    return entries, warnings, info
+
+
+def _job_repoint_entries(job_model, job_label: str, canonical_map: dict[int, int]):
+    entries = []
+    for job in job_model.objects.filter(product_id__in=canonical_map.keys()).order_by(
+        "pk"
+    ):
+        from_id = job.product_id
+        to_id = canonical_map[from_id]
+        if from_id == to_id:
+            continue
+        entries.append(
+            {
+                "model": job_label,
+                "job_id": job.pk,
+                "from_product_id": from_id,
+                "to_product_id": to_id,
+                "reason": (
+                    "product FK repointed from deactivated duplicate Product "
+                    "to active canonical Product (orientation-normalized final "
+                    "size)"
+                ),
+                "changes": [
+                    _change(
+                        "product",
+                        from_id,
+                        to_id,
+                        "repoint off deactivated duplicate Product",
+                        to_id=to_id,
+                    )
+                ],
+            }
+        )
+    return entries
+
+
+def plan_job_product_repoints(
+    archived_profile_ids: set[int],
+) -> tuple[list[dict], list[str]]:
+    """Plan product FK repoints for jobs on deactivated duplicate Products."""
+    warnings: list[str] = []
+    profiles = [
+        profile
+        for profile in CutterProfile.objects.order_by("id")
+        if profile.active and profile.pk not in archived_profile_ids
+    ]
+    products = list(Product.objects.order_by("id"))
+    groups: dict[tuple[Decimal, Decimal], list[Product]] = {}
+    for product in products:
+        key = _norm_point_pair(product.final_width, product.final_height)
+        groups.setdefault(key, []).append(product)
+
+    def canonical_key(product: Product) -> tuple:
+        final = (product.final_width, product.final_height)
+        candidates = [
+            profile
+            for profile in profiles
+            if dims_match(cutter_cut_dims(profile), final)
+        ]
+        job_count = sum(
+            PrintJob.objects.filter(cutter_profile=p).count() for p in candidates
+        )
+        return (
+            product.is_published,
+            len(candidates),
+            job_count,
+            -product.pk,
+        )
+
+    canonical_map: dict[int, int] = {}
+    for _key, group in sorted(groups.items()):
+        active_members = [p for p in group if p.is_active]
+        if not active_members:
+            continue
+        canonical = max(active_members, key=canonical_key)
+        for product in group:
+            if product.pk != canonical.pk:
+                canonical_map[product.pk] = canonical.pk
+
+    entries = [
+        *_job_repoint_entries(PrintJob, "PrintJob", canonical_map),
+        *_job_repoint_entries(MailMergeJob, "MailMergeJob", canonical_map),
+    ]
+    return entries, warnings
 
 
 # ── PaperStock preset clone plan ────────────────────────────────────────────
@@ -549,15 +794,47 @@ def build_curation_plan() -> dict:
     merges, product_updates, product_warnings, product_info = plan_products(
         archived_ids
     )
+    merged_deactivated_ids = {
+        merge["deactivated_id"] for merge in merges if merge["changes"]
+    }
+    zero_products, zero_product_warnings, zero_product_info = plan_zero_option_products(
+        archived_ids, excluded_product_ids=merged_deactivated_ids
+    )
+    zero_product_ids = {entry["id"] for entry in zero_products if entry["changes"]}
+    orphan_profiles, orphan_profile_warnings, orphan_profile_info = (
+        plan_zero_option_profiles(
+            archived_ids,
+            deactivated_product_ids=merged_deactivated_ids | zero_product_ids,
+        )
+    )
+    job_repoints, job_repoint_warnings = plan_job_product_repoints(archived_ids)
     clones, stock_warnings, stock_info = plan_stock_preset_clones()
 
-    warnings = [*archive_warnings, *product_warnings, *stock_warnings]
-    info = [*product_info, *stock_info]
+    warnings = [
+        *archive_warnings,
+        *product_warnings,
+        *zero_product_warnings,
+        *orphan_profile_warnings,
+        *job_repoint_warnings,
+        *stock_warnings,
+    ]
+    info = [
+        *product_info,
+        *zero_product_info,
+        *orphan_profile_info,
+        *stock_info,
+    ]
 
     # Informational: hide list and rename candidates are reported, not applied.
+    orphan_ids = {entry["id"] for entry in orphan_profiles if entry["changes"]}
     for profile_id, name in sorted(HIDE_PROFILES.items()):
         profile = CutterProfile.objects.filter(pk=profile_id).first()
-        if profile is not None:
+        if profile is not None and profile_id in orphan_ids:
+            info.append(
+                f"hide-list profile id={profile_id} {profile.name!r} derives "
+                "zero options; planned for deactivation"
+            )
+        elif profile is not None:
             info.append(
                 f"hide-list profile id={profile_id} {profile.name!r} not touched: "
                 "hiding from the picker needs a schema flag (e.g. "
@@ -578,24 +855,37 @@ def build_curation_plan() -> dict:
         "profiles_already_inactive": sum(
             1 for entry in archives if entry["already_inactive"]
         ),
+        "orphan_profiles_to_archive": sum(
+            1 for entry in orphan_profiles if entry["changes"]
+        ),
         "products_to_deactivate": sum(1 for merge in merges if merge["changes"]),
+        "zero_option_products_to_deactivate": sum(
+            1 for entry in zero_products if entry["changes"]
+        ),
         "products_to_update": len(product_updates),
         "product_field_changes": sum(
             len(update["changes"]) for update in product_updates
         ),
+        "job_product_repoints": len(job_repoints),
         "stock_presets_to_clone": len(clones),
         "warnings": len(warnings),
     }
     counts["total_changes"] = (
         counts["profiles_to_archive"]
+        + counts["orphan_profiles_to_archive"]
         + sum(len(merge["changes"]) for merge in merges)
+        + sum(len(entry["changes"]) for entry in zero_products)
         + counts["product_field_changes"]
+        + counts["job_product_repoints"]
         + sum(len(clone["changes"]) for clone in clones)
     )
     return {
         "dry_run": True,
         "archive_profiles": archives,
         "product_merges": merges,
+        "zero_option_products": zero_products,
+        "orphan_profiles": orphan_profiles,
+        "job_product_repoints": job_repoints,
         "product_updates": product_updates,
         "stock_preset_clones": clones,
         "warnings": warnings,
@@ -617,6 +907,16 @@ def apply_curation_plan(plan: dict) -> dict:
         )
         applied["profiles_archived"] += updated
 
+    for entry in plan.get("orphan_profiles", []):
+        fields = [c["field"] for c in entry["changes"]]
+        if not fields:
+            continue
+        updated = CutterProfile.objects.filter(pk=entry["id"]).update(
+            **{c["field"]: c["to"] for c in entry["changes"]}
+        )
+        applied["profiles_archived"] += updated
+        applied["orphan_profiles_archived"] += updated
+
     for merge in plan["product_merges"]:
         if not merge["changes"]:
             continue
@@ -624,6 +924,26 @@ def apply_curation_plan(plan: dict) -> dict:
             **{c["field"]: c["to"] for c in merge["changes"]}
         )
         applied["products_deactivated"] += updated
+
+    for entry in plan.get("zero_option_products", []):
+        fields = [c["field"] for c in entry["changes"]]
+        if not fields:
+            continue
+        updated = Product.objects.filter(pk=entry["id"]).update(
+            **{c["field"]: c["to"] for c in entry["changes"]}
+        )
+        applied["products_deactivated"] += updated
+        applied["zero_option_products_deactivated"] += updated
+
+    for entry in plan.get("job_product_repoints", []):
+        job_model = PrintJob if entry["model"] == "PrintJob" else MailMergeJob
+        updated = job_model.objects.filter(
+            pk=entry["job_id"], product_id=entry["from_product_id"]
+        ).update(product_id=entry["to_product_id"])
+        if entry["model"] == "PrintJob":
+            applied["print_jobs_repointed"] += updated
+        else:
+            applied["mailmerge_jobs_repointed"] += updated
 
     for update in plan["product_updates"]:
         values = {}

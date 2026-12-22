@@ -367,7 +367,7 @@
           </td></tr>
           {% endif %}
           {% if job.printer_display_name %}
-          <tr><th>Printer Profile</th><td>{{ job.printer_display_name }}</td></tr>
+          <tr><th>Print Preset</th><td>{{ job.printer_display_name }}</td></tr>
           {% endif %}
           {% if job.paper_stock_display %}
           <tr><th>Paper Stock</th><td>{{ job.paper_stock_display }}</td></tr>
@@ -402,7 +402,7 @@
       {% endif %}
 
       <div class="card-actions justify-end mt-4 pt-4 border-t border-base-300">
-        <button @click="showChange = !showChange" class="btn btn-sm btn-outline">Change Template</button>
+        <button @click="showChange = !showChange" class="btn btn-sm btn-outline">Change Product Option</button>
         {% if user.is_authenticated %}
         <button type="button" @click="showRenameModal = true" class="btn btn-sm btn-outline">Rename</button>
         {% endif %}
@@ -506,7 +506,7 @@
           <label class="label" for="id_paper_stock_id"><span class="label-text">Paper stock</span></label>
           <select id="id_paper_stock_id" name="paper_stock_id" class="select select-bordered">
             {% if not job.uses_product_option %}
-            <option value="">Template default</option>
+            <option value="">Stock default</option>
             {% endif %}
             {% for stock in paper_stocks %}
             <option value="{{ stock.pk }}" {% if current_paper_stock_id == stock.pk %}selected{% endif %}>

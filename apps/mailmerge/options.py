@@ -19,11 +19,9 @@ from apps.estimates.models import PaperStock
 from apps.impose.jobspec import JobSpec, JobSpecError
 from apps.impose.models import Product
 from apps.impose.options import (
-    cutter_cut_dims,
-    cutter_sheet_dims,
     derive_option_groups,
+    derive_options,
     resolve_product_job_spec,
-    stock_sheet_dims,
 )
 from apps.impose.services import profile_imposition_target
 
@@ -93,13 +91,12 @@ def resolve_option_choice(product_pk, option_value) -> tuple | None:
     stock = PaperStock.objects.filter(pk=stock_id, active=True).first()
     if profile is None or stock is None:
         return None
-    # The pairing must be a derived option: cut dims == product final dims and
-    # stock sheet == cutter sheet (same rule as derive_option_groups).
-    final_dims = (product.final_width, product.final_height)
-    if cutter_cut_dims(profile) != final_dims:
-        return None
-    sheet_dims = cutter_sheet_dims(profile)
-    if sheet_dims is None or stock_sheet_dims(stock) != sheet_dims:
+    # The pairing must be a derived option (orientation-normalized cut and
+    # sheet matching, same rule as derive_option_groups).
+    if not any(
+        option.cutter_profile_id == profile.pk and option.paper_stock_id == stock.pk
+        for option in derive_options(product)
+    ):
         return None
     return (product, profile, stock)
 

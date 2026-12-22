@@ -1,7 +1,11 @@
-"""Keep ImpositionTemplate pairings in sync with CutterProfile rows.
+"""Legacy ImpositionTemplate sync helpers (migration-only).
 
-The helper accepts model classes so the management command can pass the live
-models while a data migration passes Django's historical app-registry models.
+ImpositionTemplate, PrinterProfile and the CutterProfile/PaperStock Size FKs
+are retired. ``ensure_templates_for_cutter_profiles`` is kept importable only
+for the historical migration (impose 0024), which passes Django's historical
+app-registry models; live model callers are guarded out with a RuntimeError
+before any dropped field is touched. ``infer_product_category_name`` is the
+one live helper still used by curation.
 """
 
 from __future__ import annotations
@@ -183,6 +187,46 @@ def _validate_profile_geometry(profile: Any):
     return geometry
 
 
+def _model_has_field(model, field_name: str) -> bool:
+    try:
+        return any(
+            getattr(field, "name", None) == field_name
+            for field in model._meta.get_fields()
+        )
+    except Exception:  # noqa: BLE001 - fake/minimal legacy model objects
+        return hasattr(model, field_name)
+
+
+def _require_legacy_models(
+    *,
+    cutter_profile_model,
+    template_model,
+    printer_profile_model,
+    paper_stock_model,
+) -> None:
+    required = (
+        (cutter_profile_model, ("cut_size", "sheet_size"), "CutterProfile"),
+        (
+            template_model,
+            ("cutter_profile", "paper_stock", "printer_profile"),
+            "ImpositionTemplate",
+        ),
+        (printer_profile_model, ("paper_stock",), "PrinterProfile"),
+        (paper_stock_model, ("sheet_size",), "PaperStock"),
+    )
+    missing = []
+    for model, fields, label in required:
+        for field in fields:
+            if not _model_has_field(model, field):
+                missing.append(f"{label}.{field}")
+    if missing:
+        raise RuntimeError(
+            "ensure_templates_for_cutter_profiles is a legacy migration-only "
+            "helper (ImpositionTemplate/PrinterProfile retired); missing "
+            + ", ".join(missing)
+        )
+
+
 def ensure_templates_for_cutter_profiles(
     *,
     cutter_profile_model,
@@ -192,7 +236,18 @@ def ensure_templates_for_cutter_profiles(
     paper_stock_model,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Create one paired template for every geometry-valid unpaired profile."""
+    """Legacy migration-only: create paired templates for valid profiles.
+
+    ImpositionTemplate is retired. Only the historical migration (impose
+    0024) may call this; live models are guarded out with a RuntimeError
+    before any dropped field is touched.
+    """
+    _require_legacy_models(
+        cutter_profile_model=cutter_profile_model,
+        template_model=template_model,
+        printer_profile_model=printer_profile_model,
+        paper_stock_model=paper_stock_model,
+    )
     profiles = list(cutter_profile_model.objects.order_by("id"))
     existing_pairings = set(
         template_model.objects.exclude(cutter_profile_id=None).values_list(

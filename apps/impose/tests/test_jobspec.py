@@ -362,6 +362,26 @@ def test_resolver_uses_stock_override_and_validates_sheet_match():
         resolve_option_job_spec(cutter_profile=profile, paper_stock=envelope)
 
 
+def test_resolver_accepts_flipped_sheet_orientation():
+    """A stock stored as 19×13 still matches a 13×19 cutter sheet."""
+    profile = _make_profile(name="Flipped Sheet Profile")
+    flipped = PaperStock.objects.create(
+        key="test-flipped-19x13",
+        name="13×19 Flipped Stock",
+        kind=PaperStock.Kind.SHEET,
+        sheet_width=Decimal("1368"),
+        sheet_height=Decimal("936"),
+        duplex="duplex_long",
+        printer_queue="fiery_hold",
+        hold=True,
+    )
+    spec = resolve_option_job_spec(cutter_profile=profile, paper_stock=flipped)
+    assert spec.media.paper_stock_key == flipped.key
+    assert spec.geometry.sheet_width == 936.0
+    assert spec.geometry.sheet_height == 1368.0
+    assert profile.sheet_matches_paper_stock(flipped) is True
+
+
 def test_resolver_rejects_grid_overflow_from_cutter_profile():
     profile = _make_profile(
         name="Overflow Profile", cut=(432, 432), columns=3, rows=1, bleed=0

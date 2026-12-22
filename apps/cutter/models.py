@@ -203,10 +203,11 @@ class CutterProfile(models.Model):
         return grid_w <= sheet[0] and grid_h <= sheet[1]
 
     def sheet_matches_paper_stock(self, stock) -> bool:
-        """True when this profile's sheet dims equal the stock's sheet dims.
+        """True when this profile's sheet dims match the stock's sheet dims.
 
-        Compares the denormalized columns with the same 0.01 pt tolerance the
-        JobSpec sheet-match validation uses.
+        Compares the denormalized columns orientation-normalized (a 180°
+        swapped sheet is the same physical size) with the same 0.01 pt
+        tolerance the JobSpec sheet-match validation uses.
         """
         sheet = self.effective_sheet_dims
         if stock is None or sheet is None:
@@ -215,9 +216,11 @@ class CutterProfile(models.Model):
         stock_h = getattr(stock, "sheet_height", None)
         if stock_w is None or stock_h is None:
             return False
+        profile_sorted = sorted((float(sheet[0]), float(sheet[1])))
+        stock_sorted = sorted((float(stock_w), float(stock_h)))
         return (
-            abs(float(sheet[0]) - float(stock_w)) <= 0.01
-            and abs(float(sheet[1]) - float(stock_h)) <= 0.01
+            abs(profile_sorted[0] - stock_sorted[0]) <= 0.01
+            and abs(profile_sorted[1] - stock_sorted[1]) <= 0.01
         )
 
     def clean(self):

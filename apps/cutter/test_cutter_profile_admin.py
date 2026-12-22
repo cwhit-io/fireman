@@ -162,13 +162,23 @@ def test_cutter_change_form_shows_products_using_the_profile(client, django_user
         final_width=Decimal("252.000"),
         final_height=Decimal("144.000"),
     )
+    flipped = Product.objects.create(
+        name="Flipped Matching Product",
+        final_width=Decimal("144.000"),
+        final_height=Decimal("252.000"),
+        is_active=False,
+    )
     response = client.get(
         reverse("admin:cutter_cutterprofile_change", args=[profile.pk])
     )
     html = response.content.decode()
     assert "Used by products" in html
     assert "Matching Product" in html
+    # Orientation-normalized matching also lists the flipped Product.
+    assert "Flipped Matching Product" in html
+    assert "Flipped Matching Product (inactive)" in html
     assert reverse("admin:impose_product_change", args=[product.pk]) in html
+    assert reverse("admin:impose_product_change", args=[flipped.pk]) in html
 
 
 def test_cutter_import_creates_profile_with_dimension_columns(

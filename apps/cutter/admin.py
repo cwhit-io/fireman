@@ -20,6 +20,7 @@ from apps.impose.options import (
     cutter_cut_dims,
     cutter_sheet_dims,
     dims_label,
+    dims_match,
 )
 
 from .duplo import (
@@ -214,16 +215,23 @@ class CutterProfileAdmin(admin.ModelAdmin):
         dims = cutter_cut_dims(obj)
         if dims is None:
             return "—"
-        products = Product.objects.filter(
-            final_width=dims[0], final_height=dims[1]
-        ).order_by("name")
+        # Orientation-normalized matching: a profile cutting W×H belongs to
+        # the Product whose final size is W×H or H×W.
+        products = [
+            product
+            for product in Product.objects.order_by("name")
+            if dims_match((product.final_width, product.final_height), dims)
+        ]
         if not products:
             return "No products match this cut size."
         return format_html_join(
             ", ",
             '<a href="{}">{}</a>',
             (
-                (reverse("admin:impose_product_change", args=[p.pk]), p.name)
+                (
+                    reverse("admin:impose_product_change", args=[p.pk]),
+                    p.name if p.is_active else f"{p.name} (inactive)",
+                )
                 for p in products
             ),
         )

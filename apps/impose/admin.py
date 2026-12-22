@@ -169,9 +169,10 @@ class ProductAdmin(admin.ModelAdmin):
                 "fields": ["derived_options_preview"],
                 "description": (
                     "Sellable options are derived, not stored: every active "
-                    "cutter profile whose cut size equals this product's final "
-                    "size, paired with every active paper stock whose sheet "
-                    "size equals that profile's sheet size."
+                    "cutter profile whose cut size matches this product's final "
+                    "size in either orientation, paired with every active paper "
+                    "stock whose sheet size matches that profile's sheet size "
+                    "in either orientation."
                 ),
             },
         ),
@@ -196,7 +197,11 @@ class ProductAdmin(admin.ModelAdmin):
     def options_column(self, obj):
         groups = derive_option_groups(obj)
         if not groups:
-            return mark_safe('<span class="ember-flag-off">none</span>')
+            return mark_safe(
+                '<span class="ember-option-warning">'
+                "none — warning: no derived options"
+                "</span>"
+            )
         total = sum(len(group.options) for group in groups)
         return f"{len(groups)} profile(s), {total} option(s)"
 

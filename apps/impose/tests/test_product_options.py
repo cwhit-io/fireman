@@ -411,6 +411,78 @@ def test_resolve_product_job_spec_rejects_sheet_mismatch(world):
         )
 
 
+@pytest.mark.parametrize(
+    "product_dims,profile_dims",
+    [
+        (
+            (Decimal("792.000"), Decimal("612.000")),
+            (Decimal("612.000"), Decimal("792.000")),
+        ),
+        (
+            (Decimal("432.000"), Decimal("288.000")),
+            (Decimal("288.000"), Decimal("432.000")),
+        ),
+        (
+            (Decimal("396.000"), Decimal("306.000")),
+            (Decimal("306.000"), Decimal("396.000")),
+        ),
+        (
+            (Decimal("612.000"), Decimal("814.680")),
+            (Decimal("814.680"), Decimal("612.000")),
+        ),
+    ],
+)
+def test_flipped_product_pairs_derive_and_resolve_same_options(
+    world, product_dims, profile_dims
+):
+    """All four QA flipped pairs match cut + sheet in either orientation."""
+    sheet_a = (Decimal("1200.000"), Decimal("1500.000"))
+    sheet_b = (Decimal("1500.000"), Decimal("1200.000"))
+    stock = _stock(
+        f"flip-{product_dims[0]}-{product_dims[1]}",
+        f"Flip Stock {product_dims[0]}x{product_dims[1]}",
+        SimpleNamespace(width=sheet_a[0], height=sheet_a[1]),
+    )
+    profile = _profile(
+        f"Flip Cutter {profile_dims[0]}x{profile_dims[1]}",
+        SimpleNamespace(width=profile_dims[0], height=profile_dims[1]),
+        SimpleNamespace(width=sheet_b[0], height=sheet_b[1]),
+    )
+    product_a = Product.objects.create(
+        name=f"Pair A {product_dims[0]}x{product_dims[1]}",
+        final_width=product_dims[0],
+        final_height=product_dims[1],
+    )
+    product_b = Product.objects.create(
+        name=f"Pair B {product_dims[0]}x{product_dims[1]}",
+        final_width=profile_dims[0],
+        final_height=profile_dims[1],
+    )
+
+    for product in (product_a, product_b):
+        options = derive_options(product)
+        matched = [
+            option
+            for option in options
+            if option.cutter_profile_id == profile.pk
+            and option.paper_stock_id == stock.pk
+        ]
+        assert len(matched) == 1
+        assert matched[0].paper_stock_key == stock.key
+        assert profile.name in matched[0].label
+        assert stock.name in matched[0].label
+        assert "in sheet" in matched[0].label
+        # Compatible with an explicit default pair from either orientation too.
+        product.default_cutter_profile_id = profile.pk
+        product.default_paper_stock_id = stock.pk
+        assert default_option(product) is not None
+
+        spec = resolve_product_job_spec(product, profile, stock, validate_fiery=False)
+        assert spec.geometry.cut_width == float(profile_dims[0])
+        assert spec.geometry.cut_height == float(profile_dims[1])
+        assert spec.media.paper_stock_key == stock.key
+
+
 def test_job_spec_resolution_across_option_archetypes(world):
     """Every option archetype resolves through the option path."""
     stock13d = world.stock13d
