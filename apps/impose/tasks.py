@@ -14,9 +14,11 @@ def impose_job_task(job_id: str, template_id: int | None = None) -> None:
 
     try:
         job = PrintJob.objects.select_related(
-            "imposition_template",
-            "imposition_template__cutter_program",
-            "cutter_program",
+            "imposition_template__cutter_profile__sheet_size",
+            "imposition_template__cutter_profile__cut_size",
+            "imposition_template__printer_profile__paper_stock",
+            "printer_profile",
+            "paper_stock",
         ).get(pk=job_id)
     except PrintJob.DoesNotExist:
         return
@@ -24,11 +26,19 @@ def impose_job_task(job_id: str, template_id: int | None = None) -> None:
     tmpl = job.imposition_template
     if template_id:
         try:
-            tmpl = ImpositionTemplate.objects.select_related("cutter_program").get(
-                pk=template_id
-            )
+            override = ImpositionTemplate.objects.select_related(
+                "cutter_profile__sheet_size",
+                "cutter_profile__cut_size",
+                "printer_profile__paper_stock",
+            ).get(pk=template_id)
         except ImpositionTemplate.DoesNotExist:
-            pass
+            override = None
+        if override is not None:
+            tmpl = override
+            if job.imposition_template_id != tmpl.pk:
+                job.imposition_template = tmpl
+                job.printer_profile = tmpl.printer_profile
+                job.save(update_fields=["imposition_template", "printer_profile"])
 
     if not tmpl:
         logger.warning("No imposition template for job %s", job_id)

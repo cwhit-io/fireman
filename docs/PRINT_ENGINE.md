@@ -20,9 +20,10 @@ joined by a pairing row (the template).
 
 - `name`, `width` (pt), `height` (pt); unique on `(width, height)`.
 - Helpers: `label` (`3.5 × 2 in`), `width_in`, `height_in`, `preview_box`.
-- **Stage 1 bridge:** `PrintSize.size` FK maps every existing `PrintSize` row to
-  a `Size` row. `PrintSize` remains the staff-facing catalogue (thumbnail,
-  Canva URL, category, published) and template UI for now.
+- **Stage 1 bridge (retired in Stage 2b):** `PrintSize.size` FK mapped every
+  existing `PrintSize` row to a `Size` row. `PrintSize` was the staff-facing
+  catalogue until Stage 2b moved its presentation metadata (thumbnail, Canva
+  URL, category, published, size_type) onto `Size` and dropped the old table.
 - Template scalar dimensions that had no `PrintSize` (notably template 26's
   6 × 9 in cut fallback) were captured as `Size` rows **without inventing a
   `PrintSize`**. Template 26's `cut_size` FK stays null.
@@ -304,6 +305,125 @@ authoritative at runtime:
   [--live-fiery]` is read-only and reports 17-template geometry parity, 30
   PaperStock/rate-sheet parity, preset/profile resolution state, and saved
   estimate stock resolution.
+
+### Stage 2b implementation map (legacy retirement + admin/UI consolidation)
+
+Stage 2b makes the pairing model the only runtime structure and retires the
+legacy tables/fields after a dev-1 data audit.
+
+**Admin/UI**
+
+- `ImpositionTemplate` admin is now a clean pairing screen: name, product
+  category, notes, `cutter_profile`, `printer_profile`, optional default
+  `paper_stock`, and publishing/mail-merge flags. No geometry, barcode, cutter
+  program, routing preset, or manual fallback fields remain on the template.
+  The live layout preview reads the selected `CutterProfile` (with its full
+  geometry, grid, barcode rect, and duplo code). Fast flows stay: `New cutter
+  profile` prefilled from the template, `Duplicate cutter profile` (duplicates
+  the paired profile and re-pairs it into the template on save), duplicate
+  template, and `Start from an existing template`.
+- `CutterProfile` admin keeps its live geometry preview, duplicate, pair into
+  template, and start-from-template/profile helpers. `CutterProgram` admin is
+  retired; `/admin/cutter/cutterprogram/...` redirects to the cutter profiles
+  changelist. API `/api/cutter/programs` is replaced by `/api/cutter/profiles`.
+- `PrinterProfile` admin stays as the print settings screen. `RoutingPreset`
+  admin is retired; `/admin/routing/routingpreset/...` redirects to printer
+  profiles. API adds `/api/routing/printer-profiles` (GET/POST) and
+  `/printer-profiles/options`; `/api/routing/presets` and `/presets/options`
+  remain hidden legacy aliases returning PrinterProfile data. Send API/UI takes
+  `printer_profile_id`.
+- `PrintSize` is retired and its presentation metadata (`thumbnail`,
+  `canva_template_url`, `category`, `is_published`, plus `size_type`) now lives
+  on `Size`. `/admin/impose/printsize/...` redirects to the unified `Size`
+  admin. The public `/templates/` page and PDF template downloads read
+  published cut/both `Size` rows; size presentation import/export uses the
+  `sizes` key and still accepts legacy `print_sizes` files. Resizing a `Size`
+  validates linked `CutterProfile` grids (and refuses invalid resizes).
+- Upload/detail/job APIs, job admin reroute, estimates, mail merge, template
+  JSON export/import, and MCP use the pairing model. Template JSON export is
+  version 2 and carries pairing references (`cutter_profile`,
+  `printer_profile`, `paper_stock`, `product_category`); import still accepts
+  legacy `cutter_program` / `routing_preset` keys (mapped to profiles by
+  name/duplo code), ignores legacy flat geometry, and preserves existing links
+  on overwrite when a reference is unresolved.
+
+**Data audit before dropping (dev-1)**
+
+- All 17 templates had a paired `CutterProfile`; 0 cutter/stock sheet-size
+  mismatches (template default stock and printer profile stock); every saved
+  canonical `Size` pairing validated via `resolve_job_spec`.
+- `Estimate` table on dev-1 had 0 saved estimates/lines; the audit/parity
+  command still verifies every historical estimate line `stock_key` resolves to
+  a `PaperStock`.
+- All 44 existing `PrintJob` rows had templates; all resolved a `JobSpec`
+  through `job_spec_from_job`. `PrintJob.printer_profile` carries intentional
+  per-job overrides (dev-1 had none that differed from the template).
+- All 17 templates imposed identically: `resolve_job_spec` geometry and
+  barcode/duplo values matched the legacy template scalar layout with 0 drift
+  before dropping. Golden layouts are committed in
+  `tests/golden/template_layouts.json` and checked by tests and
+  `manage.py print_engine_parity`; the frozen approved rate sheet is
+  `apps/estimates/rate_sheet_2026-11-04.json` (audit only).
+
+**Needs-review PrinterProfiles (explicitly handled, no invented links)**
+
+- `13x19 Text`: the legacy options (13x19, CoatedMatteOffset, 177_216 gsm) have
+  only a Fiery catalog candidate and no local matching `PaperStock`. It stays
+  `paper_stock=None`, `needs_review=True`, with no guessed pricing/paper link.
+  JobSpec supports a nullable paper stock: profile `fiery_options` still carry
+  media attributes, a warning is recorded, and a job can still use a valid
+  per-job `paper_stock` override. Follow-up is to add a real local 13x19 text
+  stock if purchasing wants to price it.
+- `Print to PDF (Debug)`: a debug queue profile (`printer_queue="PDF"`,
+  `hold=False`, `paper_stock=None`, `needs_review=True`). Nullable paper stock
+  and non-Hold queues are accepted; the Fiery API transport is Hold-only and
+  logs its existing warning when `hold=False`.
+- Templates `S13_6x9_4up_Half_Crease_Bleed` (26) and
+  `S13_5.5x8.5_Crease_A9_Wide` (28) have no paired `PrinterProfile` (they had
+  no legacy routing preset either). Their imposition works through
+  `CutterProfile`/`Size` — template 26's 6x9 cut is a `Size` row with no
+  invented `PrintSize` (unpublished in the catalogue). Sending those templates
+  is blocked until staff pair a `PrinterProfile` in admin.
+
+**Migrations**
+
+| App | Migration | What it does |
+|---|---|---|
+| `impose` | `0020_stage2b_presentation` | Adds presentation fields to `Size` and copies metadata from `PrintSize`; template-only sizes (e.g. 6x9) are marked unpublished with inferred `size_type`. |
+| `jobs` | `0012_stage2b_presentation` | Adds `PrintJob.printer_profile` and preserves intentional legacy per-job routing overrides. |
+| `impose` | `0021_drop_legacy_print_engine` | Removes template geometry/barcode/columns/print_barcode/cut_size/sheet_size/cutter_program/routing_preset fields and deletes `PrintSize`. |
+| `jobs` | `0013_drop_legacy_print_engine` | Removes `PrintJob.cutter_program` and `PrintJob.routing_preset`. |
+| `cutter` | `0004_drop_legacy_cutter_program` | Removes `CutterProfile.legacy_cutter_program` and deletes `CutterProgram`. |
+| `routing` | `0008_drop_legacy_routing_preset` | Removes `PrinterProfile.legacy_routing_preset` and deletes `RoutingPreset`. |
+
+**Runtime changes**
+
+- `apps/estimates/pricing.py` no longer contains `STOCKS`, `STOCKS_BY_KEY`, or
+  static point-to-size maps. Runtime pricing reads active `PaperStock` rows;
+  stock size tokens and labels are derived from point dimensions, and
+  `stock_size_for_sheet` uses that derivation.
+- `apps/impose/jobspec.py` reads geometry only from `CutterProfile` and print
+  settings only from `PrinterProfile` (template pairing or job override). Missing
+  cutter profiles raise `JobSpecError`; there is no legacy scalar or routing
+  preset fallback. `PrintSpec` snapshots no longer carry legacy preset fields.
+- Every send path (`send_job_task`, job resend view/API, mail merge gang-up and
+  address sends) resolves a `JobSpec`, persists it, and requires a paired
+  `PrinterProfile`; no legacy preset fallback remains.
+- Public templates page, public PDF template downloads, upload size cards, job
+  detail geometry, estimates stock checks, mail merge pickers, and MCP all use
+  unified `Size`/pairing data. MCP adds `fireman_list_printer_profiles`, takes
+  `printer_profile_id` on upload/send/upload-and-print, and keeps
+  `fireman_list_presets` as a deprecated alias.
+
+**Verification**
+
+- `manage.py print_engine_parity [--json] [--live-fiery]` verifies golden
+  geometry parity, approved rate-sheet pricing, template/cutter/stock sheet
+  matches, documented needs-review exceptions, estimate stock resolution, and
+  job JobSpec resolution.
+- `tests/golden/test_golden_fixtures.py` remains the synthetic preflight/PDF
+  harness; `apps/impose/tests/test_golden_layouts.py` checks all 17 golden
+  template layouts.
 
 ## Stage 2 cutover and retirement steps
 

@@ -145,8 +145,6 @@ class MailMergeJob(models.Model):
             return ""
         if tmpl.printer_profile_id and tmpl.printer_profile is not None:
             return tmpl.printer_profile.name
-        if tmpl.routing_preset_id and tmpl.routing_preset is not None:
-            return tmpl.routing_preset.name
         return ""
 
     @property

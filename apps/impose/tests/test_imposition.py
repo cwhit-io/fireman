@@ -6,6 +6,62 @@ from pypdf import PageObject, PdfWriter
 
 pytestmark = pytest.mark.django_db
 
+_TEMPLATE_SEQ = {"n": 0}
+
+
+def _make_template(
+    name,
+    *,
+    sheet_w=936,
+    sheet_h=1368,
+    cut_w=None,
+    cut_h=None,
+    columns=1,
+    rows=1,
+    bleed=0,
+    barcode_x=None,
+    barcode_y=None,
+    barcode_width=90.0,
+    barcode_height=25.2,
+    print_barcode=True,
+    duplo_code="",
+    **extra,
+):
+    """Create a paired ImpositionTemplate (geometry on its CutterProfile)."""
+    from decimal import Decimal
+
+    from apps.cutter.models import CutterProfile
+    from apps.impose.models import ImpositionTemplate, Size
+
+    sheet, _ = Size.objects.get_or_create(
+        width=Decimal(str(sheet_w)),
+        height=Decimal(str(sheet_h)),
+        defaults={"name": f"Impose Sheet {sheet_w}x{sheet_h}"},
+    )
+    cut = None
+    if cut_w is not None and cut_h is not None:
+        cut, _ = Size.objects.get_or_create(
+            width=Decimal(str(cut_w)),
+            height=Decimal(str(cut_h)),
+            defaults={"name": f"Impose Cut {cut_w}x{cut_h}"},
+        )
+    _TEMPLATE_SEQ["n"] += 1
+    profile = CutterProfile.objects.create(
+        name=f"{name} Cutter {_TEMPLATE_SEQ['n']}",
+        duplo_code=duplo_code,
+        sheet_size=sheet,
+        cut_size=cut,
+        bleed=Decimal(str(bleed)),
+        columns=columns,
+        rows=rows,
+        barcode_x=Decimal(str(barcode_x)) if barcode_x is not None else None,
+        barcode_y=Decimal(str(barcode_y)) if barcode_y is not None else None,
+        barcode_width=Decimal(str(barcode_width)),
+        barcode_height=Decimal(str(barcode_height)),
+        print_barcode=print_barcode,
+    )
+    return ImpositionTemplate.objects.create(name=name, cutter_profile=profile, **extra)
+
 
 def _make_minimal_pdf() -> bytes:
     return (
@@ -598,14 +654,8 @@ class TestImposeNup:
 
 class TestImpositionTemplateModel:
     def test_create_template(self):
-        from apps.impose.models import ImpositionTemplate
-
-        t = ImpositionTemplate.objects.create(
-            name="Test 2-Up",
-            sheet_width=1224,
-            sheet_height=792,
-            columns=2,
-            rows=1,
+        t = _make_template(
+            name="Test 2-Up", sheet_w=1224, sheet_h=792, columns=2, rows=1
         )
         assert str(t) == "Test 2-Up"
 
@@ -623,7 +673,6 @@ class TestImposeFromTemplateOptions:
 
         from pypdf import PdfReader
 
-        from apps.impose.models import ImpositionTemplate
         from apps.impose.services import impose_from_template
 
         # Create a 2-page PDF
@@ -636,12 +685,8 @@ class TestImposeFromTemplateOptions:
         w.write(buf)
         buf.seek(0)
 
-        tmpl = ImpositionTemplate.objects.create(
-            name="Step-repeat test",
-            sheet_width=2 * 288,
-            sheet_height=432,
-            columns=2,
-            rows=1,
+        tmpl = _make_template(
+            name="Step-repeat test", sheet_w=2 * 288, sheet_h=432, columns=2, rows=1
         )
         out = _io.BytesIO()
         impose_from_template(tmpl, buf, out, pages_are_unique=False)
@@ -731,20 +776,19 @@ class TestDoubleSidedNup:
         sheet for each source page (2 pages in → 2 sheets out)."""
         from pypdf import PdfReader
 
-        from apps.impose.models import ImpositionTemplate
         from apps.impose.services import impose_from_template
 
         pdf = self._make_two_page_pdf()
         inp = io.BytesIO(pdf)
         out = io.BytesIO()
 
-        tmpl = ImpositionTemplate.objects.create(
+        tmpl = _make_template(
             name="8up double-sided test",
-            sheet_width=936,  # 13"
-            sheet_height=1368,  # 19"
+            sheet_w=936,
+            sheet_h=1368,
             columns=4,
             rows=2,
-            bleed=9,  # 0.125"
+            bleed=9,
         )
         impose_from_template(
             tmpl, inp, out, pages_are_unique=True, is_double_sided=True
@@ -758,14 +802,13 @@ class TestDoubleSidedNup:
         single-sided truncates to 1 sheet."""
         from pypdf import PdfReader
 
-        from apps.impose.models import ImpositionTemplate
         from apps.impose.services import impose_from_template
 
         pdf = self._make_two_page_pdf()
-        tmpl = ImpositionTemplate.objects.create(
+        tmpl = _make_template(
             name="Step-repeat override test",
-            sheet_width=576,
-            sheet_height=864,
+            sheet_w=576,
+            sheet_h=864,
             columns=2,
             rows=2,
         )
@@ -797,7 +840,6 @@ class TestDoubleSidedNup:
         sequentially across output sheets using the template's dimensions."""
         from pypdf import PageObject, PdfReader, PdfWriter
 
-        from apps.impose.models import ImpositionTemplate
         from apps.impose.services import impose_from_template
 
         # 3 unique business-card-sized pages
@@ -809,13 +851,13 @@ class TestDoubleSidedNup:
         buf.seek(0)
 
         # 3×7 = 21-up template (standard business card layout dimensions)
-        tmpl = ImpositionTemplate.objects.create(
+        tmpl = _make_template(
             name="Business card n-up test",
-            sheet_width=900,  # 12.5"
-            sheet_height=1368,  # 19"
-            cut_width=252,  # 3.5"
-            cut_height=144,  # 2"
-            bleed=9,  # 0.125"
+            sheet_w=900,
+            sheet_h=1368,
+            cut_w=252,
+            cut_h=144,
+            bleed=9,
             columns=3,
             rows=7,
         )
@@ -832,20 +874,19 @@ class TestDoubleSidedNup:
         sheet (margins > 0) and the correct number of output pages produced."""
         from pypdf import PdfReader
 
-        from apps.impose.models import ImpositionTemplate
         from apps.impose.services import impose_from_template
 
         # 2-up 4×6 on a 13×10 sheet — grid fits (2×4.25" = 8.5" < 13")
         pdf = _make_pdf_with_mediabox(288.0, 432.0)
         inp = io.BytesIO(pdf)
         out = io.BytesIO()
-        tmpl = ImpositionTemplate.objects.create(
+        tmpl = _make_template(
             name="Cut-size margin test",
-            sheet_width=936,  # 13"
-            sheet_height=720,  # 10"
-            cut_width=288,  # 4"
-            cut_height=432,  # 6"
-            bleed=9,  # 0.125"
+            sheet_w=936,
+            sheet_h=720,
+            cut_w=288,
+            cut_h=432,
+            bleed=9,
             columns=2,
             rows=1,
         )
@@ -862,30 +903,35 @@ class TestBarcodeOverlay:
         should be larger than without a barcode (overlay content was added)."""
         from pypdf import PdfReader
 
-        from apps.impose.models import ImpositionTemplate
         from apps.impose.services import impose_from_template
 
         pdf = _make_pdf_with_mediabox(288.0, 432.0)
 
-        tmpl = ImpositionTemplate.objects.create(
+        tmpl = _make_template(
             name="Barcode test",
-            sheet_width=936,
-            sheet_height=1368,
+            sheet_w=936,
+            sheet_h=1368,
             columns=2,
             rows=4,
             barcode_x=18.0,
             barcode_y=18.0,
             barcode_width=90.0,
             barcode_height=25.2,
+            duplo_code="1",
         )
+        profile = tmpl.cutter_profile
+        profile.print_barcode = False
+        profile.save(update_fields=["print_barcode"])
 
-        # Without barcode
+        # Without barcode overlay
         out_no_bc = io.BytesIO()
         impose_from_template(tmpl, io.BytesIO(pdf), out_no_bc)
 
-        # With barcode — use a numeric value so the TIF file can be resolved
+        # With barcode overlay enabled on the paired cutter profile
+        profile.print_barcode = True
+        profile.save(update_fields=["print_barcode"])
         out_bc = io.BytesIO()
-        impose_from_template(tmpl, io.BytesIO(pdf), out_bc, barcode_value="1")
+        impose_from_template(tmpl, io.BytesIO(pdf), out_bc)
 
         # Both produce 1 sheet
         assert len(PdfReader(io.BytesIO(out_no_bc.getvalue())).pages) == 1
@@ -898,16 +944,11 @@ class TestBarcodeOverlay:
         """When the template has no barcode_x/barcode_y, barcode_value is ignored."""
         from pypdf import PdfReader
 
-        from apps.impose.models import ImpositionTemplate
         from apps.impose.services import impose_from_template
 
         pdf = _make_pdf_with_mediabox(288.0, 432.0)
-        tmpl = ImpositionTemplate.objects.create(
-            name="No barcode coords test",
-            sheet_width=576,
-            sheet_height=432,
-            columns=2,
-            rows=1,
+        tmpl = _make_template(
+            name="No barcode coords test", sheet_w=576, sheet_h=432, columns=2, rows=1
         )
         out = io.BytesIO()
         impose_from_template(tmpl, io.BytesIO(pdf), out, barcode_value="IGNORED")
@@ -922,17 +963,11 @@ class TestCutMarks:
         """cut_marks=True should produce a larger output PDF than cut_marks=False."""
         from pypdf import PdfReader
 
-        from apps.impose.models import ImpositionTemplate
         from apps.impose.services import impose_from_template
 
         pdf = _make_pdf_with_mediabox(288.0, 432.0)
-        tmpl = ImpositionTemplate.objects.create(
-            name="Cut marks test",
-            sheet_width=936,
-            sheet_height=1368,
-            columns=2,
-            rows=4,
-            bleed=9,
+        tmpl = _make_template(
+            name="Cut marks test", sheet_w=936, sheet_h=1368, columns=2, rows=4, bleed=9
         )
 
         out_no_marks = io.BytesIO()
@@ -952,7 +987,6 @@ class TestCutMarks:
         sheet evenly by columns/rows when the grid overflowed, which could flip
         the cell orientation and produce cut marks at wrong dimensions.
         """
-        from apps.impose.models import ImpositionTemplate
         from apps.impose.services import get_template_effective_margins
 
         PT = 72.0  # points per inch
@@ -960,12 +994,12 @@ class TestCutMarks:
         # 4×5.5" cards, 2 cols × 4 rows on a 13×19" sheet.
         # Grid height = 4 × 5.5" = 22" > 19" — overflows.
         # Fallback used to produce 4.75"-tall cells (landscape); correct is 5.5" (portrait).
-        tmpl = ImpositionTemplate(
+        tmpl = _make_template(
             name="Overflow cut marks test",
-            sheet_width=13 * PT,
-            sheet_height=19 * PT,
-            cut_width=4.25 * PT,
-            cut_height=5.5 * PT,
+            sheet_w=13 * PT,
+            sheet_h=19 * PT,
+            cut_w=4.25 * PT,
+            cut_h=5.5 * PT,
             bleed=0.125 * PT,
             columns=2,
             rows=4,
@@ -1035,7 +1069,6 @@ class TestFormXObjectOptimization:
         """A multi-sheet job embeds the barcode Image XObject once, not per sheet."""
         from pypdf import PdfReader
 
-        from apps.impose.models import ImpositionTemplate
         from apps.impose.services import impose_from_template
 
         buf = io.BytesIO()
@@ -1044,10 +1077,10 @@ class TestFormXObjectOptimization:
             w.add_page(PageObject.create_blank_page(width=288, height=432))
         w.write(buf)
 
-        tmpl = ImpositionTemplate.objects.create(
+        tmpl = _make_template(
             name="Shared barcode test",
-            sheet_width=936,
-            sheet_height=1368,
+            sheet_w=936,
+            sheet_h=1368,
             columns=2,
             rows=2,
             barcode_x=18,
@@ -1055,6 +1088,7 @@ class TestFormXObjectOptimization:
             barcode_width=90,
             barcode_height=25.2,
             print_barcode=True,
+            duplo_code="1",
         )
         out = io.BytesIO()
         impose_from_template(

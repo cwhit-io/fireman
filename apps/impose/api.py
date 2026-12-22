@@ -5,7 +5,10 @@ from django.shortcuts import get_object_or_404
 from ninja import Router, Schema
 from ninja.errors import HttpError
 
-from .serialization import format_validation_error
+from .serialization import (
+    _resolve_reference,
+    format_validation_error,
+)
 
 router = Router(tags=["impose"])
 
@@ -15,33 +18,65 @@ FitMode = Literal["cover", "center"]
 
 
 class TemplateOut(Schema):
-    """Imposition template details returned by the API."""
+    """Imposition template pairing details returned by the API."""
 
     id: int
     name: str
-    sheet_width: float
-    sheet_height: float
-    columns: int
-    rows: int
-
-    class Config:
-        from_attributes = True
+    product_category: str | None = None
+    cutter_profile: str | None = None
+    printer_profile: str | None = None
+    paper_stock: str | None = None
+    sheet_width: float | None = None
+    sheet_height: float | None = None
+    cut_width: float | None = None
+    cut_height: float | None = None
+    columns: int = 1
+    rows: int = 1
+    duplo_code: str = ""
+    notes: str = ""
+    allow_mailmerge: bool = False
+    is_published: bool = True
 
 
 class TemplateIn(Schema):
-    """Fields required to create a new imposition template."""
+    """Fields accepted when creating a new imposition template."""
 
     name: str
-    sheet_width: float
-    sheet_height: float
-    cut_width: float | None = None
-    cut_height: float | None = None
-    bleed: float = 0.0
-    columns: int = 1
-    rows: int = 1
-    barcode_x: float | None = None
-    barcode_y: float | None = None
+    product_category: str | None = None
+    cutter_profile: str | None = None
+    printer_profile: str | None = None
+    paper_stock: str | None = None
     notes: str = ""
+    allow_mailmerge: bool = False
+    is_published: bool = True
+
+
+def _template_out(template) -> dict:
+    profile = template.cutter_profile if template.cutter_profile_id else None
+    sheet = profile.sheet_size if profile and profile.sheet_size_id else None
+    cut = profile.cut_size if profile and profile.cut_size_id else None
+    return {
+        "id": template.pk,
+        "name": template.name,
+        "product_category": template.product_category.name
+        if template.product_category_id
+        else None,
+        "cutter_profile": profile.name if profile else None,
+        "printer_profile": template.printer_profile.name
+        if template.printer_profile_id
+        else None,
+        "paper_stock": template.paper_stock.key if template.paper_stock_id else None,
+        "sheet_width": float(sheet.width) if sheet else None,
+        "sheet_height": float(sheet.height) if sheet else None,
+        "cut_width": float(cut.width) if cut else None,
+        "cut_height": float(cut.height) if cut else None,
+        "columns": int(profile.columns) if profile else 1,
+        "rows": int(profile.rows) if profile else 1,
+        "duplo_code": str(profile.duplo_code or "") if profile else "",
+        "notes": template.notes,
+        "allow_mailmerge": template.allow_mailmerge,
+        "is_published": template.is_published,
+    }
 
 
 @router.get(
@@ -51,7 +86,14 @@ def list_templates(request):
     """Return all available imposition templates."""
     from apps.impose.models import ImpositionTemplate
 
-    return list(ImpositionTemplate.objects.all())
+    templates = ImpositionTemplate.objects.select_related(
+        "product_category",
+        "cutter_profile__sheet_size",
+        "cutter_profile__cut_size",
+        "printer_profile",
+        "paper_stock",
+    ).order_by("name")
+    return [_template_out(t) for t in templates]
 
 
 @router.get(
@@ -63,23 +105,62 @@ def get_template(request, template_id: int):
     """Return details for the imposition template identified by *template_id*."""
     from apps.impose.models import ImpositionTemplate
 
-    return get_object_or_404(ImpositionTemplate, pk=template_id)
+    template = get_object_or_404(
+        ImpositionTemplate.objects.select_related(
+            "product_category",
+            "cutter_profile__sheet_size",
+            "cutter_profile__cut_size",
+            "printer_profile",
+            "paper_stock",
+        ),
+        pk=template_id,
+    )
+    return _template_out(template)
 
 
 @router.post(
     "/templates", response=TemplateOut, summary="Create an imposition template"
 )
 def create_template(request, data: TemplateIn):
-    """Create and persist a new imposition template after model validation."""
-    from apps.impose.models import ImpositionTemplate
+    """Create and persist a new imposition template pairing after validation."""
+    from apps.cutter.models import CutterProfile
+    from apps.estimates.models import PaperStock
+    from apps.impose.models import ImpositionTemplate, ProductCategory
+    from apps.routing.models import PrinterProfile
 
-    template = ImpositionTemplate(**data.dict())
+    fields = {
+        "name": data.name,
+        "notes": data.notes,
+        "allow_mailmerge": data.allow_mailmerge,
+        "is_published": data.is_published,
+    }
+    for source, model, field_name, aliases in (
+        (data.product_category, ProductCategory, "product_category_id", ()),
+        (data.cutter_profile, CutterProfile, "cutter_profile_id", ("duplo_code",)),
+        (data.printer_profile, PrinterProfile, "printer_profile_id", ()),
+        (data.paper_stock, PaperStock, "paper_stock_id", ("key",)),
+    ):
+        if source is None:
+            continue
+        obj = _resolve_reference(model, source, aliases=aliases)
+        if obj is None:
+            raise HttpError(400, f"Unknown {source!r} reference for {field_name}.")
+        fields[field_name] = obj.pk
+
+    template = ImpositionTemplate(**fields)
     try:
         template.full_clean()
     except ValidationError as exc:
         raise HttpError(400, format_validation_error(exc)) from None
     template.save()
-    return template
+    template = ImpositionTemplate.objects.select_related(
+        "product_category",
+        "cutter_profile__sheet_size",
+        "cutter_profile__cut_size",
+        "printer_profile",
+        "paper_stock",
+    ).get(pk=template.pk)
+    return _template_out(template)
 
 
 @router.post("/{job_id}/impose", summary="Queue imposition for a job")
@@ -115,18 +196,15 @@ def impose_job(
         if template_id:
             template = (
                 ImpositionTemplate.objects.select_related(
-                    "cutter_program", "routing_preset"
+                    "cutter_profile", "printer_profile"
                 )
                 .filter(pk=template_id)
                 .first()
             )
             if template is not None:
                 job.imposition_template = template
-                job.cutter_program = template.cutter_program
-                job.routing_preset = template.routing_preset
-                fields.extend(
-                    ["imposition_template", "cutter_program", "routing_preset"]
-                )
+                job.printer_profile = template.printer_profile
+                fields.extend(["imposition_template", "printer_profile"])
         if fields:
             fields.append("updated_at")
             job.save(update_fields=fields)

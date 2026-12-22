@@ -1,27 +1,26 @@
 import pytest
 
+from apps.estimates.models import PaperStock
+from apps.routing.models import PrinterProfile
+
 pytestmark = pytest.mark.django_db
 
 
-class TestRoutingPresetModel:
-    def test_create_preset(self):
-        from apps.routing.models import RoutingPreset
-
-        p = RoutingPreset.objects.create(name="Coated Stock", printer_queue="fiery_q1")
+class TestPrinterProfileModel:
+    def test_create_profile(self):
+        p = PrinterProfile.objects.create(name="Coated Stock", printer_queue="fiery_q1")
         assert str(p) == "Coated Stock"
+        assert p.paper_stock_id is None
 
 
 class TestBuildLprCommand:
     def test_basic_command(self):
-        from apps.routing.models import RoutingPreset
         from apps.routing.services import _build_lpr_command
 
-        preset = RoutingPreset(
-            name="Test",
-            printer_queue="test_q",
-            copies=2,
+        profile = PrinterProfile(
+            name="Test", printer_queue="test_q", copies=2, fiery_options={}
         )
-        cmd = _build_lpr_command(preset, "/tmp/test.pdf")
+        cmd = _build_lpr_command(profile, "/tmp/test.pdf")
         assert "lpr" in cmd
         assert "-P" in cmd
         assert "test_q" in cmd
@@ -29,93 +28,79 @@ class TestBuildLprCommand:
 
     def test_no_scaling(self):
         """Both generic CUPS and Fiery-native scale options must be disabled."""
-        from apps.routing.models import RoutingPreset
         from apps.routing.services import _build_lpr_command
 
-        preset = RoutingPreset(
-            name="Scale Test",
-            printer_queue="q",
-            copies=1,
+        profile = PrinterProfile(
+            name="Scale Test", printer_queue="q", copies=1, fiery_options={}
         )
-        cmd_str = " ".join(_build_lpr_command(preset, "/tmp/x.pdf"))
+        cmd_str = " ".join(_build_lpr_command(profile, "/tmp/x.pdf"))
         assert "fit-to-page=false" in cmd_str
         assert "EFScaleToFit=OFF" in cmd_str
 
     def test_duplex_long_edge(self):
-        from apps.routing.models import RoutingPreset
         from apps.routing.services import _build_lpr_command
 
-        preset = RoutingPreset(
+        profile = PrinterProfile(
             name="Duplex Test",
             printer_queue="q",
             copies=1,
             fiery_options={"EFDuplex": "TopTop"},
         )
-        cmd = _build_lpr_command(preset, "/tmp/x.pdf")
+        cmd = _build_lpr_command(profile, "/tmp/x.pdf")
         assert "EFDuplex=TopTop" in " ".join(cmd)
 
     def test_duplex_override_fiery_options_uses_efduplex(self):
-        """Duplex override must use EFDuplex for presets that use fiery_options."""
-        from apps.routing.models import RoutingPreset
         from apps.routing.services import _build_lpr_command
 
-        preset = RoutingPreset(
+        profile = PrinterProfile(
             name="Fiery Duplex",
             printer_queue="q",
             copies=1,
             fiery_options={"EFMediaType": "Coated"},
         )
         cmd_str = " ".join(
-            _build_lpr_command(preset, "/tmp/x.pdf", duplex_override="duplex_long")
+            _build_lpr_command(profile, "/tmp/x.pdf", duplex_override="duplex_long")
         )
         assert "EFDuplex=TopTop" in cmd_str
         assert "sides=" not in cmd_str
 
     def test_duplex_override_simplex_fiery_options(self):
-        """Simplex override must send EFDuplex=False for Fiery presets."""
-        from apps.routing.models import RoutingPreset
         from apps.routing.services import _build_lpr_command
 
-        preset = RoutingPreset(
+        profile = PrinterProfile(
             name="Fiery Simplex",
             printer_queue="q",
             copies=1,
             fiery_options={"EFDuplex": "TopTop"},
         )
         cmd_str = " ".join(
-            _build_lpr_command(preset, "/tmp/x.pdf", duplex_override="simplex")
+            _build_lpr_command(profile, "/tmp/x.pdf", duplex_override="simplex")
         )
         assert "EFDuplex=False" in cmd_str
         assert "sides=" not in cmd_str
 
-    def test_duplex_override_legacy_uses_sides(self):
-        """Duplex override must use sides= for legacy presets (no fiery_options)."""
-        from apps.routing.models import RoutingPreset
+    def test_duplex_override_plain_cups_uses_sides(self):
         from apps.routing.services import _build_lpr_command
 
-        preset = RoutingPreset(
-            name="Legacy Duplex",
-            printer_queue="q",
-            copies=1,
-            fiery_options={},
+        profile = PrinterProfile(
+            name="Legacy Duplex", printer_queue="q", copies=1, fiery_options={}
         )
         cmd_str = " ".join(
-            _build_lpr_command(preset, "/tmp/x.pdf", duplex_override="duplex_long")
+            _build_lpr_command(profile, "/tmp/x.pdf", duplex_override="duplex_long")
         )
         assert "sides=two-sided-long-edge" in cmd_str
         assert "EFDuplex=" not in cmd_str
 
     def test_grayscale(self):
-        from apps.routing.models import RoutingPreset
         from apps.routing.services import _build_lpr_command
 
-        preset = RoutingPreset(
+        profile = PrinterProfile(
             name="Gray Test",
             printer_queue="q",
             copies=1,
             fiery_options={"EFColorMode": "Grayscale"},
         )
-        cmd = _build_lpr_command(preset, "/tmp/x.pdf")
+        cmd = _build_lpr_command(profile, "/tmp/x.pdf")
         assert "EFColorMode=Grayscale" in " ".join(cmd)
 
 
@@ -124,44 +109,64 @@ class TestRoutingSendApi:
         response = client.post("/api/routing/00000000-0000-0000-0000-000000000001/send")
         assert response.status_code == 401
 
-    def test_send_sets_routing_preset_before_queue(
+    def test_send_sets_printer_profile_before_queue(
         self, client, api_auth_headers, monkeypatch
     ):
         from apps.jobs.models import PrintJob
-        from apps.routing.models import RoutingPreset
 
         queued = []
         monkeypatch.setattr(
             "apps.routing.tasks.send_job_task.delay",
             lambda job_id: queued.append(job_id),
         )
-        preset = RoutingPreset.objects.create(
-            name="Send Preset", printer_queue="fiery_hold"
+        profile = PrinterProfile.objects.create(
+            name="Send Profile", printer_queue="fiery_hold"
         )
-        job = PrintJob.objects.create(name="send.pdf")
-        assert job.routing_preset_id is None
+        job = PrintJob.objects.create(name="send.pdf", job_spec={"geometry": {"x": 1}})
+        assert job.printer_profile_id is None
 
         response = client.post(
-            f"/api/routing/{job.pk}/send?routing_preset_id={preset.pk}",
+            f"/api/routing/{job.pk}/send?printer_profile_id={profile.pk}",
             **api_auth_headers,
         )
         assert response.status_code == 200
         body = response.json()
         assert body["queued"] is True
-        assert body["routing_preset_id"] == preset.pk
+        assert body["printer_profile_id"] == profile.pk
         job.refresh_from_db()
-        assert job.routing_preset_id == preset.pk
+        assert job.printer_profile_id == profile.pk
+        assert job.job_spec == {}
+        assert queued == [str(job.pk)]
+
+    def test_send_profile_override_refreshes_jobspec_snapshot(
+        self, client, api_auth_headers, monkeypatch
+    ):
+        from apps.jobs.models import PrintJob
+
+        queued = []
+        monkeypatch.setattr(
+            "apps.routing.tasks.send_job_task.delay",
+            lambda job_id: queued.append(job_id),
+        )
+        profile = PrinterProfile.objects.create(name="Override Profile")
+        job = PrintJob.objects.create(name="override.pdf")
+        response = client.post(
+            f"/api/routing/{job.pk}/send?printer_profile_id={profile.pk}",
+            **api_auth_headers,
+        )
+        assert response.status_code == 200
         assert queued == [str(job.pk)]
 
 
-class TestRoutingPresetApi:
-    def test_create_preset_with_fiery_options(self, client, api_auth_headers):
-        from apps.routing.models import RoutingPreset
-
+class TestPrinterProfileApi:
+    def test_create_profile_with_paper_stock_key(self, client, api_auth_headers):
         payload = {
             "name": "13x19 Text API",
+            "paper_stock_key": "13x19-60-omnilux",
             "printer_queue": "fiery_hold",
             "copies": 2,
+            "duplex": "duplex_long",
+            "color_mode": "bw",
             "fiery_options": {
                 "EFMediaType": "CoatedMatteOffset",
                 "InputSlot": "Tray3",
@@ -170,7 +175,7 @@ class TestRoutingPresetApi:
             "active": True,
         }
         response = client.post(
-            "/api/routing/presets",
+            "/api/routing/printer-profiles",
             payload,
             content_type="application/json",
             **api_auth_headers,
@@ -179,37 +184,72 @@ class TestRoutingPresetApi:
         body = response.json()
         assert body["fiery_options"] == payload["fiery_options"]
         assert body["copies"] == 2
-        assert body["active"] is True
-        for dead_field in ("duplex", "color_mode", "media_type", "media_size", "tray"):
-            assert dead_field not in body
-        preset = RoutingPreset.objects.get(pk=body["id"])
-        assert preset.fiery_options == payload["fiery_options"]
+        assert body["duplex"] == "duplex_long"
+        assert body["color_mode"] == "bw"
+        assert body["paper_stock_key"] == "13x19-60-omnilux"
+        profile = PrinterProfile.objects.get(pk=body["id"])
+        assert profile.paper_stock.key == "13x19-60-omnilux"
 
-    def test_list_presets_returns_fiery_options(self, client, api_auth_headers):
-        from apps.routing.models import RoutingPreset
+    def test_create_profile_without_stock_allows_debug_profile(
+        self, client, api_auth_headers
+    ):
+        response = client.post(
+            "/api/routing/printer-profiles",
+            {
+                "name": "Debug Queue API",
+                "printer_queue": "PDF",
+                "hold": False,
+                "needs_review": True,
+            },
+            content_type="application/json",
+            **api_auth_headers,
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["paper_stock_key"] is None
+        assert body["hold"] is False
+        assert body["needs_review"] is True
 
-        RoutingPreset.objects.create(
-            name="Listed Preset",
+    def test_create_profile_rejects_unknown_stock(self, client, api_auth_headers):
+        response = client.post(
+            "/api/routing/printer-profiles",
+            {"name": "Bad Stock", "paper_stock_key": "nope"},
+            content_type="application/json",
+            **api_auth_headers,
+        )
+        assert response.status_code == 400
+
+    def test_list_profiles_and_legacy_presets_alias(self, client, api_auth_headers):
+        stock = PaperStock.objects.get(key="13x19-60-omnilux")
+        PrinterProfile.objects.create(
+            name="Listed Profile",
             printer_queue="fiery_hold",
             copies=3,
+            paper_stock=stock,
             fiery_options={"EFDuplex": "TopTop", "InputSlot": "Tray1"},
             extra_lpr_options="sides=two-sided-long-edge",
         )
-        response = client.get("/api/routing/presets", **api_auth_headers)
+        response = client.get("/api/routing/printer-profiles", **api_auth_headers)
         assert response.status_code == 200
         body = next(
-            preset for preset in response.json() if preset["name"] == "Listed Preset"
+            profile
+            for profile in response.json()
+            if profile["name"] == "Listed Profile"
         )
         assert body["fiery_options"] == {
             "EFDuplex": "TopTop",
             "InputSlot": "Tray1",
         }
         assert body["extra_lpr_options"] == "sides=two-sided-long-edge"
-        assert "duplex" not in body
-        assert "color_mode" not in body
+        assert body["paper_stock_key"] == "13x19-60-omnilux"
+        alias = client.get("/api/routing/presets", **api_auth_headers)
+        assert alias.status_code == 200
+        assert any(p["name"] == "Listed Profile" for p in alias.json())
 
-    def test_preset_options_metadata(self, client, api_auth_headers):
-        response = client.get("/api/routing/presets/options", **api_auth_headers)
+    def test_options_metadata(self, client, api_auth_headers):
+        response = client.get(
+            "/api/routing/printer-profiles/options", **api_auth_headers
+        )
         assert response.status_code == 200
         body = response.json()
         sections = {section["title"]: section for section in body["sections"]}
@@ -220,60 +260,43 @@ class TestRoutingPresetApi:
             choice["value"] == "Plain" for choice in options["EFMediaType"]["choices"]
         )
         assert any("Hold" in note for note in body["notes"])
+        alias = client.get("/api/routing/presets/options", **api_auth_headers)
+        assert alias.status_code == 200
 
 
-class TestRoutingPresetAdminAndDuplicate:
-    def test_duplicate_preset_copies_used_fields(self, client):
-        from apps.routing.models import RoutingPreset
-
-        preset = RoutingPreset.objects.create(
+class TestPrinterProfileDuplicateView:
+    def test_duplicate_copies_fields(self, client, django_user_model):
+        staff = django_user_model.objects.create_superuser(
+            "dup-admin", "dup-admin@example.com", "pw-test-123"
+        )
+        client.force_login(staff)
+        stock = PaperStock.objects.get(key="13x19-60-omnilux")
+        source = PrinterProfile.objects.create(
             name="Duplicate Me",
             printer_queue="fiery_hold",
             copies=3,
+            paper_stock=stock,
+            duplex="duplex_long",
+            color_mode="bw",
+            finishing="trim",
             fiery_options={"EFMediaType": "Plain", "InputSlot": "Tray2"},
             extra_lpr_options="sides=two-sided-long-edge",
+            fiery_preset_id="42",
             active=False,
+            notes="source notes",
         )
-        response = client.post(f"/presets/{preset.pk}/duplicate/")
+        response = client.post(f"/presets/{source.pk}/duplicate/")
         assert response.status_code == 302
-        copy = RoutingPreset.objects.get(name="Duplicate Me (copy)")
-        assert copy.printer_queue == preset.printer_queue
+        copy = PrinterProfile.objects.get(name="Duplicate Me (copy)")
+        assert copy.paper_stock_id == stock.pk
+        assert copy.printer_queue == source.printer_queue
         assert copy.copies == 3
-        assert copy.fiery_options == preset.fiery_options
-        assert copy.fiery_options is not preset.fiery_options
-        assert copy.extra_lpr_options == preset.extra_lpr_options
+        assert copy.duplex == "duplex_long"
+        assert copy.color_mode == "bw"
+        assert copy.finishing == "trim"
+        assert copy.fiery_options == source.fiery_options
+        assert copy.fiery_options is not source.fiery_options
+        assert copy.extra_lpr_options == source.extra_lpr_options
+        assert copy.fiery_preset_id == "42"
         assert copy.active is False
-
-    def test_import_export_omits_dead_fields(self):
-        from apps.routing.admin import RoutingPresetAdmin
-        from apps.routing.models import RoutingPreset
-
-        preset = RoutingPreset.objects.create(
-            name="Export Me", fiery_options={"EFMediaType": "Plain"}
-        )
-        exported = RoutingPresetAdmin.obj_to_dict(None, preset)
-        assert set(exported) == {
-            "name",
-            "printer_queue",
-            "copies",
-            "fiery_options",
-            "extra_lpr_options",
-            "active",
-        }
-        action, message = RoutingPresetAdmin.dict_to_obj(
-            None,
-            {
-                "name": "Imported Preset",
-                "duplex": "duplex_long",
-                "color_mode": "grayscale",
-                "media_type": "Coated",
-                "media_size": "13x19",
-                "tray": "Tray4",
-                "fiery_options": {"EFDuplex": "TopTop"},
-            },
-            False,
-        )
-        assert action == "created"
-        assert message is None
-        imported = RoutingPreset.objects.get(name="Imported Preset")
-        assert imported.fiery_options == {"EFDuplex": "TopTop"}
+        assert copy.notes == "source notes"

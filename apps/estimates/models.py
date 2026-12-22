@@ -54,8 +54,8 @@ class Estimate(models.Model):
 class PaperStock(models.Model):
     """Single paper identity: local pricing plus read-only Fiery catalog attrs.
 
-    ``key`` keeps the stable stock keys from ``apps.estimates.pricing.STOCKS``
-    so saved estimate lines keep resolving. Pricing fields are local data and
+    ``key`` keeps the stable stock keys used by saved estimate lines so they
+    keep resolving after the legacy hardcoded list was retired. Pricing fields are local data and
     are never overwritten by the Fiery paper catalog sync.
     """
 

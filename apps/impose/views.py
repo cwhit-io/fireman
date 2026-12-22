@@ -6,7 +6,7 @@ from django.shortcuts import get_object_or_404, render
 from reportlab.lib.colors import HexColor, white
 from reportlab.pdfgen import canvas as rl_canvas
 
-from .models import ImpositionTemplate, PrintSize
+from .models import Size
 from .serialization import (
     EXPORT_VERSION as _SERIALIZATION_EXPORT_VERSION,
 )
@@ -38,8 +38,8 @@ def _category_icon(name):
 def print_templates(request):
     """Public page listing all cut sizes grouped by category."""
     sizes_qs = (
-        PrintSize.objects.filter(
-            size_type__in=[PrintSize.SizeType.CUT, PrintSize.SizeType.BOTH],
+        Size.objects.filter(
+            size_type__in=[Size.SizeType.CUT, Size.SizeType.BOTH],
             is_published=True,
         )
         .select_related("category")
@@ -79,7 +79,7 @@ def print_size_template_pdf(request, pk, orientation):
     if orientation not in ("portrait", "landscape"):
         raise Http404
 
-    size = get_object_or_404(PrintSize, pk=pk)
+    size = get_object_or_404(Size, pk=pk)
 
     cut_w = float(size.width)
     cut_h = float(size.height)
@@ -156,7 +156,7 @@ def print_size_template_pdf(request, pk, orientation):
 # ── JSON export / import helpers (backwards-compatible wrappers) ─────────────
 
 
-def _template_to_dict(tmpl: ImpositionTemplate) -> dict:
+def _template_to_dict(tmpl) -> dict:
     """Serialise one template to a plain dict (dimensions in inches)."""
     return template_to_dict(tmpl)
 

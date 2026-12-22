@@ -14,5 +14,5 @@ urlpatterns = [
         RedirectView.as_view(url="/", permanent=False),
         name="delete",
     ),
-    path("<int:pk>/barcode.png", views.ProgramBarcodeView.as_view(), name="barcode"),
+    path("<int:pk>/barcode.png", views.ProfileBarcodeView.as_view(), name="barcode"),
 ]

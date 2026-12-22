@@ -26,26 +26,27 @@ def _copy_field(value):
 
 
 def _reprocess_and_reroute(modeladmin, request, queryset):
-    """Bulk-change routing preset, reset to PENDING, and re-queue jobs."""
+    """Bulk-change printer profile override, reset to PENDING, and re-queue jobs."""
     from apps.jobs.tasks import process_job_task
-    from apps.routing.models import RoutingPreset
+    from apps.routing.models import PrinterProfile
 
     if "apply" in request.POST:
-        preset_id = request.POST.get("routing_preset")
+        profile_id = request.POST.get("printer_profile")
         try:
-            preset = RoutingPreset.objects.get(pk=preset_id)
-        except RoutingPreset.DoesNotExist:
+            profile = PrinterProfile.objects.get(pk=profile_id)
+        except PrinterProfile.DoesNotExist:
             modeladmin.message_user(
-                request, "Invalid routing preset selected.", level="error"
+                request, "Invalid printer profile selected.", level="error"
             )
             return None
 
         count = 0
         errors = 0
         for job in queryset:
-            job.routing_preset = preset
+            job.printer_profile = profile
+            job.job_spec = {}
             job.status = PrintJob.Status.PENDING
-            job.save(update_fields=["routing_preset", "status"])
+            job.save(update_fields=["printer_profile", "job_spec", "status"])
             try:
                 process_job_task.delay(str(job.pk))
                 count += 1
@@ -54,7 +55,7 @@ def _reprocess_and_reroute(modeladmin, request, queryset):
         if count:
             modeladmin.message_user(
                 request,
-                f'Reprocessing {count} job(s) with preset "{preset.name}".',
+                f'Reprocessing {count} job(s) with profile "{profile.name}".',
             )
         if errors:
             modeladmin.message_user(
@@ -64,13 +65,13 @@ def _reprocess_and_reroute(modeladmin, request, queryset):
             )
         return None
 
-    presets = RoutingPreset.objects.filter(active=True).order_by("name")
+    profiles = PrinterProfile.objects.filter(active=True).order_by("name")
     return render(
         request,
         "admin/jobs/printjob/reroute_action.html",
         {
             "queryset": queryset,
-            "presets": presets,
+            "profiles": profiles,
             "opts": modeladmin.model._meta,
             "action_checkbox_name": admin.helpers.ACTION_CHECKBOX_NAME,
         },

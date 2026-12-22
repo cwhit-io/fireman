@@ -1,13 +1,12 @@
 import io
-import logging
 from decimal import Decimal
 
 import pytest
 from django.urls import reverse
 from pypdf import PageObject, PdfReader, PdfWriter
 
-from apps.cutter.models import CutterProfile, CutterProgram
-from apps.impose.jobspec import resolve_geometry
+from apps.cutter.models import CutterProfile
+from apps.impose.jobspec import JobSpecError, resolve_geometry
 from apps.impose.models import ImpositionTemplate, Size
 from apps.impose.services import get_template_effective_margins, impose_from_template
 
@@ -51,20 +50,11 @@ def _template_with_profile(**profile_overrides):
     template = ImpositionTemplate.objects.create(
         name=f"Template {profile.name}",
         cutter_profile=profile,
-        sheet_width=Decimal("900"),
-        sheet_height=Decimal("900"),
-        cut_width=Decimal("100"),
-        cut_height=Decimal("100"),
-        bleed=Decimal("0"),
-        columns=1,
-        rows=1,
-        barcode_x=Decimal("1"),
-        barcode_y=Decimal("1"),
     )
     return template, profile
 
 
-def test_layout_and_resolver_read_profile_over_drifted_legacy_scalars():
+def test_layout_and_resolver_read_profile_geometry():
     template, profile = _template_with_profile(
         margin_left=Decimal("10"),
         margin_right=Decimal("20"),
@@ -122,29 +112,16 @@ def test_impose_uses_profile_geometry_grid_and_gutter_placement():
     assert b"1.000000 0 0 1.000000 200.0000 0.0000 cm" in content
 
 
-def test_impose_stamps_profile_duplo_code_not_legacy_cutter_program():
-    old_program = CutterProgram.objects.create(
-        name="Legacy Program",
-        duplo_code="002",
-        barcode_x=Decimal("1"),
-        barcode_y=Decimal("1"),
-    )
+def test_impose_stamps_profile_duplo_code_and_barcode_rect():
     template, profile = _template_with_profile(name="Barcode Authority Profile")
-    # Legacy template / cutter program point at a different code and rect.
-    ImpositionTemplate.objects.filter(pk=template.pk).update(
-        cutter_program=old_program,
-        barcode_x=Decimal("1"),
-        barcode_y=Decimal("1"),
-        barcode_width=Decimal("10"),
-        barcode_height=Decimal("10"),
-    )
-    template.refresh_from_db()
     out = io.BytesIO()
     impose_from_template(template, io.BytesIO(_pdf(252, 144)), out)
     page = PdfReader(io.BytesIO(out.getvalue())).pages[0]
     xobjects = page["/Resources"]["/XObject"]
     assert "/Bc0" in xobjects
     assert profile.duplo_code == "001"
+    content = page.get_contents().get_data()
+    assert b"57.600 0 0 18.000 14.184 14.184 cm" in content
 
 
 def test_impose_profile_skips_barcode_when_print_barcode_off():
@@ -158,30 +135,15 @@ def test_impose_profile_skips_barcode_when_print_barcode_off():
     assert "/Bc0" not in (resources.get("/XObject") or {})
 
 
-def test_legacy_fallback_logs_warning_when_no_cutter_profile(caplog):
-    template = ImpositionTemplate.objects.create(
-        name="Legacy No Profile",
-        sheet_width=Decimal("576"),
-        sheet_height=Decimal("432"),
-        cut_width=Decimal("288"),
-        cut_height=Decimal("432"),
-        bleed=Decimal("0"),
-        columns=2,
-        rows=1,
-        barcode_x=Decimal("18"),
-        barcode_y=Decimal("18"),
-    )
-    with caplog.at_level(logging.WARNING, logger="apps.impose.jobspec"):
-        geometry, warnings = resolve_geometry(template)
-        layout = get_template_effective_margins(template)
-    assert geometry.source == "legacy_template"
-    assert warnings
-    assert any("no paired CutterProfile" in r.getMessage() for r in caplog.records)
-    assert layout["cols"] == 2
-    assert layout["cell_w"] == 288.0
+def test_missing_cutter_profile_is_rejected_not_legacy_fallback():
+    template = ImpositionTemplate.objects.create(name="No Profile Template")
+    with pytest.raises(JobSpecError, match="no paired CutterProfile"):
+        resolve_geometry(template)
+    with pytest.raises(JobSpecError, match="no paired CutterProfile"):
+        get_template_effective_margins(template)
 
 
-def test_admin_form_keeps_legacy_fields_in_sync_with_paired_cutter_profile(
+def test_admin_form_saves_pairing_only_and_ignores_legacy_posts(
     client, django_user_model
 ):
     template, profile = _template_with_profile(name="Admin Sync Profile")
@@ -195,31 +157,11 @@ def test_admin_form_keeps_legacy_fields_in_sync_with_paired_cutter_profile(
             "name": template.name,
             "product_category": "",
             "is_published": "on",
-            "notes": "",
-            "cut_size": "",
-            "sheet_size": "",
-            "bleed": "0.5",
-            "columns": "1",
-            "rows": "1",
-            "cutter_program": "",
-            "print_barcode": "",
-            "barcode_x": "0.5",
-            "barcode_y": "0.5",
-            "barcode_width": "0.5",
-            "barcode_height": "0.5",
-            "routing_preset": "",
+            "notes": "pairing only",
             "cutter_profile": str(profile.pk),
             "printer_profile": "",
             "paper_stock": "",
             "allow_mailmerge": "",
-            "cut_width": "1",
-            "cut_height": "1",
-            "sheet_width": "1",
-            "sheet_height": "1",
-            "margin_top": "0",
-            "margin_right": "0",
-            "margin_bottom": "0",
-            "margin_left": "0",
             "jobs-TOTAL_FORMS": "0",
             "jobs-INITIAL_FORMS": "0",
             "jobs-MIN_NUM_FORMS": "0",
@@ -228,19 +170,15 @@ def test_admin_form_keeps_legacy_fields_in_sync_with_paired_cutter_profile(
     )
     assert response.status_code == 302
     template.refresh_from_db()
-    assert template.sheet_width == Decimal("936.000")
-    assert template.sheet_height == Decimal("1368.000")
-    assert template.cut_width == Decimal("432.000")
-    assert template.cut_height == Decimal("648.000")
+    assert template.cutter_profile_id == profile.pk
+    assert template.notes == "pairing only"
+    assert template.effective_sheet_width == Decimal("936.000")
     assert template.columns == 2
     assert template.rows == 2
-    assert template.bleed == profile.bleed
-    assert template.barcode_width == profile.barcode_width
-    assert template.barcode_height == profile.barcode_height
-    assert template.print_barcode is profile.print_barcode
+    assert template.bleed_in == pytest.approx(0.125)
 
 
-def test_model_save_syncs_legacy_fields_from_profile():
+def test_template_geometry_properties_read_from_profile():
     profile = CutterProfile.objects.create(
         name="Model Sync Profile",
         duplo_code="007",
@@ -258,13 +196,17 @@ def test_model_save_syncs_legacy_fields_from_profile():
     template = ImpositionTemplate.objects.create(
         name="Model Sync Template",
         cutter_profile=profile,
-        sheet_width=Decimal("1"),
-        sheet_height=Decimal("1"),
     )
     template.refresh_from_db()
-    assert template.sheet_width == Decimal("792.000")
-    assert template.cut_width == Decimal("396.000")
+    assert template.effective_sheet_width == Decimal("792.000")
+    assert template.effective_cut_width == Decimal("396.000")
     assert template.columns == 2
-    assert template.barcode_x == Decimal("18.000")
-    assert template.barcode_y == Decimal("9.000")
-    assert template.print_barcode is False
+    assert template.cut_size.pk == profile.cut_size_id
+    # The profile remains authoritative after later edits.
+    profile.barcode_x = Decimal("27")
+    profile.print_barcode = True
+    profile.save()
+    template = ImpositionTemplate.objects.get(pk=template.pk)
+    layout = get_template_effective_margins(template)
+    assert layout["barcode_x"] == 27.0
+    assert layout["print_barcode"] is True

@@ -5,7 +5,7 @@ from django.urls import reverse
 
 from apps.estimates.models import PaperStock
 from apps.impose.models import Size
-from apps.routing.models import PrinterProfile, RoutingPreset
+from apps.routing.models import PrinterProfile
 
 pytestmark = pytest.mark.django_db
 
@@ -54,7 +54,6 @@ def test_printer_profile_admin_add_change_duplicate_and_identity_badge(
     stock.fiery_pcmid = "123691"
     stock.fiery_catalog_name = "13x19_118gsm_Text_080#_Satin"
     stock.save(update_fields=["fiery_pcmid", "fiery_catalog_name"])
-    legacy = RoutingPreset.objects.create(name="Legacy Preset For Profile")
 
     response = client.get(reverse("admin:routing_printerprofile_add"))
     assert response.status_code == 200
@@ -131,13 +130,17 @@ def test_printer_profile_admin_add_change_duplicate_and_identity_badge(
         reverse("admin:routing_printerprofile_add") + f"?duplicate={profile.pk}"
     )
 
-    # Legacy traceability and needs_review filters still render.
-    profile.legacy_routing_preset = legacy
+    # needs_review + nullable paper stock render in the admin list and form.
     profile.needs_review = True
     profile.paper_stock = None
-    profile.save(update_fields=["legacy_routing_preset", "needs_review", "paper_stock"])
+    profile.save(update_fields=["needs_review", "paper_stock"])
     response = client.get(
         reverse("admin:routing_printerprofile_changelist") + "?needs_review__exact=1"
     )
     assert response.status_code == 200
     assert "Admin Printer Profile Edited" in response.content.decode()
+    response = client.get(
+        reverse("admin:routing_printerprofile_change", args=[profile.pk])
+    )
+    assert response.status_code == 200
+    assert "No paper stock linked" in response.content.decode()

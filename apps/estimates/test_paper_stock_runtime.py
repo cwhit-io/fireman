@@ -7,7 +7,6 @@ from django.urls import reverse
 from apps.estimates.forms import EstimateLineForm
 from apps.estimates.models import Estimate, PaperStock
 from apps.estimates.pricing import (
-    STOCKS,
     active_stocks,
     price_job,
     stock_choices,
@@ -88,18 +87,32 @@ def test_price_per_m_none_and_unlisted_custom_paths_remain():
 
 
 def test_every_rate_sheet_key_resolves_to_paper_stock_with_matching_price():
+    from apps.estimates.rate_sheet import load_rate_sheet
+
+    rate_sheet = load_rate_sheet()
     rows = {row.key: row for row in active_stocks()}
-    assert len(STOCKS) == 30
-    for item in STOCKS:
-        assert item.key in rows
-        row = rows[item.key]
-        expected = (
-            Decimal(str(item.price_per_m)) if item.price_per_m is not None else None
-        )
-        assert row.price_per_m == expected
-        assert row.name == item.name
-        assert row.kind == item.kind
-        assert row.core is item.core
+    assert len(rate_sheet) == 30
+    for item in rate_sheet:
+        assert item["key"] in rows
+        row = rows[item["key"]]
+        assert row.price_per_m == item["price_per_m"]
+        assert row.name == item["name"]
+        assert row.kind == item["kind"]
+        assert row.core is item["core"]
+
+
+def test_hardcoded_stocks_and_static_size_maps_are_gone():
+    from apps.estimates import pricing
+
+    for name in (
+        "STOCKS",
+        "STOCKS_BY_KEY",
+        "_STOCK_SIZE_BY_POINTS",
+        "_STOCK_SIZE_NAMES",
+        "_sheet",
+        "_eagle",
+    ):
+        assert not hasattr(pricing, name), name
 
 
 def test_form_choices_carry_paper_stock_metadata(client, user):

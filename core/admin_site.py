@@ -26,10 +26,10 @@ _SHORTCUTS = (
         "How a file lands on a sheet",
     ),
     (
-        "impose.view_printsize",
-        "admin:impose_printsize_changelist",
-        "Print sizes",
-        "Sizes staff can pick",
+        "impose.view_size",
+        "admin:impose_size_changelist",
+        "Sizes",
+        "Published product sizes and Canva links",
     ),
     (
         "brand_assets.view_brandcolor",
@@ -38,10 +38,10 @@ _SHORTCUTS = (
         "Main and athletic palettes",
     ),
     (
-        "routing.view_routingpreset",
-        "admin:routing_routingpreset_changelist",
-        "Printer presets",
-        "Queues and duplex",
+        "routing.view_printerprofile",
+        "admin:routing_printerprofile_changelist",
+        "Printer profiles",
+        "Paper, print settings, and queues",
     ),
     ("core.view_user", "admin:core_user_changelist", "People", "Who can sign in"),
 )

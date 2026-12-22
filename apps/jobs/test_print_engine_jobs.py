@@ -65,13 +65,6 @@ def _template_with_pairing(name="Engine Job Template", default_stock=None):
         cutter_profile=cutter,
         printer_profile=printer,
         paper_stock=default_stock,
-        sheet_width=Decimal("936"),
-        sheet_height=Decimal("1368"),
-        cut_width=Decimal("432"),
-        cut_height=Decimal("288"),
-        bleed=Decimal("9"),
-        columns=2,
-        rows=4,
     )
     return template, cutter, printer, stock
 

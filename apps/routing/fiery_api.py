@@ -346,7 +346,7 @@ def map_preset_to_fiery_attributes(
     copies: int | None = None,
     duplex_override: str | None = None,
 ) -> tuple[dict[str, str], list[str]]:
-    """Map a :class:`~apps.routing.models.RoutingPreset` to Fiery API v5 attributes.
+    """Map a preset-shaped object to Fiery API v5 attributes.
 
     Maps:
     - ``EFScaleToFit=OFF`` by default (matching the CUPS no-scaling policy)

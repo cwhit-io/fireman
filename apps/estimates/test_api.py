@@ -26,20 +26,34 @@ LETTER = {
 @pytest.fixture(autouse=True)
 def letter_template():
     """A Letter 1-up imposition template; sheet parts must name one."""
-    from apps.impose.models import ImpositionTemplate, PrintSize, ProductCategory
+    from decimal import Decimal
+
+    from apps.cutter.models import CutterProfile
+    from apps.impose.models import ImpositionTemplate, ProductCategory, Size
 
     category, _ = ProductCategory.objects.get_or_create(name="Letter")
-    sheet = PrintSize.objects.create(
-        name="Letter", width=612, height=792, size_type="sheet"
+    sheet, _ = Size.objects.get_or_create(
+        width=Decimal("612"),
+        height=Decimal("792"),
+        defaults={"name": "Letter", "size_type": Size.SizeType.SHEET},
+    )
+    cut, _ = Size.objects.get_or_create(
+        width=Decimal("306"),
+        height=Decimal("396"),
+        defaults={"name": "API Letter Half", "size_type": Size.SizeType.CUT},
+    )
+    profile = CutterProfile.objects.create(
+        name="API Letter 1-up Cutter",
+        sheet_size=sheet,
+        cut_size=cut,
+        bleed=0,
+        columns=1,
+        rows=1,
     )
     return ImpositionTemplate.objects.create(
         name="Letter 1-up",
         product_category=category,
-        columns=1,
-        rows=1,
-        sheet_width=612,
-        sheet_height=792,
-        sheet_size=sheet,
+        cutter_profile=profile,
     )
 
 

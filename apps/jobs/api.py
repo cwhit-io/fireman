@@ -54,7 +54,7 @@ def upload_job(
     file: UploadedFile,
     name: str = "",
     product_type: str = "",
-    routing_preset_id: int | None = None,
+    printer_profile_id: int | None = None,
     template_id: int | None = None,
     paper_stock_id: int | None = None,
     duplex: DuplexMode | None = None,
@@ -64,8 +64,9 @@ def upload_job(
     Accept a PDF file upload, persist it as a new PrintJob, and enqueue
     the processing pipeline (metadata extraction + imposition).
 
-    Optional routing_preset_id assigns job.routing_preset so a later send
-    can reach Fiery (send_job_task no-ops without a preset).
+    Optional printer_profile_id assigns a per-job PrinterProfile override so a
+    later send resolves through JobSpec (a template with a paired profile is
+    required to send).
 
     Optional duplex (simplex / duplex_long / duplex_short) sets
     job.is_double_sided for imposition; optional fit_mode (cover / center)
@@ -78,11 +79,14 @@ def upload_job(
     from apps.impose.models import ImpositionTemplate
     from apps.jobs.models import PrintJob
     from apps.jobs.tasks import process_job_task
-    from apps.routing.models import RoutingPreset
+    from apps.routing.models import PrinterProfile
 
-    preset = None
-    if routing_preset_id is not None:
-        preset = get_object_or_404(RoutingPreset, pk=routing_preset_id)
+    profile = None
+    if printer_profile_id is not None:
+        profile = get_object_or_404(
+            PrinterProfile.objects.select_related("paper_stock"),
+            pk=printer_profile_id,
+        )
 
     template = None
     if template_id is not None:
@@ -98,7 +102,11 @@ def upload_job(
         options["fit_mode"] = fit_mode
     if template is not None:
         try:
-            spec = resolve_job_spec(template, paper_stock_override=stock_override)
+            spec = resolve_job_spec(
+                template,
+                paper_stock_override=stock_override,
+                printer_profile_override=profile,
+            )
         except JobSpecError as exc:
             raise HttpError(400, str(exc)) from None
         options["job_spec"] = spec.to_dict()
@@ -106,18 +114,18 @@ def upload_job(
             options["paper_stock"] = PaperStock.objects.filter(
                 pk=spec.media.paper_stock_id
             ).first()
-        if preset is None:
-            preset = template.routing_preset
+        if profile is None:
+            profile = template.printer_profile
         options["imposition_template"] = template
-        options["cutter_program"] = template.cutter_program
     elif stock_override is not None:
         options["paper_stock"] = stock_override
+    if profile is not None:
+        options["printer_profile"] = profile
 
     job = PrintJob.objects.create(
         name=name or file.name,
         file=file,
         product_type=product_type,
-        routing_preset=preset,
         **options,
     )
     process_job_task.delay(str(job.pk))

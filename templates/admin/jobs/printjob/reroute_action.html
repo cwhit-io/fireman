@@ -4,7 +4,7 @@
 {% block content %}
 <h1>Reprocess and Reroute Selected Jobs</h1>
 
-<p>Select a <strong>Routing Preset</strong> to apply to the {{ queryset.count }} selected job(s).
+<p>Select a <strong>Printer Profile</strong> to apply to the {{ queryset.count }} selected job(s).
 Each job's status will be reset to <em>Pending</em> and re-queued for processing.</p>
 
 <form method="post">
@@ -16,11 +16,11 @@ Each job's status will be reset to <em>Pending</em> and re-queued for processing
   {% endfor %}
 
   <div style="margin: 1.5em 0;">
-    <label for="routing_preset"><strong>Routing Preset:</strong></label>&nbsp;
-    <select name="routing_preset" id="routing_preset" required style="padding:4px 8px;">
-      <option value="">— choose a preset —</option>
-      {% for preset in presets %}
-        <option value="{{ preset.pk }}">{{ preset.name }}</option>
+    <label for="printer_profile"><strong>Printer Profile:</strong></label>&nbsp;
+    <select name="printer_profile" id="printer_profile" required style="padding:4px 8px;">
+      <option value="">— choose a profile —</option>
+      {% for profile in profiles %}
+        <option value="{{ profile.pk }}">{{ profile.name }}</option>
       {% endfor %}
     </select>
   </div>

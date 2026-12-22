@@ -1168,10 +1168,9 @@ def get_template_effective_margins(template) -> dict:
     """Return the effective margins and cell geometry for *template*.
 
     Reads the paired ``CutterProfile`` geometry (sheet, cut, bleed, margins,
-    gutters, grid, barcode rect and duplo code).  Falls back to the legacy
-    template scalar fields only when ``cutter_profile`` is null, logging a
-    warning.  Used by :func:`impose_from_template` and callers that need to
-    place content at the same cell positions as the imposed artwork.
+    gutters, grid, barcode rect and duplo code).  Used by
+    :func:`impose_from_template` and callers that need to place content at the
+    same cell positions as the imposed artwork.
     """
     geometry, warnings = resolve_geometry(template, validate_fit=False, warn=True)
     bleed = geometry.bleed
@@ -1251,8 +1250,7 @@ def impose_from_template(
     """Dispatch imposition to the right function based on *template* settings.
 
     Geometry, grid, barcode placement, duplo code, and line definitions come
-    from the template's paired ``CutterProfile`` (legacy template fields are a
-    warned fallback only when no cutter profile is paired).
+    from the template's paired ``CutterProfile``.
 
     Modes
     -----
@@ -1335,26 +1333,13 @@ def impose_from_template(
         )
 
     # ── Attach overlays (shared barcode Image XObject + cut marks) ────────
-    if layout["source"] == "cutter_profile":
-        # New model is authoritative: barcode value/placement come from the
-        # paired CutterProfile, never the legacy cutter_program.
-        eff_barcode_value = layout["duplo_code"] or None
-        eff_barcode_x = layout["barcode_x"]
-        eff_barcode_y = layout["barcode_y"]
-        eff_barcode_width = layout["barcode_width"]
-        eff_barcode_height = layout["barcode_height"]
-        print_barcode = layout["print_barcode"]
-    else:
-        eff_barcode_value = barcode_value
-        eff_barcode_x = barcode_x if barcode_x is not None else layout["barcode_x"]
-        eff_barcode_y = barcode_y if barcode_y is not None else layout["barcode_y"]
-        eff_barcode_width = (
-            barcode_width if barcode_width is not None else layout["barcode_width"]
-        )
-        eff_barcode_height = (
-            barcode_height if barcode_height is not None else layout["barcode_height"]
-        )
-        print_barcode = layout["print_barcode"]
+    # The paired CutterProfile is authoritative for barcode value/placement.
+    eff_barcode_value = layout["duplo_code"] or None
+    eff_barcode_x = layout["barcode_x"]
+    eff_barcode_y = layout["barcode_y"]
+    eff_barcode_width = layout["barcode_width"]
+    eff_barcode_height = layout["barcode_height"]
+    print_barcode = layout["print_barcode"]
 
     has_barcode = (
         eff_barcode_value

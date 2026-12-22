@@ -5,7 +5,7 @@ from django.core.files.base import ContentFile
 from django.test import Client
 from django.urls import reverse
 
-from apps.impose.models import ImpositionTemplate, PrintSize
+from apps.impose.models import ImpositionTemplate, Size
 from apps.jobs.models import PrintJob
 from core.admin_site import EmberAdminSite
 
@@ -81,18 +81,12 @@ def _staff(client):
 
 def test_published_flags_render_on_the_lists(client: Client):
     _staff(client)
-    PrintSize.objects.create(name="Card", width=252, height=144, is_published=True)
-    PrintSize.objects.create(
-        name="Draft card", width=252, height=144, is_published=False
-    )
-    ImpositionTemplate.objects.create(
-        name="Poster", sheet_width=792, sheet_height=1224, is_published=True
-    )
-    ImpositionTemplate.objects.create(
-        name="Draft poster", sheet_width=792, sheet_height=1224, is_published=False
-    )
+    Size.objects.create(name="Card", width=260, height=144, is_published=True)
+    Size.objects.create(name="Draft card", width=260, height=145, is_published=False)
+    ImpositionTemplate.objects.create(name="Poster", is_published=True)
+    ImpositionTemplate.objects.create(name="Draft poster", is_published=False)
 
-    sizes = client.get(reverse("admin:impose_printsize_changelist"))
+    sizes = client.get(reverse("admin:impose_size_changelist"))
     assert sizes.status_code == 200
     size_html = sizes.content.decode()
     assert "ember-flag-on" in size_html
@@ -108,10 +102,8 @@ def test_published_flags_render_on_the_lists(client: Client):
 def test_every_admin_page_renders(client: Client):
     """Staff can open each list, add form, and an existing record."""
     _staff(client)
-    PrintSize.objects.create(name="Card", width=252, height=144, is_published=True)
-    ImpositionTemplate.objects.create(
-        name="Poster", sheet_width=792, sheet_height=1224, is_published=False
-    )
+    Size.objects.create(name="Desk Card", width=270, height=144, is_published=True)
+    ImpositionTemplate.objects.create(name="Desk Poster", is_published=False)
     job = PrintJob.objects.create(name="Poster.pdf", status=PrintJob.Status.PENDING)
     job.file.save("poster.pdf", ContentFile(b"%PDF-1.4"), save=True)
 

@@ -15,6 +15,15 @@
         <i class="fa fa-scissors px-1"></i>
       </a>
     </li>
+    {% if original.cutter_profile_id %}
+      <li>
+        <a href="{% url 'admin:cutter_cutterprofile_add' %}?duplicate={{ original.cutter_profile_id }}&template={{ original.pk }}"
+           class="btn btn-sm btn-secondary rounded-md">
+          Duplicate cutter profile
+          <i class="fa fa-copy px-1"></i>
+        </a>
+      </li>
+    {% endif %}
     <li>
       <a href="{% url 'admin:impose_impositiontemplate_duplicate' original.pk %}"
          class="btn btn-sm btn-info rounded-md">
@@ -98,7 +107,7 @@
                 <div class="tpl-card-desc">{{ fieldset.description|safe }}</div>
               {% endif %}
               {% include "admin/includes/fieldset.html" %}
-              {% if fieldset.name == "Sizes & bleed" %}
+              {% if fieldset.name == "Print engine pairing" %}
                 <div id="tpl-derived-geometry" class="tpl-derived">
                   <div class="tpl-derived-item">
                     <span class="tpl-metric-label">Cut size</span>
@@ -109,17 +118,6 @@
                     <strong id="tpl-derived-sheet">—</strong>
                   </div>
                 </div>
-              {% endif %}
-              {% if fieldset.name == "Grid" %}
-                <div class="tpl-grid-tools">
-                  <button type="button" class="btn btn-sm" id="tpl-fit-grid">
-                    Fit grid to sheet
-                  </button>
-                  <span id="tpl-fit-grid-note" class="tpl-muted"></span>
-                </div>
-              {% endif %}
-              {% if fieldset.name == "Barcode & cutter" %}
-                <div id="tpl-barcode-override" class="tpl-inline-note tpl-hidden"></div>
               {% endif %}
             </section>
           {% endif %}
@@ -144,14 +142,14 @@
                  data-preview-url="{{ layout_preview_url }}">
           <header class="tpl-card-head">
             <h2>Live layout preview</h2>
-            <span class="tpl-muted">updates as you edit</span>
+            <span class="tpl-muted">from the paired cutter profile</span>
           </header>
           <div id="impose-preview-svg" class="tpl-preview-svg">
             {% if preview_svg %}
               {{ preview_svg|safe }}
             {% else %}
               <svg xmlns="http://www.w3.org/2000/svg" width="240" height="40">
-                <text x="10" y="25" fill="#bbb" font-size="12">Select sizes to preview.</text>
+                <text x="10" y="25" fill="#bbb" font-size="12">Choose a cutter profile to preview.</text>
               </svg>
             {% endif %}
           </div>
@@ -190,8 +188,7 @@
           </div>
           <p class="tpl-legend">
             Blue = trim · Orange = barcode · Red = barcode overlaps trim.
-            Cell size is cut + bleed on each side; margins are calculated from
-            the centred grid.
+            Geometry comes from the paired cutter profile; edit it there.
           </p>
         </section>
 

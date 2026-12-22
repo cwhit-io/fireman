@@ -8,10 +8,9 @@ from django.utils.html import format_html_join
 
 from apps.impose.forms import points_to_inches_text
 from apps.impose.models import ImpositionTemplate, Size
-from core.admin_mixins import ImportExportAdminMixin
 
 from .forms import INCH_FIELDS, CutterProfileAdminForm
-from .models import CutterProfile, CutterProgram
+from .models import CutterProfile
 from .preview import build_cutter_preview_payload, preview_payload_from_cutter_form
 
 _PT = 72.0  # points per inch
@@ -23,67 +22,6 @@ def _pts_to_in(val):
 
 def _in_to_pts(val, default=None):
     return round(float(val) * _PT, 3) if val is not None else default
-
-
-@admin.register(CutterProgram)
-class CutterProgramAdmin(ImportExportAdminMixin, admin.ModelAdmin):
-    list_display = [
-        "name",
-        "duplo_code",
-        "active",
-        "barcode_x",
-        "barcode_y",
-        "barcode_width",
-        "barcode_height",
-    ]
-    list_filter = ["active"]
-    search_fields = ["name", "duplo_code"]
-    fieldsets = [
-        (None, {"fields": ["name", "duplo_code", "description", "active"]}),
-        (
-            "Barcode placement",
-            {"fields": ["barcode_x", "barcode_y", "barcode_width", "barcode_height"]},
-        ),
-    ]
-    import_label = "Cutter Programs"
-    export_filename = "cutter_programs.json"
-    export_key = "cutter_programs"
-
-    def obj_to_dict(self, obj):
-        return {
-            "name": obj.name,
-            "duplo_code": obj.duplo_code,
-            "description": obj.description,
-            "active": obj.active,
-            "barcode_x": _pts_to_in(obj.barcode_x),
-            "barcode_y": _pts_to_in(obj.barcode_y),
-            "barcode_width": _pts_to_in(obj.barcode_width),
-            "barcode_height": _pts_to_in(obj.barcode_height),
-        }
-
-    def dict_to_obj(self, d, overwrite):
-        name = (d.get("name") or "").strip()
-        if not name:
-            return ("error", "Skipped entry with missing name.")
-        fields = {
-            "duplo_code": d.get("duplo_code", ""),
-            "description": d.get("description", ""),
-            "active": bool(d.get("active", True)),
-            "barcode_x": _in_to_pts(d.get("barcode_x")),
-            "barcode_y": _in_to_pts(d.get("barcode_y")),
-            "barcode_width": _in_to_pts(d.get("barcode_width"), default=90.0),
-            "barcode_height": _in_to_pts(d.get("barcode_height"), default=25.2),
-        }
-        existing = CutterProgram.objects.filter(name=name).first()
-        if existing:
-            if overwrite:
-                for k, v in fields.items():
-                    setattr(existing, k, v)
-                existing.save()
-                return ("updated", None)
-            return ("skipped", None)
-        CutterProgram.objects.create(name=name, **fields)
-        return ("created", None)
 
 
 def _unique_profile_name(base, *, suffix=" (copy)"):
@@ -100,10 +38,12 @@ def _unique_profile_name(base, *, suffix=" (copy)"):
         counter += 1
 
 
-def _size_for_dims(width, height):
-    if width is None or height is None:
-        return None
-    return Size.objects.filter(width=width, height=height).first()
+def _available_profile_name(base):
+    """Use *base* when free, otherwise append a unique copy suffix."""
+    base = (base or "Cutter profile").strip() or "Cutter profile"
+    if not CutterProfile.objects.filter(name=base).exists():
+        return base
+    return _unique_profile_name(base)
 
 
 @admin.action(description="Duplicate selected cutter profile")
@@ -180,8 +120,7 @@ class CutterProfileAdmin(admin.ModelAdmin):
                     ("barcode_width", "barcode_height"),
                 ],
                 "description": (
-                    "Barcode X/Y are measured from the bottom-left of the sheet. "
-                    "When a legacy cutter program is linked, its placement wins."
+                    "Barcode X/Y are measured from the bottom-left of the sheet."
                 ),
             },
         ),
@@ -307,95 +246,62 @@ class CutterProfileAdmin(admin.ModelAdmin):
         return data
 
     def _initial_from_template(self, template):
-        profile = template.cutter_profile
-        cutter_program = template.cutter_program
-        sheet_dims = template.effective_sheet_dims
-        cut_dims = template.effective_cut_dims
-        sheet = (
-            template.sheet_size.size
-            if template.sheet_size_id and template.sheet_size.size_id
-            else _size_for_dims(*(sheet_dims or (None, None)))
-        )
-        cut = (
-            template.cut_size.size
-            if template.cut_size_id and template.cut_size.size_id
-            else _size_for_dims(*(cut_dims or (None, None)))
-        )
-        if cutter_program is not None:
-            barcode_x = (
-                cutter_program.barcode_x
-                if cutter_program.barcode_x is not None
-                else template.barcode_x
-            )
-            barcode_y = (
-                cutter_program.barcode_y
-                if cutter_program.barcode_y is not None
-                else template.barcode_y
-            )
-            barcode_width = cutter_program.barcode_width or template.barcode_width
-            barcode_height = cutter_program.barcode_height or template.barcode_height
-            duplo_code = cutter_program.duplo_code
-        elif profile is not None:
-            barcode_x = profile.barcode_x
-            barcode_y = profile.barcode_y
-            barcode_width = profile.barcode_width
-            barcode_height = profile.barcode_height
-            duplo_code = profile.duplo_code
-        else:
-            barcode_x = template.barcode_x
-            barcode_y = template.barcode_y
-            barcode_width = template.barcode_width
-            barcode_height = template.barcode_height
-            duplo_code = ""
-        data = {
-            "name": _unique_profile_name(template.name),
-            "duplo_code": duplo_code,
+        profile = template.cutter_profile if template.cutter_profile_id else None
+        if profile is not None:
+            data = self._initial_from_profile(profile)
+            data["name"] = _available_profile_name(template.name)
+            data["notes"] = template.notes or profile.notes
+            data["pair_template"] = template.pk
+            return data
+        return {
+            "name": _available_profile_name(template.name),
+            "duplo_code": "",
             "active": True,
             "notes": template.notes,
-            "sheet_size": sheet.pk if sheet else None,
-            "cut_size": cut.pk if cut else None,
-            "columns": template.columns,
-            "rows": template.rows,
-            "print_barcode": template.print_barcode,
-            "barcode_x": points_to_inches_text(barcode_x) or "",
-            "barcode_y": points_to_inches_text(barcode_y) or "",
-            "barcode_width": points_to_inches_text(barcode_width) or "",
-            "barcode_height": points_to_inches_text(barcode_height) or "",
-            "bleed": points_to_inches_text(template.bleed) or "",
-            "margin_top": points_to_inches_text(template.margin_top) or "",
-            "margin_right": points_to_inches_text(template.margin_right) or "",
-            "margin_bottom": points_to_inches_text(template.margin_bottom) or "",
-            "margin_left": points_to_inches_text(template.margin_left) or "",
+            "sheet_size": None,
+            "cut_size": None,
+            "columns": 1,
+            "rows": 1,
+            "print_barcode": True,
+            "barcode_x": "",
+            "barcode_y": "",
+            "barcode_width": "1.25",
+            "barcode_height": "0.35",
+            "bleed": "0",
+            "margin_top": "0",
+            "margin_right": "0",
+            "margin_bottom": "0",
+            "margin_left": "0",
             "gutter_horizontal": "0",
             "gutter_vertical": "0",
+            "crease_lines": [],
+            "slit_lines": [],
+            "perforation_lines": [],
             "pair_template": template.pk,
         }
-        if profile is not None:
-            data["crease_lines"] = profile.crease_lines
-            data["slit_lines"] = profile.slit_lines
-            data["perforation_lines"] = profile.perforation_lines
-        return data
 
     def get_changeform_initial_data(self, request):
-        duplicate = request.GET.get("duplicate")
-        if duplicate:
-            source = CutterProfile.objects.filter(pk=duplicate).first()
-            if source is not None:
-                return self._initial_from_profile(source)
         template_id = request.GET.get("template")
+        template = None
         if template_id:
             template = (
                 ImpositionTemplate.objects.select_related(
-                    "sheet_size__size",
-                    "cut_size__size",
-                    "cutter_program",
-                    "cutter_profile",
+                    "cutter_profile__sheet_size",
+                    "cutter_profile__cut_size",
                 )
                 .filter(pk=template_id)
                 .first()
             )
-            if template is not None:
-                return self._initial_from_template(template)
+        duplicate = request.GET.get("duplicate")
+        if duplicate:
+            source = CutterProfile.objects.filter(pk=duplicate).first()
+            if source is not None:
+                data = self._initial_from_profile(source)
+                if template is not None:
+                    data["pair_template"] = template.pk
+                return data
+        if template is not None:
+            return self._initial_from_template(template)
         initial = super().get_changeform_initial_data(request)
         initial.setdefault("active", True)
         initial.setdefault("print_barcode", True)
