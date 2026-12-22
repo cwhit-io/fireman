@@ -118,11 +118,6 @@ class Size(models.Model):
     def preview_box(self):
         return shape_preview_box(self.width, self.height)
 
-    @property
-    def dimensions_key(self):
-        """Canonical ``(width, height)`` tuple in points."""
-        return (self.width, self.height)
-
     def clean(self):
         """Refuse dimension changes that would invalidate linked geometry."""
         super().clean()
@@ -273,14 +268,6 @@ class ImpositionTemplate(models.Model):
         return round(float(pts) / POINTS_PER_INCH, 4)
 
     @property
-    def cut_width_in(self):
-        return self._to_in(self.effective_cut_width)
-
-    @property
-    def cut_height_in(self):
-        return self._to_in(self.effective_cut_height)
-
-    @property
     def preview_box(self):
         """Shape icon in the same proportions as the finished cut size."""
         cut_size = self.cut_size
@@ -313,37 +300,9 @@ class ImpositionTemplate(models.Model):
         return "—"
 
     @property
-    def sheet_width_in(self):
-        return self._to_in(self.effective_sheet_width)
-
-    @property
-    def sheet_height_in(self):
-        return self._to_in(self.effective_sheet_height)
-
-    @property
     def bleed_in(self):
         profile = self.cutter_profile if self.cutter_profile_id else None
         return self._to_in(profile.bleed if profile is not None else None)
-
-    @property
-    def margin_top_in(self):
-        profile = self.cutter_profile if self.cutter_profile_id else None
-        return self._to_in(profile.margin_top if profile is not None else None)
-
-    @property
-    def margin_right_in(self):
-        profile = self.cutter_profile if self.cutter_profile_id else None
-        return self._to_in(profile.margin_right if profile is not None else None)
-
-    @property
-    def margin_bottom_in(self):
-        profile = self.cutter_profile if self.cutter_profile_id else None
-        return self._to_in(profile.margin_bottom if profile is not None else None)
-
-    @property
-    def margin_left_in(self):
-        profile = self.cutter_profile if self.cutter_profile_id else None
-        return self._to_in(profile.margin_left if profile is not None else None)
 
     @property
     def sheet_size_label(self):

@@ -29,7 +29,6 @@ from .preview import preview_payload_from_form
 from .serialization import (
     EXPORT_VERSION,
     import_template_entry,
-    template_fields_from_dict,
     template_to_dict,
 )
 
@@ -324,10 +323,6 @@ _EXPORT_VERSION = EXPORT_VERSION
 
 def _tmpl_to_dict(tmpl):
     return template_to_dict(tmpl)
-
-
-def _dict_to_fields(d):
-    return template_fields_from_dict(d)
 
 
 # ── Bulk action: export selected templates as JSON ─────────────────────────────
