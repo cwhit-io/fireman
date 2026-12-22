@@ -61,6 +61,58 @@ def _make_minimal_pdf() -> bytes:
     )
 
 
+def _make_product_with_option(
+    name,
+    *,
+    final_w,
+    final_h,
+    sheet_w=936,
+    sheet_h=1368,
+    category=None,
+    stock_key="13x19-60-omnilux",
+    columns=1,
+    rows=1,
+):
+    """Create a Product with exactly one derived option (profile + stock).
+
+    The cutter profile carries the cut/sheet Size FKs (geometry resolution)
+    which the Stage 1 dimension readers fall back to for option pairing.
+    """
+    from decimal import Decimal
+
+    from apps.cutter.models import CutterProfile
+    from apps.estimates.models import PaperStock
+    from apps.impose.models import Product, Size
+
+    sheet, _ = Size.objects.get_or_create(
+        width=Decimal(str(sheet_w)),
+        height=Decimal(str(sheet_h)),
+        defaults={"name": f"Test Sheet {sheet_w}x{sheet_h}"},
+    )
+    cut, _ = Size.objects.get_or_create(
+        width=Decimal(str(final_w)),
+        height=Decimal(str(final_h)),
+        defaults={"name": f"Test Cut {final_w}x{final_h}"},
+    )
+    _TEMPLATE_SEQ["n"] += 1
+    profile = CutterProfile.objects.create(
+        name=f"{name} Cutter {_TEMPLATE_SEQ['n']}",
+        sheet_size=sheet,
+        cut_size=cut,
+        bleed=Decimal("0"),
+        columns=columns,
+        rows=rows,
+    )
+    product = Product.objects.create(
+        name=name,
+        final_width=Decimal(str(final_w)),
+        final_height=Decimal(str(final_h)),
+        category=category,
+    )
+    stock = PaperStock.objects.get(key=stock_key)
+    return product, profile, stock
+
+
 class TestPrintJobModel:
     def test_create_job(self):
         from apps.jobs.models import PrintJob
@@ -106,15 +158,17 @@ class TestJobUploadView:
         client.force_login(user)
         from apps.impose.models import ProductCategory
 
-        for name in ("Other", "Bookmark", "Postcard"):
+        for name, dims in (
+            ("Other", (300, 300)),
+            ("Bookmark", (144, 504)),
+            ("Postcard", (288, 432)),
+        ):
             category = ProductCategory.objects.create(name=name)
-            _make_template(
-                name=f"{name} size",
-                product_category=category,
-                sheet_w=900,
-                sheet_h=1368,
-                columns=1,
-                rows=1,
+            _make_product_with_option(
+                f"{name} product",
+                final_w=dims[0],
+                final_h=dims[1],
+                category=category,
             )
         body = client.get(reverse("jobs:upload")).content.decode()
         assert body.index(">Bookmark<") < body.index(">Other<")
@@ -126,25 +180,23 @@ class TestJobUploadView:
 
         postcards = ProductCategory.objects.create(name="Postcard")
         posters = ProductCategory.objects.create(name="Poster")
-        half = _make_template(
-            name="Half Page",
-            product_category=postcards,
-            notes="Half Page",
-            sheet_w=900,
-            sheet_h=1368,
-            cut_w=396,
-            cut_h=612,
+        half, half_profile, half_stock = _make_product_with_option(
+            "Half Page",
+            final_w=396,
+            final_h=612,
+            category=postcards,
             columns=2,
             rows=2,
         )
-        _make_template(
-            name="Sign",
-            product_category=posters,
-            notes="Sign Holder",
-            sheet_w=900,
-            sheet_h=1368,
-            columns=1,
-            rows=1,
+        # An explicit default pair makes the default option unambiguous.
+        half.default_cutter_profile = half_profile
+        half.default_paper_stock = half_stock
+        half.save(update_fields=["default_cutter_profile", "default_paper_stock"])
+        _make_product_with_option(
+            "Sign",
+            final_w=648,
+            final_h=936,
+            category=posters,
         )
         response = client.get(reverse("jobs:upload"))
         body = response.content.decode()
@@ -152,17 +204,22 @@ class TestJobUploadView:
         assert "<select" not in body
         assert 'name="category_id" value="" class="sr-only"' in body
         assert "--cat-cols:" in body
-        assert 'name="template_id"' in body
+        assert 'name="product_id"' in body
+        assert 'name="option"' in body
         assert "Postcard" in body
         assert "Poster" in body
         assert "5.5 × 8.5 in" in body
         assert "Half Page" in body
-        assert "Sign Holder" in body
+        assert "Sign" in body
         assert 'class="tpl-shape"' in body
         # 5.5 × 8.5 in (396 × 612 pt) keeps its proportions inside a 36px box.
         assert "width: 23px; height: 36px;" in body
         assert f'data-category="{postcards.pk}"' in body
         assert f'value="{half.pk}"' in body
+        # The explicit default pair is marked as the default option.
+        option_value = f"{half_profile.pk}:{half_stock.pk}"
+        assert f'value="{option_value}"' in body
+        assert "data-default=" in body
 
         rejected = client.post(
             reverse("jobs:upload"),
@@ -171,13 +228,14 @@ class TestJobUploadView:
                     "bad.pdf", b"NOT_A_PDF_AT_ALL", content_type="application/pdf"
                 ),
                 "category_id": str(postcards.pk),
-                "template_id": str(half.pk),
+                "product_id": str(half.pk),
+                "option": option_value,
             },
         )
         rejected_body = rejected.content.decode()
         assert rejected.status_code == 400
         assert f"categoryId: '{postcards.pk}'" in rejected_body
-        assert f"templateId: '{half.pk}'" in rejected_body
+        assert f"productId: '{half.pk}'" in rejected_body
 
     def test_upload_no_file(self, client, user):
         client.force_login(user)
@@ -1553,25 +1611,16 @@ class TestJobsApiUpload:
 
 
 class TestEffectiveGeometryInJobUI:
-    def test_upload_size_card_uses_cutter_profile_cut_size(self, client, user):
+    def test_upload_product_card_uses_product_final_size(self, client, user):
+        """The upload picker labels products with their final cut dimensions."""
         from decimal import Decimal
 
-        from apps.cutter.models import CutterProfile
-        from apps.impose.models import ImpositionTemplate, Size
+        from apps.impose.models import Product
 
-        sheet = Size.objects.get(width=Decimal("936.000"), height=Decimal("1368.000"))
-        cut, _ = Size.objects.get_or_create(
-            width=Decimal("396"), height=Decimal("612"), defaults={"name": "Drift Cut"}
-        )
-        profile = CutterProfile.objects.create(
-            name="Drift Cutter",
-            sheet_size=sheet,
-            cut_size=cut,
-            columns=2,
-            rows=1,
-        )
-        ImpositionTemplate.objects.create(
-            name="Drift Card", notes="Drift Card", cutter_profile=profile
+        Product.objects.create(
+            name="Drift Card",
+            final_width=Decimal("396"),
+            final_height=Decimal("612"),
         )
         client.force_login(user)
         body = client.get(reverse("jobs:upload")).content.decode()

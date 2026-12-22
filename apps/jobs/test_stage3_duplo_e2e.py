@@ -221,7 +221,8 @@ def test_upload_impose_barcode_and_jm646_parity_for_templates_26_28(
     response = client.post(reverse("jobs:resend", args=[job.pk]), follow=True)
     assert response.status_code == 200
     assert (
-        "No PrinterProfile is paired with this template." in response.content.decode()
+        "No print preset is paired with this product option or template."
+        in response.content.decode()
     )
     job.refresh_from_db()
     assert job.imposed_file

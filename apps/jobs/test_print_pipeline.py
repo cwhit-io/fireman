@@ -110,7 +110,7 @@ def test_pending():
     content, js = template.split("{% block extra_js %}")
     assert "pdf.min.js" in js and "workerSrc" in js and "destroy()" in js
     assert "pdf.min.js" not in content and "date:'u'" in content
-    assert "job.status == 'pending' and job.imposition_template_id" in content
+    assert "job.status == 'pending' and job.has_imposition_source" in content
 
 
 @pytest.mark.parametrize("fail", [True, False])

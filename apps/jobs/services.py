@@ -19,6 +19,7 @@ __all__ = [
     "printer_profile_override_for_job",
     "purge_unsaved_jobs",
     "resolve_and_persist_job_spec",
+    "resolve_job_spec_for_job",
     "run_preflight_for_job",
     "validate_and_repair_pdf",
     "validate_pdf_file",
@@ -34,28 +35,53 @@ def printer_profile_override_for_job(job, template):
     return None
 
 
-def resolve_and_persist_job_spec(job, *, commit: bool = True, fiery_properties=None):
-    """Resolve the job's JobSpec and persist the JSON snapshot on the job."""
+def resolve_job_spec_for_job(job, *, fiery_properties=None):
+    """Resolve a job's JobSpec through its Option A product option when set.
+
+    Product-option jobs (``uses_product_option`` with product + cutter
+    profile assigned) resolve via
+    :func:`apps.impose.options.resolve_product_job_spec` — geometry from the
+    chosen CutterProfile, media from the chosen PaperStock, print settings
+    from the job's PrinterProfile override, else the PrinterProfile mapped to
+    the stock, else the stock's own folded preset. Every other job keeps the
+    legacy ImpositionTemplate resolution unchanged.
+    """
+    if (
+        getattr(job, "uses_product_option", False)
+        and getattr(job, "product_id", None)
+        and getattr(job, "cutter_profile_id", None)
+    ):
+        from apps.impose.options import resolve_product_job_spec
+
+        printer_profile = (
+            job.printer_profile if getattr(job, "printer_profile_id", None) else None
+        )
+        return resolve_product_job_spec(
+            job.product,
+            job.cutter_profile,
+            job.paper_stock,
+            printer_profile=printer_profile,
+            fiery_properties=fiery_properties,
+        )
+
     from apps.impose.jobspec import resolve_job_spec
 
     template = job.imposition_template
     if template is None:
         raise ValueError("No imposition template assigned.")
-    spec = resolve_job_spec(
+    return resolve_job_spec(
         template,
         paper_stock_override=getattr(job, "paper_stock", None),
         printer_profile_override=printer_profile_override_for_job(job, template),
         fiery_properties=fiery_properties,
     )
+
+
+def resolve_and_persist_job_spec(job, *, commit: bool = True, fiery_properties=None):
+    """Resolve the job's JobSpec and persist the JSON snapshot on the job."""
+    spec = resolve_job_spec_for_job(job, fiery_properties=fiery_properties)
     if commit:
-        update_fields = ["job_spec", "updated_at"]
-        job.job_spec = spec.to_dict()
-        stock_id = spec.media.paper_stock_id
-        if stock_id is not None and getattr(job, "paper_stock_id", None) != stock_id:
-            job.paper_stock_id = stock_id
-            update_fields.append("paper_stock")
-        if getattr(job, "pk", None) is not None:
-            job.save(update_fields=update_fields)
+        _persist_job_spec(job, spec)
     return spec
 
 
@@ -97,16 +123,30 @@ def run_preflight_for_job(job, pdf_bytes: bytes | None = None) -> None:
     from .preflight import run_preflight
 
     trim_w = trim_h = 0.0
-    tmpl = job.imposition_template
-    if tmpl:
-        from apps.impose.jobspec import JobSpecError, resolve_geometry
+    # Trim dims come from the paired cutter profile: the template's profile
+    # for legacy jobs (identical geometry while the transition bridge
+    # template is assigned), else the job's own product-option profile.
+    tmpl = (
+        job.imposition_template
+        if getattr(job, "imposition_template_id", None)
+        else None
+    )
+    profile = getattr(tmpl, "cutter_profile", None) if tmpl is not None else None
+    if profile is None and getattr(job, "cutter_profile_id", None):
+        profile = job.cutter_profile
+    if profile is not None:
+        from apps.impose.jobspec import JobSpecError, resolve_profile_geometry
 
         try:
-            geometry, _warnings = resolve_geometry(tmpl, validate_fit=False, warn=False)
+            geometry, _warnings = resolve_profile_geometry(
+                profile, validate_fit=False, warn=False
+            )
             cut_w = geometry.cut_width
             cut_h = geometry.cut_height
         except JobSpecError:
-            dims = tmpl.effective_cut_dims
+            from apps.impose.options import cutter_cut_dims
+
+            dims = cutter_cut_dims(profile)
             cut_w = dims[0] if dims else None
             cut_h = dims[1] if dims else None
         if cut_w is not None and cut_h is not None:
@@ -304,12 +344,48 @@ def generate_job_thumbnail(job) -> bool:
     return True
 
 
+def _persist_job_spec(job, spec) -> None:
+    """Persist a resolved JobSpec snapshot (and its stock) on *job*."""
+    update_fields = ["job_spec", "updated_at"]
+    job.job_spec = spec.to_dict()
+    stock_id = spec.media.paper_stock_id
+    if stock_id is not None and getattr(job, "paper_stock_id", None) != stock_id:
+        job.paper_stock_id = stock_id
+        update_fields.append("paper_stock")
+    if getattr(job, "pk", None) is not None:
+        job.save(update_fields=update_fields)
+
+
+def _profile_imposition_target(profile):
+    """Shim exposing a CutterProfile through the template-shaped interface.
+
+    ``apps.impose.services.impose_from_template`` reads all geometry, grid,
+    barcode, and line definitions from ``template.cutter_profile`` via
+    ``resolve_geometry``/``get_template_effective_margins``; this namespace
+    lets Option A product jobs impose straight from their chosen CutterProfile
+    without touching the impose layer.
+    """
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        cutter_profile=profile,
+        name=str(getattr(profile, "name", "") or ""),
+        pk=getattr(profile, "pk", None),
+    )
+
+
 def impose_job_to_storage(job, tmpl=None) -> None:
     """Stream *job.file* through imposition to a temp file and save ``job.imposed_file``.
 
     Shared by ``process_job_task`` and ``impose_job_task`` so there is one
     imposition pipeline. Deletes any previous ``imposed_file`` to avoid leaking
     orphaned files on the media disk during re-imposition.
+
+    Product-option jobs (Option A) resolve their JobSpec through
+    ``resolve_product_job_spec`` and impose straight from the chosen
+    CutterProfile; every other job keeps the legacy template pipeline. An
+    explicit *tmpl* override whose cutter profile differs from the job's
+    product option imposes (and resolves) through that template instead.
     """
     import os
     import tempfile
@@ -321,11 +397,32 @@ def impose_job_to_storage(job, tmpl=None) -> None:
     from core.services import get_job_barcode_config
 
     template = tmpl or job.imposition_template
-    if not template:
+    use_product = bool(
+        getattr(job, "uses_product_option", False) is True
+        and getattr(job, "cutter_profile_id", None)
+        and job.cutter_profile is not None
+        and (
+            template is None
+            or getattr(template, "cutter_profile_id", None) == job.cutter_profile_id
+        )
+    )
+    if not use_product and template is None:
         raise ValueError("No imposition template assigned.")
 
     # Resolve and persist the immutable JobSpec snapshot before imposing.
-    resolve_and_persist_job_spec(job, commit=True)
+    if use_product:
+        resolve_and_persist_job_spec(job, commit=True)
+        target = _profile_imposition_target(job.cutter_profile)
+    else:
+        from apps.impose.jobspec import resolve_job_spec
+
+        spec = resolve_job_spec(
+            template,
+            paper_stock_override=getattr(job, "paper_stock", None),
+            printer_profile_override=printer_profile_override_for_job(job, template),
+        )
+        _persist_job_spec(job, spec)
+        target = template
 
     bc = get_job_barcode_config(job)
     stem = Path(job.name).stem if job.name else f"job_{job.pk}"
@@ -341,7 +438,7 @@ def impose_job_to_storage(job, tmpl=None) -> None:
             tmp_path = tmp_out.name
             with job.file.open("rb") as fh_in:
                 impose_from_template(
-                    template,
+                    target,
                     fh_in,
                     tmp_out,
                     pages_are_unique=job.pages_are_unique,
