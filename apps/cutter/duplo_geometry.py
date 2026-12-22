@@ -560,18 +560,6 @@ class DuploLineLayout:
         return tuple(points_to_duplo_units(p) for p in self.crease_positions_pt)
 
     @property
-    def trim_lead_units(self) -> int:
-        if not self.transverse_cut_units:
-            return 0
-        return self.transverse_cut_units[0]
-
-    @property
-    def trim_right_units(self) -> int:
-        if not self.longitudinal_cut_units:
-            return 0
-        return self.longitudinal_cut_units[0]
-
-    @property
     def duplo_job_name(self) -> str:
         name = self.record_job_name or self.job_name
         return name[:DUPLO_MAX_JOB_NAME]
@@ -932,14 +920,6 @@ def _expected_longitudinal_positions(geometry: Any) -> tuple[float, ...]:
 
 def _expected_transverse_positions(geometry: Any) -> tuple[float, ...]:
     return _derive_line_geometry(geometry).transverse_positions_pt
-
-
-def _expected_line_count(
-    count: int, gap: float, *, outer_count: int | None = None
-) -> int:
-    if count <= 1:
-        return outer_count or 0
-    return count + 1 if gap <= 1e-6 else 2 * count
 
 
 def _build_layout(

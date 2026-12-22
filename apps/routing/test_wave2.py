@@ -140,7 +140,6 @@ def test_held_operations(settings, django_user_model):
     [
         ("paper_catalog", "list_paper_catalog", 600),
         ("presets", "list_presets", 600),
-        ("properties", "list_properties", 3600),
         ("status", "status", 30),
         ("consumables", "list_consumables", 30),
     ],

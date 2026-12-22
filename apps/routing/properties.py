@@ -97,35 +97,6 @@ def get_cached_fiery_properties() -> dict[str, dict[str, Any]] | None:
     return cached if isinstance(cached, dict) and cached else None
 
 
-def fetch_live_fiery_properties(client: Any = None) -> dict[str, dict[str, Any]] | None:
-    """Fetch and cache ``/live/api/v4/properties``; None when unavailable.
-
-    A provided *client* is used first.  Otherwise the pooled Fiery client is
-    used only when the API transport is enabled.  Failures are swallowed so
-    callers can fall back to the last cached snapshot or skip validation.
-    """
-    cached = get_cached_fiery_properties()
-    if cached:
-        return cached
-    try:
-        if client is None:
-            from django.conf import settings
-
-            transport = str(getattr(settings, "FIERY_TRANSPORT", "cups") or "cups")
-            if transport.strip().lower() != "api":
-                return None
-            from .fiery_api import get_pooled_fiery_client
-
-            client = get_pooled_fiery_client()
-        raw = client.list_properties()
-    except Exception:
-        return None
-    if not isinstance(raw, list | dict):
-        return None
-    normalized = cache_fiery_properties(raw)
-    return normalized or None
-
-
 def _ensure_normalized(
     properties: Any,
 ) -> dict[str, dict[str, Any]]:

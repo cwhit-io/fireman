@@ -133,17 +133,3 @@ class PrintLog(models.Model):
     @property
     def total_impressions(self):
         return (self.color_pages + self.bw_pages) * self.copies
-
-    def calculate_cost(self, rate: CostRate | None = None) -> None:
-        """Compute and store the job cost using *rate* (or the active rate)."""
-        if rate is None:
-            rate = CostRate.objects.filter(active=True).order_by("-updated_at").first()
-        if rate is None:
-            return
-        cost = (
-            self.color_pages * self.copies * rate.color_per_page
-            + self.bw_pages * self.copies * rate.bw_per_page
-        )
-        self.cost_rate = rate
-        self.calculated_cost = cost
-        self.save(update_fields=["cost_rate", "calculated_cost"])

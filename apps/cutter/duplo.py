@@ -594,10 +594,6 @@ class DuploJob:
         return self.task_number
 
     @property
-    def inner_slit_positions_units(self) -> tuple[int, ...]:
-        return self.longitudinal_cut_units
-
-    @property
     def longitudinal_cut_units(self) -> tuple[int, ...]:
         return tuple(sorted(value for value in self.slitter_slots if value))
 
@@ -1871,14 +1867,6 @@ def _gaps_from_positions(
             f"expects {cursor}."
         )
     return gaps
-
-
-def _point_gap_between_units(low_units: int, high_units: int) -> float:
-    return round(
-        duplo_units_to_clean_points(high_units)
-        - duplo_units_to_clean_points(low_units),
-        3,
-    )
 
 
 def duplo_job_to_profile_fields(job: DuploJob) -> dict[str, Any]:
