@@ -496,3 +496,77 @@ def test_cutter_profile_admin_validates_template_sheet_and_strips_stale_arrays(
     assert "creases" not in duplicate.duplo_settings
     assert duplicate.duplo_settings["job_name"] == "BINARY_NAME"
     assert duplicate.duplo_settings["side_mark_units"] == 30
+
+
+def test_cutter_profile_admin_inch_roundtrip_preserves_exact_fit_geometry(
+    client, django_user_model
+):
+    _login(client, django_user_model, "inch-precision-admin")
+    sheet, _ = _geometry()
+    cut, _ = Size.objects.get_or_create(
+        width=Decimal("432.000"),
+        height=Decimal("648.000"),
+        defaults={"name": "Precision 6 × 9 in"},
+    )
+    profile = CutterProfile.objects.create(
+        name="Exact Fit Margins Profile",
+        duplo_code="003",
+        sheet_size=sheet,
+        cut_size=cut,
+        bleed=Decimal("0.000"),
+        margin_left=Decimal("30.006"),
+        margin_right=Decimal("23.994"),
+        margin_top=Decimal("30.006"),
+        margin_bottom=Decimal("23.994"),
+        gutter_horizontal=Decimal("18.000"),
+        gutter_vertical=Decimal("18.000"),
+        columns=2,
+        rows=2,
+    )
+    change_url = reverse("admin:cutter_cutterprofile_change", args=[profile.pk])
+    response = client.get(change_url)
+    form = response.context["adminform"].form
+    assert form.initial["margin_right"] == "0.33325"
+    payload = response.context["preview_payload"]
+    assert not any("centring" in warning for warning in payload["duplo"]["warnings"])
+
+    # Saving the rendered inch strings must preserve the exact 3-decimal point
+    # geometry instead of drifting and tripping the centring fallback.
+    response = client.post(
+        change_url,
+        {
+            "name": profile.name,
+            "duplo_code": profile.duplo_code,
+            "active": "on",
+            "notes": "",
+            "sheet_size": str(sheet.pk),
+            "cut_size": str(cut.pk),
+            "bleed": form.initial["bleed"],
+            "margin_top": form.initial["margin_top"],
+            "margin_right": form.initial["margin_right"],
+            "margin_bottom": form.initial["margin_bottom"],
+            "margin_left": form.initial["margin_left"],
+            "gutter_horizontal": form.initial["gutter_horizontal"],
+            "gutter_vertical": form.initial["gutter_vertical"],
+            "columns": "2",
+            "rows": "2",
+            "print_barcode": "on",
+            "barcode_x": "",
+            "barcode_y": "",
+            "barcode_width": "1.25",
+            "barcode_height": "0.35",
+            "crease_lines": "[]",
+            "slit_lines": "[]",
+            "perforation_lines": "[]",
+            "duplo_settings": "{}",
+            "pair_template": "",
+        },
+    )
+    assert response.status_code == 302
+    profile.refresh_from_db()
+    assert profile.margin_left == Decimal("30.006")
+    assert profile.margin_right == Decimal("23.994")
+    assert profile.margin_top == Decimal("30.006")
+    assert profile.margin_bottom == Decimal("23.994")
+    assert profile.gutter_horizontal == Decimal("18.000")
+    assert profile.gutter_vertical == Decimal("18.000")

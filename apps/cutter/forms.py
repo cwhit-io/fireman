@@ -14,7 +14,7 @@ from apps.impose.models import ImpositionTemplate
 
 from .models import CutterProfile
 
-_INCH_QUANT = Decimal("0.0001")
+_INCH_QUANT = Decimal("0.000001")
 
 INCH_FIELDS = (
     "bleed",

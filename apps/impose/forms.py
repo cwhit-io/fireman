@@ -14,7 +14,7 @@ from django import forms
 from .models import POINTS_PER_INCH, ImpositionTemplate
 
 _PT = Decimal(str(POINTS_PER_INCH))
-_INCH_QUANT = Decimal("0.0001")
+_INCH_QUANT = Decimal("0.000001")
 _PT_QUANT = Decimal("0.001")
 
 INCH_FIELDS = (
@@ -62,11 +62,11 @@ class InchesDecimalField(forms.DecimalField):
     """Decimal field entered in inches; ``to_python`` returns points."""
 
     def __init__(self, *args, **kwargs):
-        kwargs.setdefault("max_digits", 10)
-        kwargs.setdefault("decimal_places", 4)
+        kwargs.setdefault("max_digits", 12)
+        kwargs.setdefault("decimal_places", 6)
         kwargs.setdefault("required", False)
         kwargs.setdefault("min_value", Decimal("0"))
-        kwargs.setdefault("widget", forms.NumberInput(attrs={"step": "0.001"}))
+        kwargs.setdefault("widget", forms.NumberInput(attrs={"step": "0.000001"}))
         super().__init__(*args, **kwargs)
 
     def to_python(self, value):
