@@ -338,11 +338,34 @@ class ImpositionTemplate(models.Model):
     def __str__(self):
         return self.name
 
+    # Legacy duplicate fields that are kept in sync from a paired CutterProfile
+    # until the Stage 2b retirement migration drops them.
+    _CUTTER_SYNC_FIELDS = (
+        "cut_width",
+        "cut_height",
+        "sheet_width",
+        "sheet_height",
+        "bleed",
+        "margin_top",
+        "margin_right",
+        "margin_bottom",
+        "margin_left",
+        "columns",
+        "rows",
+        "barcode_x",
+        "barcode_y",
+        "barcode_width",
+        "barcode_height",
+        "print_barcode",
+    )
+
     def save(self, *args, **kwargs):
-        """Sync scalar geometry from the linked PrintSize FKs before saving."""
+        """Sync scalar geometry from paired profiles/PrintSize FKs."""
         update_fields = kwargs.get("update_fields")
+        profile = self._paired_cutter_profile()
         if update_fields is None:
             self.sync_geometry_from_sizes()
+            self._sync_scalars_from_cutter_profile(profile)
         else:
             update_fields = set(update_fields)
             if update_fields & {
@@ -355,17 +378,62 @@ class ImpositionTemplate(models.Model):
                 update_fields.update(
                     {"cut_width", "cut_height", "sheet_width", "sheet_height"}
                 )
-                kwargs["update_fields"] = list(update_fields)
+            if profile is not None and (
+                update_fields
+                & {
+                    "cutter_profile",
+                    "cutter_profile_id",
+                    *self._CUTTER_SYNC_FIELDS,
+                }
+            ):
+                self._sync_scalars_from_cutter_profile(profile)
+                update_fields.update(self._CUTTER_SYNC_FIELDS)
+            kwargs["update_fields"] = list(update_fields)
         super().save(*args, **kwargs)
+
+    def _paired_cutter_profile(self):
+        if self.cutter_profile_id is not None:
+            return self.cutter_profile
+        return self._state.fields_cache.get("cutter_profile")
+
+    def _sync_scalars_from_cutter_profile(self, profile):
+        """Mirror paired CutterProfile geometry into legacy duplicate fields."""
+        if profile is None:
+            return
+        if profile.sheet_size_id is not None:
+            self.sheet_width = profile.sheet_size.width
+            self.sheet_height = profile.sheet_size.height
+        if profile.cut_size_id is not None:
+            self.cut_width = profile.cut_size.width
+            self.cut_height = profile.cut_size.height
+        self.bleed = profile.bleed
+        self.margin_top = profile.margin_top
+        self.margin_right = profile.margin_right
+        self.margin_bottom = profile.margin_bottom
+        self.margin_left = profile.margin_left
+        self.columns = profile.columns
+        self.rows = profile.rows
+        self.barcode_x = profile.barcode_x
+        self.barcode_y = profile.barcode_y
+        self.barcode_width = profile.barcode_width
+        self.barcode_height = profile.barcode_height
+        self.print_barcode = profile.print_barcode
 
     def _resolved_sizes(self, size_attr, width_attr, height_attr):
         """Return ``(width, height)`` in points for a template dimension.
 
-        The named ``PrintSize`` FK is authoritative whenever one is linked.
-        Scalar columns remain as a fallback only for legacy templates whose
-        dimensions could not be mapped to an existing ``PrintSize`` during the
-        backfill migration.
+        A paired CutterProfile is authoritative (Stage 2a).  Otherwise the
+        named ``PrintSize`` FK wins, with scalar columns as the legacy fallback
+        for templates whose dimensions could not be mapped to a ``PrintSize``
+        during the backfill migration.
         """
+        profile = self._paired_cutter_profile()
+        if profile is not None:
+            profile_size = (
+                profile.sheet_size if size_attr == "sheet_size" else profile.cut_size
+            )
+            if profile_size is not None:
+                return profile_size.width, profile_size.height
         size = getattr(self, size_attr, None)
         if size is not None:
             return size.width, size.height
@@ -404,6 +472,22 @@ class ImpositionTemplate(models.Model):
     def effective_sheet_height(self):
         dims = self.effective_sheet_dims
         return dims[1] if dims else None
+
+    @property
+    def default_paper_stock_id(self):
+        """Template default stock: explicit default, else paired profile's stock."""
+        if self.paper_stock_id is not None:
+            return self.paper_stock_id
+        if self.printer_profile_id is None:
+            return None
+        profile = self.printer_profile
+        if profile is None or profile.paper_stock_id is None:
+            return None
+        stock = profile.paper_stock
+        if self.cutter_profile is not None and stock is not None:
+            if not self.cutter_profile.sheet_matches_paper_stock(stock):
+                return None
+        return profile.paper_stock_id
 
     def sync_geometry_from_sizes(self):
         """Mirror the linked ``PrintSize`` dimensions into the scalar columns."""

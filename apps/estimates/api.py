@@ -5,7 +5,7 @@ from ninja import Router, Schema
 from ninja.errors import HttpError
 
 from .forms import INK_CHOICES, EstimateLineForm
-from .pricing import STOCKS
+from .pricing import active_stocks
 from .services import EstimateInputError, create_estimate
 
 router = Router(tags=["estimates"])
@@ -65,7 +65,8 @@ def estimate_options(request):
         if value
     ]
     stocks = [
-        {"key": s.key, "name": s.name, "size": s.size, "kind": s.kind} for s in STOCKS
+        {"key": s.key, "name": s.name, "size": s.size, "kind": s.kind}
+        for s in active_stocks()
     ]
     ink = [{"value": value, "label": label} for value, label in INK_CHOICES]
     return {"job_types": job_types, "stocks": stocks, "ink": ink}

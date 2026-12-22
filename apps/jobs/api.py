@@ -2,7 +2,7 @@ import uuid
 from typing import Literal
 
 from django.shortcuts import get_object_or_404
-from ninja import Router, Schema
+from ninja import Field, Router, Schema
 from ninja.files import UploadedFile
 
 router = Router(tags=["jobs"])
@@ -25,6 +25,8 @@ class PrintJobOut(Schema):
     error_message: str
     is_double_sided: bool = False
     fit_mode: str = ""
+    paper_stock_id: int | None = None
+    job_spec: dict = Field(default_factory=dict)
 
     class Config:
         from_attributes = True
@@ -53,6 +55,8 @@ def upload_job(
     name: str = "",
     product_type: str = "",
     routing_preset_id: int | None = None,
+    template_id: int | None = None,
+    paper_stock_id: int | None = None,
     duplex: DuplexMode | None = None,
     fit_mode: FitMode | None = None,
 ):
@@ -67,6 +71,11 @@ def upload_job(
     job.is_double_sided for imposition; optional fit_mode (cover / center)
     sets job.fit_mode. Omitted values keep the model defaults.
     """
+    from ninja.errors import HttpError
+
+    from apps.estimates.models import PaperStock
+    from apps.impose.jobspec import JobSpecError, resolve_job_spec
+    from apps.impose.models import ImpositionTemplate
     from apps.jobs.models import PrintJob
     from apps.jobs.tasks import process_job_task
     from apps.routing.models import RoutingPreset
@@ -75,11 +84,34 @@ def upload_job(
     if routing_preset_id is not None:
         preset = get_object_or_404(RoutingPreset, pk=routing_preset_id)
 
+    template = None
+    if template_id is not None:
+        template = get_object_or_404(ImpositionTemplate, pk=template_id)
+    stock_override = None
+    if paper_stock_id is not None:
+        stock_override = get_object_or_404(PaperStock, pk=paper_stock_id)
+
     options = {}
     if duplex is not None:
         options["is_double_sided"] = duplex != "simplex"
     if fit_mode is not None:
         options["fit_mode"] = fit_mode
+    if template is not None:
+        try:
+            spec = resolve_job_spec(template, paper_stock_override=stock_override)
+        except JobSpecError as exc:
+            raise HttpError(400, str(exc)) from None
+        options["job_spec"] = spec.to_dict()
+        if spec.media.paper_stock_id:
+            options["paper_stock"] = PaperStock.objects.filter(
+                pk=spec.media.paper_stock_id
+            ).first()
+        if preset is None:
+            preset = template.routing_preset
+        options["imposition_template"] = template
+        options["cutter_program"] = template.cutter_program
+    elif stock_override is not None:
+        options["paper_stock"] = stock_override
 
     job = PrintJob.objects.create(
         name=name or file.name,

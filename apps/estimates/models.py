@@ -21,6 +21,14 @@ class Estimate(models.Model):
         max_digits=12, decimal_places=3, null=True, blank=True
     )
     paper_unknown = models.BooleanField(default=False)
+    paper_stock = models.ForeignKey(
+        "estimates.PaperStock",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="estimates",
+        help_text="Primary resolved PaperStock for this estimate (nullable snapshot link).",
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,

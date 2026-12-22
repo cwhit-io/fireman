@@ -24,6 +24,7 @@ def send_job_task(job_id: str, duplex_override: str | None = None) -> dict | Non
     *duplex_override* (simplex / duplex_long / duplex_short) overrides the
     preset's duplex for this send only.
     """
+    from apps.impose.jobspec import JobSpecError, job_spec_from_job
     from apps.jobs.models import PrintJob
     from apps.jobs.services import compute_fiery_name
     from apps.routing.services import get_fiery_transport, send_to_fiery
@@ -31,17 +32,44 @@ def send_job_task(job_id: str, duplex_override: str | None = None) -> dict | Non
     try:
         job = PrintJob.objects.select_related(
             "imposition_template",
+            "imposition_template__cutter_profile",
             "imposition_template__cutter_program",
+            "imposition_template__printer_profile__paper_stock",
+            "imposition_template__routing_preset",
             "cutter_program",
             "routing_preset",
+            "paper_stock",
         ).get(pk=job_id)
     except PrintJob.DoesNotExist:
         return None
 
     preset = job.routing_preset
-    if not preset:
-        logger.warning("No routing preset for job %s", job_id)
+    spec = None
+    has_snapshot = isinstance(job.job_spec, dict) and bool(job.job_spec.get("geometry"))
+    if job.imposition_template_id or has_snapshot:
+        try:
+            spec = job_spec_from_job(job, use_snapshot=True)
+        except JobSpecError as exc:
+            logger.warning("Could not resolve JobSpec for job %s: %s", job_id, exc)
+            spec = None
+
+    use_spec = bool(spec is not None and spec.print.has_target)
+    if not use_spec and not preset:
+        logger.warning("No routing preset or PrinterProfile for job %s", job_id)
         return None
+
+    if use_spec:
+        update_fields = []
+        if job.job_spec != spec.to_dict():
+            job.job_spec = spec.to_dict()
+            update_fields.append("job_spec")
+        stock_id = spec.media.paper_stock_id
+        if stock_id is not None and job.paper_stock_id != stock_id:
+            job.paper_stock_id = stock_id
+            update_fields.append("paper_stock")
+        if update_fields:
+            update_fields.append("updated_at")
+            job.save(update_fields=update_fields)
 
     pdf_file = job.imposed_file or job.file
     if not pdf_file:
@@ -60,11 +88,13 @@ def send_job_task(job_id: str, duplex_override: str | None = None) -> dict | Non
             "Sending job %s via %s to %s with title %r",
             job.pk,
             transport,
-            preset.printer_queue,
+            (spec.print.printer_queue if use_spec else preset.printer_queue),
             title,
         )
         sheet_size_pt = None
-        if job.imposition_template_id and job.imposed_file:
+        if use_spec:
+            sheet_size_pt = spec.sheet_size_pt
+        elif job.imposition_template_id:
             tmpl = job.imposition_template
             dims = tmpl.effective_sheet_dims if tmpl else None
             if dims:
@@ -77,6 +107,7 @@ def send_job_task(job_id: str, duplex_override: str | None = None) -> dict | Non
             duplex_override=duplex_override,
             sheet_size_pt=sheet_size_pt,
             via="ipp",
+            job_spec=spec if use_spec else None,
         )
         fiery_job_id = result.get("fiery_job_id") if isinstance(result, dict) else None
         if fiery_job_id:

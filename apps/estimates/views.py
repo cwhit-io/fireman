@@ -6,7 +6,13 @@ from django.views.decorators.http import require_POST
 
 from .forms import EstimateHeaderForm, LineFormSet, initial_from_spec, spec_from_cleaned
 from .models import Estimate
-from .pricing import RATE_INFO, PricingError, price_estimate, stock_size_for_sheet
+from .pricing import (
+    RATE_INFO,
+    PricingError,
+    price_estimate,
+    resolve_estimate_paper_stock,
+    stock_size_for_sheet,
+)
 
 # Quantity presets shown as chips above the Quantity box.
 QUANTITY_CHIPS = (100, 500, 1000, 2500, 5000)
@@ -75,6 +81,7 @@ def _save(request, estimate, header, specs, quote):
     estimate.per_piece = quote.per_piece
     estimate.paper_unknown = quote.paper_unknown
     estimate.result = quote.as_dict()
+    estimate.paper_stock = resolve_estimate_paper_stock(specs)
     estimate.save()
     return estimate
 
@@ -101,24 +108,27 @@ def _page_context(estimate, header, formset, quote, banner_error):
 
 def _size_templates():
     """Imposition templates for the Size list, with copies per sheet and stock size."""
+    from apps.impose.jobspec import resolve_geometry
     from apps.impose.models import ImpositionTemplate
 
     rows = ImpositionTemplate.objects.select_related(
-        "product_category", "sheet_size", "cut_size"
+        "product_category",
+        "sheet_size",
+        "cut_size",
+        "cutter_profile__sheet_size",
+        "cutter_profile__cut_size",
     ).order_by("product_category__name", "name")
     templates = []
     for t in rows:
-        sheet_dims = t.effective_sheet_dims
+        geometry, _warnings = resolve_geometry(t, validate_fit=False, warn=False)
         templates.append(
             {
                 "id": t.pk,
                 "name": t.picker_label,
                 "category_id": t.product_category_id or "",
-                "up": (t.columns or 1) * (t.rows or 1),
-                "stock_size": (
-                    stock_size_for_sheet(sheet_dims[0], sheet_dims[1])
-                    if sheet_dims
-                    else ""
+                "up": max(1, int(geometry.columns) * int(geometry.rows)),
+                "stock_size": stock_size_for_sheet(
+                    geometry.sheet_width, geometry.sheet_height
                 ),
             }
         )

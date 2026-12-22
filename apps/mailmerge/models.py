@@ -138,6 +138,21 @@ class MailMergeJob(models.Model):
     def __str__(self):
         return self.name or str(self.id)
 
+    @property
+    def printer_display_name(self) -> str:
+        tmpl = self.impose_template if self.impose_template_id else None
+        if tmpl is None:
+            return ""
+        if tmpl.printer_profile_id and tmpl.printer_profile is not None:
+            return tmpl.printer_profile.name
+        if tmpl.routing_preset_id and tmpl.routing_preset is not None:
+            return tmpl.routing_preset.name
+        return ""
+
+    @property
+    def has_printer_target(self) -> bool:
+        return bool(self.printer_display_name)
+
 
 FONT_CHOICES = [
     ("Helvetica", "Helvetica"),

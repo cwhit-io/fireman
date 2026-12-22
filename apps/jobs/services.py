@@ -17,10 +17,49 @@ __all__ = [
     "generate_job_thumbnail",
     "impose_job_to_storage",
     "purge_unsaved_jobs",
+    "resolve_and_persist_job_spec",
     "run_preflight_for_job",
     "validate_and_repair_pdf",
     "validate_pdf_file",
 ]
+
+
+def _routing_override_for_job(job, template):
+    """Return a job RoutingPreset when it intentionally differs from template."""
+    job_preset_id = getattr(job, "routing_preset_id", None)
+    template_preset_id = getattr(template, "routing_preset_id", None)
+    if (
+        job_preset_id is not None
+        and template_preset_id is not None
+        and job_preset_id != template_preset_id
+    ):
+        return getattr(job, "routing_preset", None)
+    return None
+
+
+def resolve_and_persist_job_spec(job, *, commit: bool = True, fiery_properties=None):
+    """Resolve the job's JobSpec and persist the JSON snapshot on the job."""
+    from apps.impose.jobspec import resolve_job_spec
+
+    template = job.imposition_template
+    if template is None:
+        raise ValueError("No imposition template assigned.")
+    spec = resolve_job_spec(
+        template,
+        paper_stock_override=getattr(job, "paper_stock", None),
+        routing_preset_override=_routing_override_for_job(job, template),
+        fiery_properties=fiery_properties,
+    )
+    if commit:
+        update_fields = ["job_spec", "updated_at"]
+        job.job_spec = spec.to_dict()
+        stock_id = spec.media.paper_stock_id
+        if stock_id is not None and getattr(job, "paper_stock_id", None) != stock_id:
+            job.paper_stock_id = stock_id
+            update_fields.append("paper_stock")
+        if getattr(job, "pk", None) is not None:
+            job.save(update_fields=update_fields)
+    return spec
 
 
 def compute_fiery_name(job) -> str:
@@ -31,7 +70,24 @@ def compute_fiery_name(job) -> str:
     """
     from core.services import get_job_barcode_config
 
-    preset_name = job.routing_preset.name if job.routing_preset else ""
+    preset_name = ""
+    spec = getattr(job, "job_spec", None)
+    if isinstance(spec, dict):
+        print_block = spec.get("print") if isinstance(spec.get("print"), dict) else {}
+        preset_name = str(
+            print_block.get("printer_profile_name")
+            or print_block.get("legacy_routing_preset_name")
+            or ""
+        )
+    if not preset_name and getattr(job, "routing_preset_id", None):
+        preset_name = job.routing_preset.name if job.routing_preset else ""
+    if not preset_name and getattr(job, "imposition_template_id", None):
+        tmpl = job.imposition_template
+        if tmpl is not None:
+            if tmpl.printer_profile_id and tmpl.printer_profile is not None:
+                preset_name = tmpl.printer_profile.name
+            elif tmpl.routing_preset_id and tmpl.routing_preset is not None:
+                preset_name = tmpl.routing_preset.name
     raw_name = Path(job.name).stem if job.name else f"job-{job.pk}"
     bc = get_job_barcode_config(job)
     barcode_suffix = f"_{bc['barcode_value']}" if bc["barcode_value"] else ""
@@ -53,10 +109,19 @@ def run_preflight_for_job(job, pdf_bytes: bytes | None = None) -> None:
     trim_w = trim_h = 0.0
     tmpl = job.imposition_template
     if tmpl:
-        cut_dims = tmpl.effective_cut_dims
-        if cut_dims:
-            trim_w = float(cut_dims[0])
-            trim_h = float(cut_dims[1])
+        from apps.impose.jobspec import JobSpecError, resolve_geometry
+
+        try:
+            geometry, _warnings = resolve_geometry(tmpl, validate_fit=False, warn=False)
+            cut_w = geometry.cut_width
+            cut_h = geometry.cut_height
+        except JobSpecError:
+            dims = tmpl.effective_cut_dims
+            cut_w = dims[0] if dims else None
+            cut_h = dims[1] if dims else None
+        if cut_w is not None and cut_h is not None:
+            trim_w = float(cut_w)
+            trim_h = float(cut_h)
 
     if pdf_bytes is None:
         try:
@@ -268,6 +333,9 @@ def impose_job_to_storage(job, tmpl=None) -> None:
     template = tmpl or job.imposition_template
     if not template:
         raise ValueError("No imposition template assigned.")
+
+    # Resolve and persist the immutable JobSpec snapshot before imposing.
+    resolve_and_persist_job_spec(job, commit=True)
 
     bc = get_job_barcode_config(job)
     stem = Path(job.name).stem if job.name else f"job_{job.pk}"

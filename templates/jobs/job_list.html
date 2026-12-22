@@ -70,14 +70,14 @@
               <div class="min-w-0 flex-1">
                 <a href="{% url 'jobs:detail' job.pk %}" class="link link-hover text-base font-semibold block truncate">{{ job.name|default:job.pk }}</a>
                 <p class="text-xs text-base-content/60 mt-0.5 whitespace-nowrap">{{ job.page_count|default:"—" }} pgs · {{ job.page_size_label }}</p>
-                {% if job.imposition_template or job.cutter_program and job.cutter_program.duplo_code %}
+                {% if job.imposition_template or job.has_cutter %}
                 <p class="text-xs text-base-content/70 mt-1 whitespace-nowrap">
-                  {% if job.cutter_program and job.cutter_program.duplo_code and job.imposition_template %}
-                  #{{ job.cutter_program.duplo_code }}  |  {{ job.imposition_template.name }}
+                  {% if job.cutter_duplo_code and job.imposition_template %}
+                  #{{ job.cutter_duplo_code }}  |  {{ job.imposition_template.name }}
                   {% elif job.imposition_template %}
                   {{ job.imposition_template.name }}
                   {% else %}
-                  #{{ job.cutter_program.duplo_code }}
+                  #{{ job.cutter_duplo_code }}
                   {% endif %}
                 </p>
                 {% endif %}
@@ -88,7 +88,7 @@
               </div>
               <div class="flex items-center gap-2 shrink-0">
                 {% include "jobs/_status_badge.html" with job=job size="sm" %}
-                {% if job.routing_preset %}
+                {% if job.has_printer_target %}
                 <form method="post" action="{% url 'jobs:resend' job.pk %}">
                   {% csrf_token %}
                   {% if job.is_double_sided %}<input type="hidden" name="is_double_sided" value="1">{% endif %}
@@ -135,12 +135,12 @@
                 <div class="text-xs text-base-content/60 mt-0.5 whitespace-nowrap">{{ job.page_count|default:"—" }} pgs · {{ job.page_size_label }}</div>
               </td>
               <td class="px-3 py-4 text-sm whitespace-nowrap">
-                {% if job.cutter_program and job.cutter_program.duplo_code and job.imposition_template %}
-                #{{ job.cutter_program.duplo_code }}  |  {{ job.imposition_template.name }}
+                {% if job.cutter_duplo_code and job.imposition_template %}
+                #{{ job.cutter_duplo_code }}  |  {{ job.imposition_template.name }}
                 {% elif job.imposition_template %}
                 {{ job.imposition_template.name }}
-                {% elif job.cutter_program and job.cutter_program.duplo_code %}
-                #{{ job.cutter_program.duplo_code }}
+                {% elif job.cutter_duplo_code %}
+                #{{ job.cutter_duplo_code }}
                 {% else %}
                 <span class="text-base-content/40 text-xs">—</span>
                 {% endif %}
@@ -151,7 +151,7 @@
             </td>
               <td class="px-3 py-4">{% include "jobs/_status_badge.html" with job=job %}</td>
               <td class="px-3 py-4 text-right flex items-center justify-end gap-2">
-                {% if job.routing_preset %}
+                {% if job.has_printer_target %}
                 <form method="post" action="{% url 'jobs:resend' job.pk %}">
                   {% csrf_token %}
                   {% if job.is_double_sided %}<input type="hidden" name="is_double_sided" value="1">{% endif %}
@@ -195,14 +195,14 @@
           <div class="min-w-0 flex-1">
             <a href="{% url 'jobs:detail' job.pk %}" class="link link-hover text-base font-semibold block truncate">{{ job.name|default:job.pk }}</a>
             <p class="text-xs text-base-content/60 mt-0.5 whitespace-nowrap">{{ job.page_count|default:"—" }} pgs · {{ job.page_size_label }}</p>
-            {% if job.imposition_template or job.cutter_program and job.cutter_program.duplo_code %}
+            {% if job.imposition_template or job.has_cutter %}
             <p class="text-xs text-base-content/70 mt-1 whitespace-nowrap">
-              {% if job.cutter_program and job.cutter_program.duplo_code and job.imposition_template %}
-              #{{ job.cutter_program.duplo_code }}  |  {{ job.imposition_template.name }}
+              {% if job.cutter_duplo_code and job.imposition_template %}
+              #{{ job.cutter_duplo_code }}  |  {{ job.imposition_template.name }}
               {% elif job.imposition_template %}
               {{ job.imposition_template.name }}
               {% else %}
-              #{{ job.cutter_program.duplo_code }}
+              #{{ job.cutter_duplo_code }}
               {% endif %}
             </p>
             {% endif %}
@@ -264,12 +264,12 @@
             <div class="text-xs text-base-content/60 mt-0.5 whitespace-nowrap">{{ job.page_count|default:"—" }} pgs · {{ job.page_size_label }}</div>
           </td>
           <td class="px-3 py-4 text-sm whitespace-nowrap">
-            {% if job.cutter_program and job.cutter_program.duplo_code and job.imposition_template %}
-            #{{ job.cutter_program.duplo_code }}  |  {{ job.imposition_template.name }}
+            {% if job.cutter_duplo_code and job.imposition_template %}
+            #{{ job.cutter_duplo_code }}  |  {{ job.imposition_template.name }}
             {% elif job.imposition_template %}
             {{ job.imposition_template.name }}
-            {% elif job.cutter_program and job.cutter_program.duplo_code %}
-            #{{ job.cutter_program.duplo_code }}
+            {% elif job.cutter_duplo_code %}
+            #{{ job.cutter_duplo_code }}
             {% else %}
             <span class="text-base-content/40 text-xs">—</span>
             {% endif %}

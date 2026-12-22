@@ -288,6 +288,87 @@ def get_fiery_transport() -> str:
     return transport
 
 
+_DUPLEX_TO_EF = {
+    "duplex_long": "TopTop",
+    "duplex_short": "TopBottom",
+    "simplex": "False",
+}
+
+
+def build_cups_preset_from_spec(spec):
+    """Build a RoutingPreset-shaped adapter from a resolved JobSpec.
+
+    The CUPS fallback uses the same profile print settings and PaperStock media
+    identity: duplex/color/copies, Fiery options, extra lpr options, queue,
+    and catalog media attributes.  Fiery API-only pcmid is mapped to the Fiery
+    PPD key ``EFPCMID`` for CUPS.
+    """
+    from types import SimpleNamespace
+
+    print_spec = spec.print
+    media = spec.media
+    options: dict[str, str] = {}
+    for key, value in (print_spec.fiery_options or {}).items():
+        if value is None or str(value).strip() == "":
+            continue
+        text = str(value).strip()
+        if text.upper().endswith("DEF"):
+            continue
+        options[str(key)] = text
+
+    duplex = str(print_spec.duplex or "auto").strip().lower()
+    if duplex in _DUPLEX_TO_EF:
+        options["EFDuplex"] = _DUPLEX_TO_EF[duplex]
+    color_mode = str(print_spec.color_mode or "auto").strip().lower()
+    if color_mode == "color":
+        options["EFColorMode"] = "CMYK"
+    elif color_mode in {"bw", "black", "grayscale", "gray"}:
+        options["EFColorMode"] = "Grayscale"
+
+    if media is not None:
+        if media.pcmid:
+            options["EFPCMID"] = str(media.pcmid)
+        for source_attr, target in (
+            ("media_type", "EFMediaType"),
+            ("media_weight", "EFMediaWeight"),
+            ("media_color", "EFMediaColor"),
+            ("print_size", "EFPrintSize"),
+        ):
+            value = str(getattr(media, source_attr, "") or "").strip()
+            if value and not value.upper().endswith("DEF"):
+                options[target] = value
+
+    name = (
+        print_spec.printer_profile_name
+        or print_spec.legacy_routing_preset_name
+        or "JobSpec"
+    )
+    return SimpleNamespace(
+        name=name,
+        printer_queue=print_spec.printer_queue or "fiery_hold",
+        copies=max(1, int(print_spec.copies or 1)),
+        fiery_options=options,
+        extra_lpr_options=print_spec.extra_lpr_options or "",
+        hold=bool(print_spec.hold),
+    )
+
+
+def _validate_spec_attributes(spec, attributes: dict[str, str]) -> None:
+    """Validate mapped attributes against cached/live Fiery v4 properties."""
+    from .properties import get_cached_fiery_properties, validate_fiery_attributes
+
+    props = get_cached_fiery_properties()
+    if not props:
+        return
+    errors = validate_fiery_attributes(attributes, props)
+    if errors:
+        from apps.routing.fiery_api import FieryValidationError
+
+        raise FieryValidationError(
+            "Fiery v4 property constraints rejected the JobSpec: " + "; ".join(errors)
+        )
+
+
 def send_to_fiery_api(
     pdf_path: str,
     preset,
@@ -300,6 +381,7 @@ def send_to_fiery_api(
     copies: int | None = None,
     extra_attributes: dict[str, str] | None = None,
     client=None,
+    job_spec=None,
 ) -> dict:
     """Send *pdf_path* to the Fiery Hold queue via the Fiery REST API v5.
 
@@ -311,15 +393,34 @@ def send_to_fiery_api(
         _is_hold_override,
         _unwrap_attr_key,
         get_pooled_fiery_client,
+        map_job_spec_to_fiery_attributes,
         map_preset_to_fiery_attributes,
     )
 
     effective_copies = copies if copies is not None else getattr(preset, "copies", 1)
+    pcmid = None
+    preset_id = None
 
-    if print_user:
-        extra_attributes = {"user name": print_user, **(extra_attributes or {})}
-
-    if dry_run:
+    if job_spec is not None:
+        effective_copies = (
+            copies if copies is not None else getattr(job_spec.print, "copies", 1)
+        )
+        spec_sheet = sheet_size_pt or job_spec.sheet_size_pt
+        attributes, warnings = map_job_spec_to_fiery_attributes(
+            job_spec,
+            pdf_path=pdf_path,
+            sheet_size_pt=spec_sheet,
+            copies=effective_copies,
+            duplex_override=duplex_override,
+        )
+        pcmid = str(getattr(job_spec.media, "pcmid", "") or "").strip() or None
+        preset_id = (
+            str(getattr(job_spec.print, "fiery_preset_id", "") or "").strip() or None
+        )
+        if attributes.get("pcmid"):
+            pcmid = pcmid or str(attributes.pop("pcmid")).strip()
+        _validate_spec_attributes(job_spec, attributes)
+    else:
         attributes, warnings = map_preset_to_fiery_attributes(
             preset,
             pdf_path=pdf_path,
@@ -327,6 +428,11 @@ def send_to_fiery_api(
             copies=effective_copies,
             duplex_override=duplex_override,
         )
+
+    if print_user:
+        extra_attributes = {"user name": print_user, **(extra_attributes or {})}
+
+    if dry_run:
         if extra_attributes:
             for raw_key, raw_val in extra_attributes.items():
                 key = _unwrap_attr_key(str(raw_key))
@@ -355,20 +461,22 @@ def send_to_fiery_api(
             "queue": "hold",
             "elapsed_ms": 0.0,
             "warnings": warnings,
+            "pcmid": pcmid,
+            "preset": preset_id,
         }
 
-    if client is not None:
-        result = client.submit_pdf_to_hold(
+    target_client = client if client is not None else get_pooled_fiery_client()
+    if job_spec is not None:
+        result = target_client.submit_pdf_to_hold(
             pdf_path,
             title=title,
-            preset=preset,
-            sheet_size_pt=sheet_size_pt,
-            copies=effective_copies,
-            duplex_override=duplex_override,
+            attributes=attributes,
+            pcmid=pcmid,
+            preset_id=preset_id,
             extra_attributes=extra_attributes,
         )
     else:
-        result = get_pooled_fiery_client().submit_pdf_to_hold(
+        result = target_client.submit_pdf_to_hold(
             pdf_path,
             title=title,
             preset=preset,
@@ -414,12 +522,17 @@ def send_to_fiery(
     sheet_size_pt: tuple[float, float] | None = None,
     extra_attributes: dict[str, str] | None = None,
     via: str = "ipp",
+    job_spec=None,
 ) -> dict | subprocess.CompletedProcess | None:
     """Dispatch PDF routing according to ``settings.FIERY_TRANSPORT``.
 
     - ``"cups"`` (default): preserves the existing ``lp`` (IPP) / ``lpr`` (LPD) path.
     - ``"api"``: sends to the Fiery Hold queue via Fiery REST API v5 and returns
       a dict including ``fiery_job_id``.
+
+    When *job_spec* is supplied (PrinterProfile + PaperStock snapshot), the API
+    path maps attributes from it and the CUPS path uses an equivalent preset
+    adapter built from it.
     """
     transport = get_fiery_transport()
     if transport == "api":
@@ -432,12 +545,16 @@ def send_to_fiery(
             print_user=print_user,
             sheet_size_pt=sheet_size_pt,
             extra_attributes=extra_attributes,
+            job_spec=job_spec,
         )
 
+    effective_preset = (
+        build_cups_preset_from_spec(job_spec) if job_spec is not None else preset
+    )
     if via == "lpr":
         return send_to_fiery_lpr(
             pdf_path,
-            preset,
+            effective_preset,
             dry_run=dry_run,
             title=title,
             duplex_override=duplex_override,
@@ -448,8 +565,8 @@ def send_to_fiery(
 
     return send_to_fiery_ipp(
         pdf_path,
-        preset.printer_queue,
-        preset,
+        effective_preset.printer_queue,
+        effective_preset,
         dry_run=dry_run,
         title=title,
         print_user=print_user,

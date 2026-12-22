@@ -13,6 +13,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import IO
 
+from .jobspec import resolve_geometry
+
 logger = logging.getLogger(__name__)
 
 # ── PDF geometry helpers ───────────────────────────────────────────────────
@@ -737,20 +739,24 @@ def _compute_cell_margins(
     margin_right: float,
     margin_bottom: float,
     margin_left: float,
+    gutter_horizontal: float = 0.0,
+    gutter_vertical: float = 0.0,
 ) -> tuple[float, float, float, float]:
     """Return ``(cell_w, cell_h, eff_margin_left, eff_margin_top)``."""
-    cell_w = (sheet_width - margin_left - margin_right) / columns
-    cell_h = (sheet_height - margin_top - margin_bottom) / rows
+    grid_w = max(0, columns - 1) * gutter_horizontal
+    grid_h = max(0, rows - 1) * gutter_vertical
+    cell_w = (sheet_width - margin_left - margin_right - grid_w) / columns
+    cell_h = (sheet_height - margin_top - margin_bottom - grid_h) / rows
     if (
         margin_top == 0
         and margin_right == 0
         and margin_bottom == 0
         and margin_left == 0
     ):
-        grid_w = columns * cell_w
-        grid_h = rows * cell_h
-        margin_left = (sheet_width - grid_w) / 2
-        margin_top = (sheet_height - grid_h) / 2
+        total_w = columns * cell_w + grid_w
+        total_h = rows * cell_h + grid_h
+        margin_left = (sheet_width - total_w) / 2
+        margin_top = (sheet_height - total_h) / 2
     return cell_w, cell_h, margin_left, margin_top
 
 
@@ -786,6 +792,8 @@ def _place_source_on_sheet(
     margin_top: float,
     bleed: float,
     fit_mode: str,
+    gutter_horizontal: float = 0.0,
+    gutter_vertical: float = 0.0,
 ) -> None:
     """Compute placement for *src_page* in cell *(col, row)* and emit draw ops."""
     from pypdf.generic import NameObject
@@ -819,8 +827,10 @@ def _place_source_on_sheet(
         src_media_bottom,
     ) = meta
 
-    cell_trim_left = margin_left + col * cell_w + bleed
-    cell_trim_bottom = sheet_height - margin_top - (row + 1) * cell_h + bleed
+    cell_trim_left = margin_left + col * (cell_w + gutter_horizontal) + bleed
+    cell_trim_bottom = (
+        sheet_height - margin_top - (row + 1) * cell_h - row * gutter_vertical + bleed
+    )
 
     placement = compute_artwork_placement(
         src_trim_w=src_trim_w,
@@ -886,6 +896,8 @@ def _impose_pages_to_writer(
     fit_mode: str = FIT_COVER,
     repeat_each_page: bool = False,
     first_page_only: bool = False,
+    gutter_horizontal: float = 0.0,
+    gutter_vertical: float = 0.0,
 ) -> None:
     """Core single-pass imposition builder using shared Form XObjects."""
     from pypdf import PageObject
@@ -906,6 +918,8 @@ def _impose_pages_to_writer(
         margin_right,
         margin_bottom,
         margin_left,
+        gutter_horizontal,
+        gutter_vertical,
     )
 
     src_meta: dict = {}
@@ -934,6 +948,8 @@ def _impose_pages_to_writer(
                     margin_top=eff_top,
                     bleed=bleed,
                     fit_mode=fit_mode,
+                    gutter_horizontal=gutter_horizontal,
+                    gutter_vertical=gutter_vertical,
                 )
             _finalize_sheet(sheet, sheet_xobjs, sheet_stream)
             writer.add_page(sheet)
@@ -963,6 +979,8 @@ def _impose_pages_to_writer(
                     margin_top=eff_top,
                     bleed=bleed,
                     fit_mode=fit_mode,
+                    gutter_horizontal=gutter_horizontal,
+                    gutter_vertical=gutter_vertical,
                 )
             _finalize_sheet(sheet, sheet_xobjs, sheet_stream)
             writer.add_page(sheet)
@@ -981,6 +999,8 @@ def impose_nup(
     margin_bottom: float = 0.0,
     margin_left: float = 0.0,
     fit_mode: str = FIT_COVER,
+    gutter_horizontal: float = 0.0,
+    gutter_vertical: float = 0.0,
 ) -> None:
     """
     Tile *columns × rows* source pages onto new press sheets and write to *output_pdf*.
@@ -1014,6 +1034,8 @@ def impose_nup(
         margin_left=margin_left,
         fit_mode=fit_mode,
         repeat_each_page=False,
+        gutter_horizontal=gutter_horizontal,
+        gutter_vertical=gutter_vertical,
     )
     writer.write(output_pdf)
 
@@ -1032,6 +1054,8 @@ def impose_step_repeat(
     margin_left: float = 0.0,
     fit_mode: str = FIT_COVER,
     first_page_only: bool = False,
+    gutter_horizontal: float = 0.0,
+    gutter_vertical: float = 0.0,
 ) -> None:
     """Repeat each source page *columns × rows* times on its own output sheet.
 
@@ -1059,6 +1083,8 @@ def impose_step_repeat(
         fit_mode=fit_mode,
         repeat_each_page=True,
         first_page_only=first_page_only,
+        gutter_horizontal=gutter_horizontal,
+        gutter_vertical=gutter_vertical,
     )
     writer.write(output_pdf)
 
@@ -1076,6 +1102,8 @@ def impose_double_sided_nup(
     margin_bottom: float = 0.0,
     margin_left: float = 0.0,
     fit_mode: str = FIT_COVER,
+    gutter_horizontal: float = 0.0,
+    gutter_vertical: float = 0.0,
 ) -> None:
     """Impose a double-sided job: each source page fills one output sheet.
 
@@ -1107,6 +1135,8 @@ def impose_double_sided_nup(
         margin_left=margin_left,
         fit_mode=fit_mode,
         repeat_each_page=True,
+        gutter_horizontal=gutter_horizontal,
+        gutter_vertical=gutter_vertical,
     )
     writer.write(output_pdf)
 
@@ -1137,69 +1167,70 @@ def impose_business_card_21up(
 def get_template_effective_margins(template) -> dict:
     """Return the effective margins and cell geometry for *template*.
 
-    Used by both :func:`impose_from_template` and callers that need to place
-    content (e.g. address blocks) at the same cell positions as the imposed
-    artwork — so both always use identical layout maths without duplication.
-
-    Returns a dict with keys:
-        sheet_w, sheet_h, bleed,
-        margin_left, margin_right, margin_top, margin_bottom,
-        cols, rows,
-        cell_w, cell_h          — per-cell size (includes bleed on both sides)
-        cell_trim_w, cell_trim_h — trim area inside bleed
+    Reads the paired ``CutterProfile`` geometry (sheet, cut, bleed, margins,
+    gutters, grid, barcode rect and duplo code).  Falls back to the legacy
+    template scalar fields only when ``cutter_profile`` is null, logging a
+    warning.  Used by :func:`impose_from_template` and callers that need to
+    place content at the same cell positions as the imposed artwork.
     """
-    sheet_dims = template.effective_sheet_dims
-    sheet_w = float(sheet_dims[0])
-    sheet_h = float(sheet_dims[1])
-    bleed = float(template.bleed)
-    cols = template.columns
-    rows = template.rows
+    geometry, warnings = resolve_geometry(template, validate_fit=False, warn=True)
+    bleed = geometry.bleed
+    sheet_w = geometry.sheet_width
+    sheet_h = geometry.sheet_height
+    cell_w = geometry.cell_width
+    cell_h = geometry.cell_height
 
-    cut_dims = template.effective_cut_dims
-    cut_w = float(cut_dims[0]) if cut_dims else None
-    cut_h = float(cut_dims[1]) if cut_dims else None
-
-    if cut_w is not None and cut_h is not None:
-        # Cell size is always derived from the physical cut dimensions — these
-        # are the blade positions the cutter program expects, so they must never
-        # be recalculated from sheet / rows / cols even when the grid overflows.
-        cell_w = cut_w + 2 * bleed
-        cell_h = cut_h + 2 * bleed
-        grid_w = cols * cell_w
-        grid_h = rows * cell_h
-        if grid_w <= sheet_w and grid_h <= sheet_h:
-            margin_left = (sheet_w - grid_w) / 2
-            margin_right = margin_left
-            margin_top = (sheet_h - grid_h) / 2
-            margin_bottom = margin_top
-        else:
-            # Grid overflows the sheet — anchor at origin with zero margins.
-            # The template data (columns/rows) needs to be corrected, but we
-            # still honour cut_w/cut_h so cut marks and artwork share the same
-            # cell orientation.
+    # Preserve legacy overflow behaviour: when the cut grid overflows, keep the
+    # cut-derived cell size and anchor the grid at origin with zero margins.
+    if geometry.cut_width is not None and geometry.cut_height is not None:
+        grid_w = (
+            geometry.columns * cell_w
+            + max(0, geometry.columns - 1) * geometry.gutter_horizontal
+        )
+        grid_h = (
+            geometry.rows * cell_h
+            + max(0, geometry.rows - 1) * geometry.gutter_vertical
+        )
+        if grid_w > sheet_w + 1e-6 or grid_h > sheet_h + 1e-6:
             margin_left = margin_right = margin_top = margin_bottom = 0.0
+        else:
+            margin_left = geometry.margin_left
+            margin_right = geometry.margin_right
+            margin_top = geometry.margin_top
+            margin_bottom = geometry.margin_bottom
     else:
-        margin_left = float(template.margin_left)
-        margin_right = float(template.margin_right)
-        margin_top = float(template.margin_top)
-        margin_bottom = float(template.margin_bottom)
-        cell_w = (sheet_w - margin_left - margin_right) / cols
-        cell_h = (sheet_h - margin_top - margin_bottom) / rows
+        margin_left = geometry.margin_left
+        margin_right = geometry.margin_right
+        margin_top = geometry.margin_top
+        margin_bottom = geometry.margin_bottom
 
     return {
         "sheet_w": sheet_w,
         "sheet_h": sheet_h,
         "bleed": bleed,
-        "cols": cols,
-        "rows": rows,
+        "cols": geometry.columns,
+        "rows": geometry.rows,
         "margin_left": margin_left,
         "margin_right": margin_right,
         "margin_top": margin_top,
         "margin_bottom": margin_bottom,
+        "gutter_horizontal": geometry.gutter_horizontal,
+        "gutter_vertical": geometry.gutter_vertical,
         "cell_w": cell_w,
         "cell_h": cell_h,
         "cell_trim_w": cell_w - 2 * bleed,
         "cell_trim_h": cell_h - 2 * bleed,
+        "barcode_x": geometry.barcode_x,
+        "barcode_y": geometry.barcode_y,
+        "barcode_width": geometry.barcode_width,
+        "barcode_height": geometry.barcode_height,
+        "print_barcode": geometry.print_barcode,
+        "duplo_code": geometry.duplo_code,
+        "crease_lines": geometry.crease_lines,
+        "slit_lines": geometry.slit_lines,
+        "perforation_lines": geometry.perforation_lines,
+        "source": geometry.source,
+        "warnings": warnings,
     }
 
 
@@ -1219,6 +1250,10 @@ def impose_from_template(
 ) -> None:
     """Dispatch imposition to the right function based on *template* settings.
 
+    Geometry, grid, barcode placement, duplo code, and line definitions come
+    from the template's paired ``CutterProfile`` (legacy template fields are a
+    warned fallback only when no cutter profile is paired).
+
     Modes
     -----
     * ``pages_are_unique=False``:
@@ -1237,22 +1272,8 @@ def impose_from_template(
     stretches artwork to fill trim + bleed (default), ``FIT_CENTER`` fits it
     inside the trim area, centred at its own size.
 
-    Post-processing overlays
-    ------------------------
-    When *barcode_value* is set, the matching TIF barcode is stamped on every
-    output sheet.  The position is taken from the explicit *barcode_x* /
-    *barcode_y* kwargs first (supplied by the cutter program), falling back to
-    the template's own ``barcode_x`` / ``barcode_y`` fields.
-
-    When *cut_marks* is ``True``, hairline crop marks are drawn at every cell
-    corner on every output sheet to guide the cutter operator.
-
-    Margin computation
-    ------------------
-    When the template specifies ``cut_width`` and ``cut_height``, the cell
-    size is derived from those dimensions (cut + 2 × bleed) and the grid is
-    centred on the sheet automatically.  If the cut-size grid would overflow
-    the sheet the template's explicit ``margin_*`` fields are used instead.
+    *cut_marks*, when ``True``, draws hairline crop marks at every cell corner
+    on every output sheet to guide the cutter operator.
     """
     from pypdf import PdfReader, PdfWriter
     from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
@@ -1265,86 +1286,81 @@ def impose_from_template(
     eff_margin_right = layout["margin_right"]
     eff_margin_top = layout["margin_top"]
     eff_margin_bottom = layout["margin_bottom"]
+    cols = layout["cols"]
+    rows = layout["rows"]
+    gutter_h = layout["gutter_horizontal"]
+    gutter_v = layout["gutter_vertical"]
 
     reader = PdfReader(input_pdf)
     if not reader.pages:
         raise ValueError("Input PDF contains no pages.")
 
     writer = PdfWriter()
+    common = {
+        "columns": cols,
+        "rows": rows,
+        "sheet_width": sheet_w,
+        "sheet_height": sheet_h,
+        "bleed": bleed,
+        "margin_top": eff_margin_top,
+        "margin_right": eff_margin_right,
+        "margin_bottom": eff_margin_bottom,
+        "margin_left": eff_margin_left,
+        "fit_mode": fit_mode,
+        "gutter_horizontal": gutter_h,
+        "gutter_vertical": gutter_v,
+    }
 
     if not pages_are_unique:
         _impose_pages_to_writer(
             reader,
             writer,
-            columns=template.columns,
-            rows=template.rows,
-            sheet_width=sheet_w,
-            sheet_height=sheet_h,
-            bleed=bleed,
-            margin_top=eff_margin_top,
-            margin_right=eff_margin_right,
-            margin_bottom=eff_margin_bottom,
-            margin_left=eff_margin_left,
-            fit_mode=fit_mode,
             repeat_each_page=True,
             first_page_only=not (is_double_sided and len(reader.pages) > 1),
+            **common,
         )
     elif is_double_sided:
         _impose_pages_to_writer(
             reader,
             writer,
-            columns=template.columns,
-            rows=template.rows,
-            sheet_width=sheet_w,
-            sheet_height=sheet_h,
-            bleed=bleed,
-            margin_top=eff_margin_top,
-            margin_right=eff_margin_right,
-            margin_bottom=eff_margin_bottom,
-            margin_left=eff_margin_left,
-            fit_mode=fit_mode,
             repeat_each_page=True,
+            **common,
         )
     else:
         _impose_pages_to_writer(
             reader,
             writer,
-            columns=template.columns,
-            rows=template.rows,
-            sheet_width=sheet_w,
-            sheet_height=sheet_h,
-            bleed=bleed,
-            margin_top=eff_margin_top,
-            margin_right=eff_margin_right,
-            margin_bottom=eff_margin_bottom,
-            margin_left=eff_margin_left,
-            fit_mode=fit_mode,
             repeat_each_page=False,
+            **common,
         )
 
     # ── Attach overlays (shared barcode Image XObject + cut marks) ────────
-    eff_barcode_x = (
-        barcode_x
-        if barcode_x is not None
-        else (float(template.barcode_x) if template.barcode_x is not None else None)
-    )
-    eff_barcode_y = (
-        barcode_y
-        if barcode_y is not None
-        else (float(template.barcode_y) if template.barcode_y is not None else None)
-    )
-    eff_barcode_width = (
-        barcode_width if barcode_width is not None else float(template.barcode_width)
-    )
-    eff_barcode_height = (
-        barcode_height if barcode_height is not None else float(template.barcode_height)
-    )
+    if layout["source"] == "cutter_profile":
+        # New model is authoritative: barcode value/placement come from the
+        # paired CutterProfile, never the legacy cutter_program.
+        eff_barcode_value = layout["duplo_code"] or None
+        eff_barcode_x = layout["barcode_x"]
+        eff_barcode_y = layout["barcode_y"]
+        eff_barcode_width = layout["barcode_width"]
+        eff_barcode_height = layout["barcode_height"]
+        print_barcode = layout["print_barcode"]
+    else:
+        eff_barcode_value = barcode_value
+        eff_barcode_x = barcode_x if barcode_x is not None else layout["barcode_x"]
+        eff_barcode_y = barcode_y if barcode_y is not None else layout["barcode_y"]
+        eff_barcode_width = (
+            barcode_width if barcode_width is not None else layout["barcode_width"]
+        )
+        eff_barcode_height = (
+            barcode_height if barcode_height is not None else layout["barcode_height"]
+        )
+        print_barcode = layout["print_barcode"]
 
     has_barcode = (
-        barcode_value
+        eff_barcode_value
         and eff_barcode_x is not None
         and eff_barcode_y is not None
-        and getattr(template, "print_barcode", True)
+        and print_barcode
     )
 
     overlay_stream_parts: list[bytes] = []
@@ -1352,7 +1368,7 @@ def impose_from_template(
     bc_name = NameObject("/Bc0")
 
     if has_barcode:
-        tif_path = _resolve_barcode_tif(barcode_value)
+        tif_path = _resolve_barcode_tif(str(eff_barcode_value))
         if tif_path:
             bc_ref = _build_barcode_image_xobject(writer, tif_path)
             if bc_ref is not None:
@@ -1365,10 +1381,10 @@ def impose_from_template(
         cell_w = layout["cell_w"]
         cell_h = layout["cell_h"]
         cells = []
-        for r in range(template.rows):
-            for c in range(template.columns):
-                tl = eff_margin_left + c * cell_w + bleed
-                tb = sheet_h - eff_margin_top - (r + 1) * cell_h + bleed
+        for r in range(rows):
+            for c in range(cols):
+                tl = eff_margin_left + c * (cell_w + gutter_h) + bleed
+                tb = sheet_h - eff_margin_top - (r + 1) * cell_h - r * gutter_v + bleed
                 tw = cell_w - 2 * bleed
                 th = cell_h - 2 * bleed
                 cells.append((tl, tb, tw, th))

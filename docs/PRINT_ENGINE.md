@@ -263,6 +263,48 @@ Celery task: `apps.estimates.tasks.sync_fiery_paper_catalog_task` (optional
 
 ---
 
+### Stage 2a implementation map (runtime cutover)
+
+Stage 2a keeps the legacy tables/fields as fallback but makes the new model
+authoritative at runtime:
+
+- **JobSpec resolver** (`apps/impose/jobspec.py`): pure
+  `resolve_job_spec(template, paper_stock_override=None)` returns an immutable
+  `JobSpec` with geometry/media/print sections, cell rects, barcode/duplo/line
+  data, and validated Fiery attributes. It validates grid fit, cutter/stock
+  sheet-size agreement, and (when live/cached `v4/properties` are available)
+  Fiery property values/constraints. `PrintJob.job_spec` stores the snapshot on
+  upload/impose/send; resend/reprint replays the snapshot.
+- **Imposition** (`apps/impose/services.py`): `get_template_effective_margins`
+  and `impose_from_template` read geometry, gutters, barcode rect, duplo code,
+  `print_barcode`, and line lists from `CutterProfile`; legacy template fields
+  are a logged fallback only when `cutter_profile` is null. Admin template
+  edits and model saves mirror CutterProfile geometry into the legacy duplicate
+  columns until Stage 2b retires them. Mail merge geometry/send paths use the
+  same resolver/imposition helpers.
+- **Send** (`apps/routing/services.py`, `fiery_api.py`): Fiery attributes come
+  from `PrinterProfile` (copies, duplex, color, finishing, fiery options, extra
+  lpr options, preset id, Hold/queue) and media identity from its `PaperStock`
+  (`fiery_pcmid` + catalog attrs). `pcmid` and `preset` are sent as the
+  top-level Fiery API submit fields / PUT query parameters; CUPS fallback uses
+  an equivalent preset adapter (`EFPCMID` + media/print options).
+- **Profiles** (`routing/0007_resolve_printer_profiles`): `13x19 Cover` is
+  deterministically linked to `13x19-130-finch-cover` (13x19 Plain 301_350);
+  `13x19 Text` (no local 13x19 80# cover stock) and `Print to PDF (Debug)`
+  remain `needs_review=True` with notes. No pricing is invented.
+- **Estimates/jobs/tracking**: estimates forms/views/pricing read active
+  `PaperStock` rows (keys/grouping/custom path/None-price semantics and formula
+  unchanged); `Estimate.paper_stock`, `PrintJob.paper_stock`, and
+  `PrintLog.paper_stock` are nullable links; `PrintLog` links from the JobSpec
+  snapshot or a unique conservative media match.
+- **Job paper-stock selection**: upload (web) and upload API accept an optional
+  paper stock (validated against cutter sheet size), job detail can change it,
+  and the template/profile default is used when none is chosen.
+- **Verification command**: `manage.py print_engine_parity [--json]
+  [--live-fiery]` is read-only and reports 17-template geometry parity, 30
+  PaperStock/rate-sheet parity, preset/profile resolution state, and saved
+  estimate stock resolution.
+
 ## Stage 2 cutover and retirement steps
 
 Stage 2 should flip runtime reads to the new tables, verify parity, then drop

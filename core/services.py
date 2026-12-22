@@ -12,14 +12,59 @@ def get_job_barcode_config(job: PrintJob) -> dict:
     """
     Returns the correct barcode configuration for a PrintJob.
 
-    Checks ImpositionTemplate first, then falls back to job.cutter_program.
+    Reads the persisted JobSpec snapshot first, then the template's paired
+    CutterProfile, and falls back to the legacy cutter program only when no
+    CutterProfile is paired.
 
     Returns a dict with keys:
         barcode_value, barcode_x, barcode_y, barcode_width, barcode_height
     All positional values are float or None.
     """
-    cp = None
+    spec = getattr(job, "job_spec", None)
+    if isinstance(spec, dict):
+        geometry = spec.get("geometry")
+        legacy_no_code = (
+            isinstance(geometry, dict)
+            and geometry.get("source") == "legacy_template"
+            and not geometry.get("duplo_code")
+            and getattr(job, "cutter_program_id", None)
+        )
+        if isinstance(geometry, dict) and geometry and not legacy_no_code:
+
+            def _f(key):
+                value = geometry.get(key)
+                return float(value) if value is not None else None
+
+            return {
+                "barcode_value": str(geometry.get("duplo_code") or "") or None,
+                "barcode_x": _f("barcode_x"),
+                "barcode_y": _f("barcode_y"),
+                "barcode_width": _f("barcode_width"),
+                "barcode_height": _f("barcode_height"),
+            }
+
     tmpl = job.imposition_template
+    profile = None
+    if tmpl and tmpl.cutter_profile_id:
+        profile = tmpl.cutter_profile
+    if profile is not None:
+        return {
+            "barcode_value": profile.duplo_code or None,
+            "barcode_x": (
+                float(profile.barcode_x) if profile.barcode_x is not None else None
+            ),
+            "barcode_y": (
+                float(profile.barcode_y) if profile.barcode_y is not None else None
+            ),
+            "barcode_width": float(profile.barcode_width)
+            if profile.barcode_width is not None
+            else None,
+            "barcode_height": float(profile.barcode_height)
+            if profile.barcode_height is not None
+            else None,
+        }
+
+    cp = None
     if tmpl and tmpl.cutter_program_id:
         cp = tmpl.cutter_program
     elif job.cutter_program_id:
