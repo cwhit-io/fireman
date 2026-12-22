@@ -351,13 +351,29 @@ def resolve_geometry(
     warn: bool = True,
 ) -> tuple[GeometrySpec, list[str]]:
     """Resolve press geometry from the template's paired CutterProfile."""
-    warnings: list[str] = []
     profile = _related(template, "cutter_profile")
     if profile is None:
         ident = getattr(template, "name", None) or getattr(template, "pk", None)
         raise JobSpecError(
             f"Template {ident!r} has no paired CutterProfile; assign one in admin."
         )
+    return resolve_profile_geometry(profile, validate_fit=validate_fit, warn=warn)
+
+
+def resolve_profile_geometry(
+    profile: Any,
+    *,
+    validate_fit: bool = True,
+    warn: bool = True,
+) -> tuple[GeometrySpec, list[str]]:
+    """Resolve press geometry directly from a CutterProfile.
+
+    Shared by template/JobSpec resolution, imposition, barcode stamping, and
+    the Duplo codec so every runtime path uses the same geometry math.
+    """
+    warnings: list[str] = []
+    if profile is None:
+        raise JobSpecError("No CutterProfile is available for geometry.")
 
     sheet = _related(profile, "sheet_size")
     cut = _related(profile, "cut_size")

@@ -124,6 +124,8 @@
 
     function collectParams() {
       return new URLSearchParams({
+        name: val('id_name'),
+        duplo_code: val('id_duplo_code'),
         sheet_size: val('id_sheet_size'),
         cut_size: val('id_cut_size'),
         bleed: val('id_bleed'),
@@ -139,6 +141,9 @@
         barcode_y: val('id_barcode_y'),
         barcode_width: val('id_barcode_width'),
         barcode_height: val('id_barcode_height'),
+        crease_lines: val('id_crease_lines'),
+        slit_lines: val('id_slit_lines'),
+        perforation_lines: val('id_perforation_lines'),
         print_barcode:
           el('id_print_barcode') && el('id_print_barcode').checked ? '1' : '0',
       });
@@ -168,6 +173,139 @@
       warningBox.hidden = false;
     }
 
+    function duploLineText(line) {
+      var parts = [];
+      if (line.position_in !== undefined && line.position_in !== null) {
+        parts.push(String(line.position_in) + ' in');
+      }
+      if (line.position_mm !== undefined && line.position_mm !== null) {
+        parts.push(String(line.position_mm) + ' mm');
+      }
+      return parts.join(' / ');
+    }
+
+    function renderDuploList(listId, items, emptyText, formatter) {
+      var list = el(listId);
+      if (!list) return;
+      list.innerHTML = '';
+      if (!items || !items.length) {
+        var empty = document.createElement('li');
+        empty.textContent = emptyText;
+        list.appendChild(empty);
+        return;
+      }
+      items.forEach(function (item) {
+        var li = document.createElement('li');
+        li.textContent = formatter(item);
+        list.appendChild(li);
+      });
+    }
+
+    function updateDuplo(duplo) {
+      if (!duplo) return;
+      var taskOut = el('cutter-duplo-task');
+      var gridOut = el('cutter-duplo-grid');
+      var nameOut = el('cutter-duplo-name');
+      var barcodeOut = el('cutter-duplo-barcode');
+      var layout = duplo.layout || null;
+      if (taskOut) {
+        taskOut.textContent =
+          layout && layout.task_number !== null && layout.task_number !== undefined
+            ? String(layout.task_number)
+            : '—';
+      }
+      if (gridOut) {
+        gridOut.textContent = layout
+          ? String(layout.grid.columns) + ' × ' + String(layout.grid.rows)
+          : '—';
+      }
+      if (nameOut) {
+        nameOut.textContent = layout ? (layout.duplo_job_name || '—') : '—';
+      }
+      if (barcodeOut) {
+        barcodeOut.textContent = layout ? (layout.barcode_value || '—') : '—';
+      }
+
+      var errorBox = el('cutter-duplo-errors');
+      if (errorBox) {
+        errorBox.innerHTML = '';
+        var errors = duplo.errors || [];
+        errors.forEach(function (text) {
+          var line = document.createElement('div');
+          line.textContent = text;
+          errorBox.appendChild(line);
+        });
+        errorBox.hidden = !errors.length;
+      }
+
+      var body = el('cutter-duplo-layout-body');
+      if (body) {
+        if (layout) {
+          body.innerHTML =
+            '<div class="cutter-duplo-block"><h3>Longitudinal cuts/slits (from right edge)</h3>' +
+            '<ul id="cutter-duplo-longitudinal"></ul></div>' +
+            '<div class="cutter-duplo-block"><h3>Transverse cuts (from lead edge)</h3>' +
+            '<ul id="cutter-duplo-transverse"></ul></div>' +
+            '<div class="cutter-duplo-block"><h3>Creases (from lead edge)</h3>' +
+            '<ul id="cutter-duplo-creases"></ul></div>' +
+            '<div class="cutter-duplo-block"><h3>Perforations</h3>' +
+            '<ul id="cutter-duplo-perforations"></ul></div>';
+          renderDuploList(
+            'cutter-duplo-longitudinal',
+            layout.longitudinal_cuts,
+            'No longitudinal cuts',
+            duploLineText
+          );
+          renderDuploList(
+            'cutter-duplo-transverse',
+            layout.transverse_cuts,
+            'No transverse cuts',
+            duploLineText
+          );
+          renderDuploList(
+            'cutter-duplo-creases',
+            layout.creases,
+            'No creases',
+            duploLineText
+          );
+          renderDuploList(
+            'cutter-duplo-perforations',
+            layout.perforations,
+            'No perforations',
+            function (line) {
+              return (
+                (line.orientation ? line.orientation + ': ' : '') +
+                duploLineText(line)
+              );
+            }
+          );
+        } else {
+          body.innerHTML =
+            '<p class="tpl-muted">Choose sheet and cut sizes to derive the Duplo layout.</p>';
+        }
+      }
+
+      var checkBox = el('cutter-duplo-checks');
+      if (checkBox) {
+        checkBox.innerHTML = '';
+        (duplo.checks || []).forEach(function (check) {
+          var row = document.createElement('div');
+          row.className =
+            'cutter-duplo-check ' +
+            (check.ok ? 'is-ok' : 'is-fail') +
+            ' cutter-duplo-check-' +
+            (check.severity || 'info');
+          var title = document.createElement('strong');
+          title.textContent = check.name || '';
+          var detail = document.createElement('span');
+          detail.textContent = check.detail || '';
+          row.appendChild(title);
+          row.appendChild(detail);
+          checkBox.appendChild(row);
+        });
+      }
+    }
+
     var fetchTimer = null;
     var fetchSeq = 0;
 
@@ -191,6 +329,7 @@
             if (payload.svg && svgBox) svgBox.innerHTML = payload.svg;
             updateMetrics(payload.metrics);
             updateWarnings(payload.warnings);
+            updateDuplo(payload.duplo);
           })
           .catch(function () {});
       }, delay);
@@ -202,11 +341,13 @@
     }
 
     var watched = [
+      'id_name', 'id_duplo_code',
       'id_sheet_size', 'id_cut_size',
       'id_bleed', 'id_columns', 'id_rows',
       'id_margin_top', 'id_margin_right', 'id_margin_bottom', 'id_margin_left',
       'id_gutter_horizontal', 'id_gutter_vertical',
       'id_barcode_x', 'id_barcode_y', 'id_barcode_width', 'id_barcode_height',
+      'id_crease_lines', 'id_slit_lines', 'id_perforation_lines',
       'id_print_barcode',
     ];
     watched.forEach(function (id) {

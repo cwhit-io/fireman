@@ -710,3 +710,51 @@ details.tpl-collapsible[open] > summary.tpl-card-head::after { transform: rotate
   background: color-mix(in srgb, var(--color-base-content) 12%, transparent);
   color: color-mix(in srgb, var(--color-base-content) 60%, transparent);
 }
+
+/* ── Duplo .Jm646 layout card ─────────────────────── */
+.cutter-duplo-card .tpl-card-body { font-size: 0.8rem; }
+.cutter-duplo-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cutter-duplo-block { margin-top: 0.65rem; }
+.cutter-duplo-block h3 {
+  margin: 0 0 0.2rem;
+  font-size: 0.7rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--color-base-content) 55%, transparent);
+}
+.cutter-duplo-block ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  line-height: 1.45;
+}
+.cutter-duplo-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-top: 0.75rem;
+}
+.cutter-duplo-check {
+  display: flex;
+  flex-direction: column;
+  padding: 0.35rem 0.5rem;
+  border-radius: 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--color-base-300) 80%, transparent);
+  font-size: 0.74rem;
+  line-height: 1.35;
+}
+.cutter-duplo-check strong { font-weight: 650; }
+.cutter-duplo-check span { opacity: 0.8; }
+.cutter-duplo-check.is-ok {
+  border-color: color-mix(in srgb, var(--color-success) 35%, var(--color-base-300));
+  background: color-mix(in srgb, var(--color-success) 8%, var(--color-base-100));
+}
+.cutter-duplo-check.is-fail {
+  border-color: color-mix(in srgb, var(--color-warning) 45%, var(--color-base-300));
+  background: color-mix(in srgb, var(--color-warning) 12%, var(--color-base-100));
+}
+.cutter-duplo-check-error.is-fail {
+  border-color: color-mix(in srgb, var(--color-error) 45%, var(--color-base-300));
+  background: color-mix(in srgb, var(--color-error) 12%, var(--color-base-100));
+  color: var(--color-error);
+}
