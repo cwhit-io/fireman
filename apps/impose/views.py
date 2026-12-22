@@ -193,6 +193,10 @@ def _build_preview_svg(data: dict) -> str:
     barcode_w_in = _f("barcode_width", 1.25)  # DC-646 default: 1.25"
     barcode_h_in = _f("barcode_height", 0.35)  # DC-646 default: 0.35"
     has_barcode = bool(data.get("barcode_x") and data.get("barcode_y"))
+    margin_left = _f("margin_left")
+    margin_right = _f("margin_right")
+    margin_top = _f("margin_top")
+    margin_bottom = _f("margin_bottom")
 
     if sheet_w <= 0 or sheet_h <= 0:
         return '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60"><text x="10" y="30" fill="#999" font-size="14">Enter sheet dimensions to preview.</text></svg>'
@@ -204,15 +208,25 @@ def _build_preview_svg(data: dict) -> str:
     svg_w = sheet_w * scale
     svg_h = sheet_h * scale
 
-    # Cell size = cut size + bleed on all sides
-    cell_w = cut_w + 2 * bleed if cut_w > 0 else sheet_w / cols
-    cell_h = cut_h + 2 * bleed if cut_h > 0 else sheet_h / rows
-
-    # Auto-centre the grid on the sheet
-    grid_w = cols * cell_w
-    grid_h = rows * cell_h
-    offset_x = (sheet_w - grid_w) / 2
-    offset_y = (sheet_h - grid_h) / 2
+    if cut_w > 0 and cut_h > 0:
+        # Cell size = cut size + bleed on all sides
+        cell_w = cut_w + 2 * bleed
+        cell_h = cut_h + 2 * bleed
+        grid_w = cols * cell_w
+        grid_h = rows * cell_h
+        if grid_w <= sheet_w and grid_h <= sheet_h:
+            # Auto-centre the grid on the sheet
+            offset_x = (sheet_w - grid_w) / 2
+            offset_y = (sheet_h - grid_h) / 2
+        else:
+            # Match the impose engine: anchor overflows at the sheet origin
+            offset_x = 0.0
+            offset_y = 0.0
+    else:
+        cell_w = max(0.0, (sheet_w - margin_left - margin_right) / cols)
+        cell_h = max(0.0, (sheet_h - margin_top - margin_bottom) / rows)
+        offset_x = margin_left
+        offset_y = margin_top
 
     lines = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{svg_w:.1f}" height="{svg_h:.1f}" viewBox="0 0 {svg_w:.1f} {svg_h:.1f}">',

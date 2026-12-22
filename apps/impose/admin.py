@@ -2,8 +2,15 @@ import json
 import mimetypes
 
 from django.contrib import admin, messages
-from django.core.exceptions import ValidationError
-from django.http import FileResponse, Http404, HttpResponse
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db.models import Count
+from django.http import (
+    FileResponse,
+    Http404,
+    HttpResponse,
+    HttpResponseRedirect,
+    JsonResponse,
+)
 from django.shortcuts import get_object_or_404
 from django.urls import path, reverse
 from django.utils.html import format_html, mark_safe
@@ -12,7 +19,9 @@ from apps.jobs.admin import status_badge
 from apps.jobs.models import PrintJob
 from core.admin_mixins import ImportExportAdminMixin
 
+from .forms import ImpositionTemplateAdminForm, points_to_inches_text
 from .models import POINTS_PER_INCH, ImpositionTemplate, PrintSize, ProductCategory
+from .preview import build_preview_payload, preview_payload_from_form
 from .serialization import (
     EXPORT_VERSION,
     import_template_entry,
@@ -258,8 +267,24 @@ def export_templates_as_json(modeladmin, request, queryset):
 export_templates_as_json.short_description = "Export selected templates as JSON"
 
 
+@admin.action(description="Duplicate selected template")
+def duplicate_selected(modeladmin, request, queryset):
+    """Open the add form pre-filled from one selected template."""
+    if queryset.count() != 1:
+        modeladmin.message_user(
+            request,
+            "Select exactly one template to duplicate.",
+            level=messages.WARNING,
+        )
+        return None
+    source = queryset.first()
+    add_url = reverse("admin:impose_impositiontemplate_add")
+    return HttpResponseRedirect(f"{add_url}?duplicate={source.pk}")
+
+
 @admin.register(ImpositionTemplate)
 class ImpositionTemplateAdmin(admin.ModelAdmin):
+    form = ImpositionTemplateAdminForm
     list_display = [
         "name",
         "product_category",
@@ -276,28 +301,44 @@ class ImpositionTemplateAdmin(admin.ModelAdmin):
     readonly_fields = ["created_at", "updated_at"]
     inlines = [RecentPrintJobInline]
     change_list_template = "admin/impose/impositiontemplate/change_list.html"
-    actions = [export_templates_as_json, publish_selected, unpublish_selected]
+    actions = [
+        export_templates_as_json,
+        duplicate_selected,
+        publish_selected,
+        unpublish_selected,
+    ]
     fieldsets = [
         (
-            None,
+            "Basics",
             {
-                "fields": ["name", "product_category", "is_published", "notes"],
+                "fields": ["name", "product_category", "notes"],
             },
         ),
         (
-            "Sizes",
+            "Sizes & bleed",
             {
                 "fields": [("cut_size", "sheet_size"), "bleed"],
+                "classes": ["tpl-sizes"],
+                "description": (
+                    "Named Print Sizes drive the geometry. Choosing a Cut Size "
+                    "and Sheet Size fills the dimensions automatically; the "
+                    "numbers below are derived from those records."
+                ),
             },
         ),
         (
             "Grid",
             {
                 "fields": [("columns", "rows")],
+                "classes": ["tpl-grid"],
+                "description": (
+                    "Cells are cut size + bleed on each side and are centred "
+                    "on the sheet. Use Fit grid to fill the sheet."
+                ),
             },
         ),
         (
-            "Barcode",
+            "Barcode & cutter",
             {
                 "fields": [
                     "cutter_program",
@@ -305,18 +346,68 @@ class ImpositionTemplateAdmin(admin.ModelAdmin):
                     ("barcode_x", "barcode_y"),
                     ("barcode_width", "barcode_height"),
                 ],
+                "classes": ["tpl-barcode"],
+                "description": (
+                    "The cutter program supplies the DC-646 barcode value. If "
+                    "the program defines a barcode position it overrides the "
+                    "template fallback below. Uncheck the overlay to hide the "
+                    "position fields."
+                ),
             },
         ),
         (
-            "Printer Presets",
+            "Print routing",
             {
-                "fields": [("routing_preset")],
+                "fields": ["routing_preset"],
+                "description": (
+                    "Jobs created from this template use this printer preset "
+                    "for paper and Fiery options."
+                ),
             },
         ),
         (
-            "Options",
+            "Publishing & options",
             {
-                "fields": ["allow_mailmerge"],
+                "fields": [("is_published", "allow_mailmerge")],
+                "description": (
+                    "Published templates are available to staff. Mail merge "
+                    "templates appear in the mail merge picker."
+                ),
+            },
+        ),
+        (
+            "Manual cut size (fallback)",
+            {
+                "fields": [("cut_width", "cut_height")],
+                "classes": ["tpl-manual-cut"],
+                "description": (
+                    "Only used when no named Cut Size is selected (legacy or "
+                    "custom dimensions), in inches."
+                ),
+            },
+        ),
+        (
+            "Manual sheet size (fallback)",
+            {
+                "fields": [("sheet_width", "sheet_height")],
+                "classes": ["tpl-manual-sheet"],
+                "description": (
+                    "Only used when no named Sheet Size is selected, in inches."
+                ),
+            },
+        ),
+        (
+            "Manual margins (fallback)",
+            {
+                "fields": [
+                    ("margin_top", "margin_bottom"),
+                    ("margin_right", "margin_left"),
+                ],
+                "classes": ["collapse", "tpl-manual-margins"],
+                "description": (
+                    "Fallback margins used only when a template has no cut "
+                    "dimensions at all. Leave at 0 — the grid centres itself."
+                ),
             },
         ),
         (
@@ -343,107 +434,142 @@ class ImpositionTemplateAdmin(admin.ModelAdmin):
                 self.admin_site.admin_view(self.layout_preview_view),
                 name="impose_impositiontemplate_layout_preview",
             ),
+            path(
+                "<int:pk>/duplicate/",
+                self.admin_site.admin_view(self.duplicate_view),
+                name="impose_impositiontemplate_duplicate",
+            ),
         ]
         return custom + super().get_urls()
 
     def layout_preview_view(self, request):
-        """Return an SVG snippet for the live layout preview panel."""
-        from apps.impose.views import _build_preview_svg
+        """Return JSON with the SVG preview, layout metrics and warnings."""
+        values = request.POST if request.method == "POST" else request.GET
+        return JsonResponse(build_preview_payload(values))
 
-        PT = POINTS_PER_INCH
+    def duplicate_view(self, request, pk):
+        """Redirect to the add form pre-filled from an existing template."""
+        if not self.has_add_permission(request):
+            raise PermissionDenied
+        source = get_object_or_404(ImpositionTemplate, pk=pk)
+        add_url = reverse("admin:impose_impositiontemplate_add")
+        return HttpResponseRedirect(f"{add_url}?duplicate={source.pk}")
 
-        def _pts_to_in(key, default=0.0):
-            try:
-                v = float(request.POST.get(key) or 0)
-                return v / PT if v else default
-            except (TypeError, ValueError):
-                return default
+    def _duplicate_source(self, request):
+        raw = request.GET.get("duplicate")
+        if not raw:
+            return None
+        try:
+            pk = int(raw)
+        except (TypeError, ValueError):
+            return None
+        return ImpositionTemplate.objects.filter(pk=pk).first()
 
-        cut_w_in = cut_h_in = 0.0
-        sheet_w_in = sheet_h_in = 0.0
+    @staticmethod
+    def _unique_copy_name(name):
+        base = (name or "Template").strip() or "Template"
+        suffix = " (copy)"
+        candidate = f"{base[: 100 - len(suffix)]}{suffix}"
+        if not ImpositionTemplate.objects.filter(name=candidate).exists():
+            return candidate
+        counter = 2
+        while True:
+            suffix = f" (copy {counter})"
+            candidate = f"{base[: 100 - len(suffix)]}{suffix}"
+            if not ImpositionTemplate.objects.filter(name=candidate).exists():
+                return candidate
+            counter += 1
 
-        cut_size_id = (request.POST.get("cut_size") or "").strip()
-        if cut_size_id:
-            try:
-                cs = PrintSize.objects.get(pk=int(cut_size_id))
-                cut_w_in = float(cs.width) / PT
-                cut_h_in = float(cs.height) / PT
-            except (PrintSize.DoesNotExist, ValueError):
-                pass
+    def _duplicate_initial_data(self, source):
+        cut_dims = source.effective_cut_dims
+        sheet_dims = source.effective_sheet_dims
 
-        sheet_size_id = (request.POST.get("sheet_size") or "").strip()
-        if sheet_size_id:
-            try:
-                ss = PrintSize.objects.get(pk=int(sheet_size_id))
-                sheet_w_in = float(ss.width) / PT
-                sheet_h_in = float(ss.height) / PT
-            except (PrintSize.DoesNotExist, ValueError):
-                pass
+        def _in(points):
+            return points_to_inches_text(points)
 
-        bx_raw = (request.POST.get("barcode_x") or "").strip()
-        by_raw = (request.POST.get("barcode_y") or "").strip()
-
-        data = {
-            "cut_width": str(cut_w_in) if cut_w_in else "",
-            "cut_height": str(cut_h_in) if cut_h_in else "",
-            "sheet_width": str(sheet_w_in),
-            "sheet_height": str(sheet_h_in),
-            "bleed": str(_pts_to_in("bleed")),
-            "columns": request.POST.get("columns") or "1",
-            "rows": request.POST.get("rows") or "1",
-            "barcode_x": str(_pts_to_in("barcode_x")) if bx_raw else "",
-            "barcode_y": str(_pts_to_in("barcode_y")) if by_raw else "",
-            "barcode_width": str(_pts_to_in("barcode_width", 1.25)),
-            "barcode_height": str(_pts_to_in("barcode_height", 0.35)),
+        return {
+            "name": self._unique_copy_name(source.name),
+            "product_category": source.product_category_id,
+            "cut_size": source.cut_size_id,
+            "sheet_size": source.sheet_size_id,
+            "cut_width": _in(cut_dims[0]) if cut_dims else "",
+            "cut_height": _in(cut_dims[1]) if cut_dims else "",
+            "sheet_width": _in(sheet_dims[0]) if sheet_dims else "",
+            "sheet_height": _in(sheet_dims[1]) if sheet_dims else "",
+            "bleed": _in(source.bleed),
+            "margin_top": _in(source.margin_top),
+            "margin_right": _in(source.margin_right),
+            "margin_bottom": _in(source.margin_bottom),
+            "margin_left": _in(source.margin_left),
+            "columns": source.columns,
+            "rows": source.rows,
+            "cutter_program": source.cutter_program_id,
+            "print_barcode": source.print_barcode,
+            "barcode_x": _in(source.barcode_x),
+            "barcode_y": _in(source.barcode_y),
+            "barcode_width": _in(source.barcode_width),
+            "barcode_height": _in(source.barcode_height),
+            "routing_preset": source.routing_preset_id,
+            "allow_mailmerge": source.allow_mailmerge,
+            "notes": source.notes,
+            "is_published": source.is_published,
         }
-        return HttpResponse(_build_preview_svg(data), content_type="text/html")
 
-    def _initial_preview_svg(self, tmpl):
-        """Build the initial SVG for an existing template instance."""
-        from apps.impose.views import _build_preview_svg
-
-        PT = POINTS_PER_INCH
-
-        def _in(pts):
-            return str(round(float(pts) / PT, 6)) if pts is not None else ""
-
-        cut_dims = tmpl.effective_cut_dims
-        cut_w = _in(cut_dims[0]) if cut_dims else ""
-        cut_h = _in(cut_dims[1]) if cut_dims else ""
-        sheet_dims = tmpl.effective_sheet_dims
-        sheet_w = _in(sheet_dims[0]) if sheet_dims else ""
-        sheet_h = _in(sheet_dims[1]) if sheet_dims else ""
-
-        return _build_preview_svg(
-            {
-                "cut_width": cut_w,
-                "cut_height": cut_h,
-                "sheet_width": sheet_w,
-                "sheet_height": sheet_h,
-                "bleed": _in(tmpl.bleed),
-                "columns": str(tmpl.columns),
-                "rows": str(tmpl.rows),
-                "barcode_x": _in(tmpl.barcode_x),
-                "barcode_y": _in(tmpl.barcode_y),
-                "barcode_width": _in(tmpl.barcode_width),
-                "barcode_height": _in(tmpl.barcode_height),
-            }
+    def _most_common_fk(self, field_name):
+        row = (
+            ImpositionTemplate.objects.exclude(**{f"{field_name}__isnull": True})
+            .values(field_name)
+            .annotate(total=Count(field_name))
+            .order_by("-total", field_name)
+            .first()
         )
+        return row[field_name] if row else None
+
+    def get_changeform_initial_data(self, request):
+        source = self._duplicate_source(request)
+        if source is not None:
+            return self._duplicate_initial_data(source)
+
+        initial = super().get_changeform_initial_data(request)
+        initial.setdefault("bleed", "0.125")
+        initial.setdefault("columns", 1)
+        initial.setdefault("rows", 1)
+        initial.setdefault("print_barcode", True)
+        initial.setdefault("is_published", True)
+        if "sheet_size" not in initial:
+            sheet_id = self._most_common_fk("sheet_size")
+            if sheet_id is not None:
+                initial["sheet_size"] = sheet_id
+        if "routing_preset" not in initial:
+            preset_id = self._most_common_fk("routing_preset")
+            if preset_id is not None:
+                initial["routing_preset"] = preset_id
+        return initial
 
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
         extra_context = extra_context or {}
         extra_context["layout_preview_url"] = reverse(
             "admin:impose_impositiontemplate_layout_preview"
         )
-        if object_id:
-            try:
-                tmpl = ImpositionTemplate.objects.select_related(
-                    "cut_size", "sheet_size"
-                ).get(pk=object_id)
-                extra_context["preview_svg"] = self._initial_preview_svg(tmpl)
-            except ImpositionTemplate.DoesNotExist:
-                pass
-        return super().changeform_view(request, object_id, form_url, extra_context)
+        if object_id is None:
+            source = self._duplicate_source(request)
+            if source is not None:
+                extra_context["duplicate_source"] = source
+            else:
+                extra_context["start_from_templates"] = list(
+                    ImpositionTemplate.objects.only("id", "name").order_by("name")
+                )
+        response = super().changeform_view(request, object_id, form_url, extra_context)
+        context = getattr(response, "context_data", None)
+        if context is not None:
+            adminform = context.get("adminform")
+            if adminform is not None:
+                payload = preview_payload_from_form(adminform.form)
+                context["preview_payload"] = payload
+                context["preview_svg"] = payload["svg"]
+                context["preview_metrics"] = payload["metrics"]
+                context["preview_warnings"] = payload["warnings"]
+        return response
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == "cut_size":
