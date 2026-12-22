@@ -275,3 +275,168 @@ def test_cutter_layout_preview_endpoint_still_serves_payload(client, django_user
     assert payload["metrics"]["cut"] == "3.5 × 2 in"
     assert payload["metrics"]["sheet"] == "13 × 19 in"
     assert "duplo" in payload
+
+
+def _half_page_bleed_profile(name="Synthetic Half Page Bleed"):
+    """Synthetic 2-up bleed profile with gutter and Duplo cut-file lines."""
+    return CutterProfile.objects.create(
+        name=name,
+        duplo_code="006",
+        sheet_width=Decimal("864.000"),  # 12 in
+        sheet_height=Decimal("1296.000"),  # 18 in
+        cut_width=Decimal("792.000"),  # 11 in
+        cut_height=Decimal("612.000"),  # 8.5 in
+        bleed=Decimal("0.000"),
+        margin_top=Decimal("18.000"),  # 0.25 in
+        margin_right=Decimal("35.784"),  # 0.497 in
+        margin_bottom=Decimal("36.000"),  # 0.5 in
+        margin_left=Decimal("36.216"),  # 0.503 in
+        gutter_horizontal=Decimal("0.000"),
+        gutter_vertical=Decimal("18.000"),  # 0.25 in
+        columns=1,
+        rows=2,
+        print_barcode=True,
+        crease_lines=[{"enabled": False}],
+        slit_lines=[],
+        perforation_lines=[],
+        duplo_settings={
+            "job_name": "Synthetic_2up_Bleed",
+            "slitters": [127, 2920, 0, 0, 0, 0, 0, 0],
+            "cuts": [63, 2222, 2285, 4444],
+            "creases": [0] * 20,
+            "fold": {"fold_type": "No fold", "folds": [0, 0, 0]},
+        },
+    )
+
+
+def test_cutter_change_form_preview_uses_saved_cut_file_lines(
+    client, django_user_model
+):
+    _login(client, django_user_model)
+    profile = _half_page_bleed_profile()
+    response = client.get(
+        reverse("admin:cutter_cutterprofile_change", args=[profile.pk])
+    )
+    assert response.status_code == 200
+    html = response.content.decode()
+    assert "Cutter lines from the saved Duplo cut file" in html
+    assert 'class="cutter-line cutter-line-slitter"' in html
+    assert 'class="cutter-line cutter-line-cut"' in html
+    assert html.count('class="cutter-line cutter-line-cut"') == 4
+    assert "H 0 · V 0.25 in" in html
+    assert "12.7 mm" in html
+    assert "292.0 mm" in html
+    # The preview grid includes the 0.25 in vertical gutter (row 1 at 9 in,
+    # not 8.75 in touching row 0).
+    scale = min(560.0 / 12.0, 420.0 / 18.0)
+    row1_y = 9.0 * scale
+    left_x = 0.503 * scale
+    assert f'<rect x="{left_x:.2f}" y="{row1_y:.2f}"' in html
+
+
+def test_layout_preview_loads_saved_cut_file_arrays_from_profile(
+    client, django_user_model
+):
+    _login(client, django_user_model)
+    profile = _half_page_bleed_profile()
+    preview_url = reverse("admin:cutter_cutterprofile_layout_preview")
+
+    # Form POST from the read-only admin sends identity fields only; the
+    # preview loads geometry, gutters, and cut-file arrays from the instance.
+    payload = client.post(
+        preview_url,
+        {
+            "profile_id": str(profile.pk),
+            "name": profile.name,
+            "active": "on",
+            "notes": "",
+        },
+    ).json()
+    assert payload["line_source"] == "cut_file"
+    assert payload["metrics"]["cut"] == "11 × 8.5 in"
+    assert payload["metrics"]["gutters"] == "H 0 · V 0.25 in"
+    duplo = payload["duplo"]
+    assert sorted(
+        line["position_mm"] for line in duplo["layout"]["longitudinal_cuts"]
+    ) == [12.7, 292.0]
+    assert [line["units"] for line in duplo["layout"]["transverse_cuts"]] == [
+        63,
+        2222,
+        2285,
+        4444,
+    ]
+    assert payload["svg"].count('class="cutter-line cutter-line-slitter"') == 2
+    assert payload["svg"].count('class="cutter-line cutter-line-cut"') == 4
+
+    # Geometry POST that does not resubmit the read-only duplo_settings still
+    # uses the profile's stored cut-file arrays.
+    geometry = {
+        "profile_id": str(profile.pk),
+        "name": profile.name,
+        "sheet_width": "12",
+        "sheet_height": "18",
+        "cut_width": "11",
+        "cut_height": "8.5",
+        "bleed": "0",
+        "columns": "1",
+        "rows": "2",
+        "gutter_horizontal": "0",
+        "gutter_vertical": "0.25",
+        "margin_top": "0.25",
+        "margin_right": "0.497",
+        "margin_bottom": "0.5",
+        "margin_left": "0.503",
+        "print_barcode": "0",
+    }
+    geometry_payload = client.post(preview_url, geometry).json()
+    assert geometry_payload["line_source"] == "cut_file"
+    assert [
+        line["units"] for line in geometry_payload["duplo"]["layout"]["transverse_cuts"]
+    ] == [63, 2222, 2285, 4444]
+    assert [
+        line["units"]
+        for line in geometry_payload["duplo"]["layout"]["longitudinal_cuts"]
+    ] == [127, 2920]
+
+    # A profile-keyed preview URL resolves the same saved instance.
+    url_payload = client.get(
+        reverse(
+            "admin:cutter_cutterprofile_layout_preview_profile",
+            args=[profile.pk],
+        )
+    ).json()
+    assert url_payload["line_source"] == "cut_file"
+    assert url_payload["metrics"]["gutters"] == "H 0 · V 0.25 in"
+
+
+def test_layout_preview_rederives_when_geometry_fields_are_edited(
+    client, django_user_model
+):
+    _login(client, django_user_model)
+    profile = _half_page_bleed_profile()
+    preview_url = reverse("admin:cutter_cutterprofile_layout_preview")
+    payload = client.post(
+        preview_url,
+        {
+            "profile_id": str(profile.pk),
+            "sheet_width": "12",
+            "sheet_height": "18",
+            "cut_width": "11",
+            "cut_height": "8.5",
+            "bleed": "0",
+            "columns": "1",
+            "rows": "2",
+            "gutter_horizontal": "0",
+            "gutter_vertical": "0",
+            "margin_top": "0.25",
+            "margin_right": "0.497",
+            "margin_bottom": "0.5",
+            "margin_left": "0.503",
+            "print_barcode": "0",
+        },
+    ).json()
+    assert payload["line_source"] == "derived_geometry"
+    assert any("Geometry changed" in warning for warning in payload["warnings"])
+    assert [
+        line["units"] for line in payload["duplo"]["layout"]["transverse_cuts"]
+    ] != [63, 2222, 2285, 4444]

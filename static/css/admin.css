@@ -684,6 +684,14 @@ details.tpl-collapsible[open] > summary.tpl-card-head::after { transform: rotate
   color: color-mix(in srgb, var(--color-base-content) 55%, transparent);
 }
 
+.tpl-line-source {
+  margin: 0.5rem 0 0;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: color-mix(in srgb, var(--color-base-content) 65%, transparent);
+}
+
 .tpl-submit-wrap .sticky {
   position: static !important;
   top: auto !important;
