@@ -152,11 +152,6 @@ class RoutingPresetAdminForm(forms.ModelForm):
         fields = [
             "name",
             "printer_queue",
-            "media_type",
-            "media_size",
-            "duplex",
-            "color_mode",
-            "tray",
             "copies",
             "fiery_options",
             "extra_lpr_options",

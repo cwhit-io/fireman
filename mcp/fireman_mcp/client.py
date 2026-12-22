@@ -24,8 +24,7 @@ DEFAULT_TIMEOUT = 30.0
 TERMINAL_STATUSES = frozenset({"imposed", "sent", "routing", "error"})
 WAIT_STATUSES = frozenset({"pending", "processing"})
 
-# Enums mirrored exactly from the Fireman models:
-#   apps.routing.models.RoutingPreset.DuplexMode
+# Per-job duplex override values accepted by the Fireman API:
 DUPLEX_MODES = ("simplex", "duplex_long", "duplex_short")
 #   apps.jobs.models.PrintJob.FitMode
 #   cover  = stretch artwork to fill trim + bleed (Fireman default)

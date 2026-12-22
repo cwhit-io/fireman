@@ -64,7 +64,7 @@ DuplexArg = Annotated[
     DuplexMode | None,
     Field(
         description=(
-            "Per-job duplex override (Fireman RoutingPreset.DuplexMode): "
+            "Per-job duplex override (Fireman API DuplexMode): "
             "'simplex' = 1-sided, 'duplex_long' = 2-sided long-edge, "
             "'duplex_short' = 2-sided short-edge. Omit/null to use the "
             "job/template/preset default."
@@ -355,9 +355,9 @@ def fireman_impose(
 def fireman_list_presets() -> dict[str, Any]:
     """List active routing presets (GET /api/routing/presets).
 
-    Presets include printer_queue (e.g. fiery_hold) and their default
-    duplex (simplex / duplex_long / duplex_short). Print path is
-    Fiery/CUPS, not Brother email-to-print.
+    Presets include fiery_options, extra_lpr_options, and printer_queue
+    (the CUPS queue; the Fiery API transport always submits to Hold).
+    Print path is Fiery/CUPS, not Brother email-to-print.
     """
     try:
         presets = _client().list_presets()
