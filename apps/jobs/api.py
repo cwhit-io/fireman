@@ -26,6 +26,10 @@ class PrintJobOut(Schema):
     is_double_sided: bool = False
     fit_mode: str = ""
     paper_stock_id: int | None = None
+    product_id: int | None = None
+    cutter_profile_id: int | None = None
+    uses_product_option: bool = False
+    product_option_label: str = ""
     job_spec: dict = Field(default_factory=dict)
 
     class Config:
@@ -57,12 +61,22 @@ def upload_job(
     printer_profile_id: int | None = None,
     template_id: int | None = None,
     paper_stock_id: int | None = None,
+    product_id: int | None = None,
+    cutter_profile_id: int | None = None,
     duplex: DuplexMode | None = None,
     fit_mode: FitMode | None = None,
 ):
     """
     Accept a PDF file upload, persist it as a new PrintJob, and enqueue
     the processing pipeline (metadata extraction + imposition).
+
+    Option A (preferred): pass ``product_id`` + ``cutter_profile_id`` +
+    ``paper_stock_id`` to create the job from a derived product option; the
+    pairing is validated against the product's derived options and the job
+    resolves through ``resolve_product_job_spec``.
+
+    Legacy transition: ``template_id`` (with optional ``paper_stock_id``
+    override) keeps working unchanged until the retirement lane removes it.
 
     Optional printer_profile_id assigns a per-job PrinterProfile override so a
     later send resolves through JobSpec (a template with a paired profile is
@@ -76,8 +90,9 @@ def upload_job(
 
     from apps.estimates.models import PaperStock
     from apps.impose.jobspec import JobSpecError, resolve_job_spec
-    from apps.impose.models import ImpositionTemplate
+    from apps.impose.models import ImpositionTemplate, Product
     from apps.jobs.models import PrintJob
+    from apps.jobs.product_backfill import backfill_job_product_fields
     from apps.jobs.tasks import process_job_task
     from apps.routing.models import PrinterProfile
 
@@ -88,37 +103,91 @@ def upload_job(
             pk=printer_profile_id,
         )
 
-    template = None
-    if template_id is not None:
-        template = get_object_or_404(ImpositionTemplate, pk=template_id)
-    stock_override = None
-    if paper_stock_id is not None:
-        stock_override = get_object_or_404(PaperStock, pk=paper_stock_id)
-
     options = {}
     if duplex is not None:
         options["is_double_sided"] = duplex != "simplex"
     if fit_mode is not None:
         options["fit_mode"] = fit_mode
-    if template is not None:
+
+    if product_id is not None:
+        # ── Option A: derived product option ──────────────────────────────
+        from apps.cutter.models import CutterProfile
+        from apps.impose.options import derive_options, resolve_product_job_spec
+
+        product = get_object_or_404(Product, pk=product_id, is_active=True)
+        if cutter_profile_id is None or paper_stock_id is None:
+            raise HttpError(
+                400,
+                "product_id requires cutter_profile_id and paper_stock_id "
+                "(one derived option).",
+            )
+        option = next(
+            (
+                opt
+                for opt in derive_options(product)
+                if opt.cutter_profile_id == cutter_profile_id
+                and opt.paper_stock_id == paper_stock_id
+            ),
+            None,
+        )
+        if option is None:
+            raise HttpError(
+                400,
+                "That cutter profile / paper stock pairing is not a derived "
+                "option of the selected product.",
+            )
+        cutter_profile = get_object_or_404(CutterProfile, pk=cutter_profile_id)
+        stock = get_object_or_404(PaperStock, pk=paper_stock_id)
         try:
-            spec = resolve_job_spec(
-                template,
-                paper_stock_override=stock_override,
-                printer_profile_override=profile,
+            spec = resolve_product_job_spec(
+                product, cutter_profile, stock, printer_profile=profile
             )
         except JobSpecError as exc:
             raise HttpError(400, str(exc)) from None
-        options["job_spec"] = spec.to_dict()
-        if spec.media.paper_stock_id:
-            options["paper_stock"] = PaperStock.objects.filter(
-                pk=spec.media.paper_stock_id
+        if profile is None and spec.print.printer_profile_id:
+            profile = PrinterProfile.objects.filter(
+                pk=spec.print.printer_profile_id
             ).first()
-        if profile is None:
-            profile = template.printer_profile
-        options["imposition_template"] = template
-    elif stock_override is not None:
-        options["paper_stock"] = stock_override
+        options.update(
+            product=product,
+            cutter_profile=cutter_profile,
+            paper_stock=stock,
+            uses_product_option=True,
+            product_option_label=option.label,
+            imposition_template=ImpositionTemplate.objects.filter(
+                cutter_profile=cutter_profile
+            ).first(),
+            job_spec=spec.to_dict(),
+        )
+    else:
+        # ── Legacy template path (transition) ─────────────────────────────
+        template = None
+        if template_id is not None:
+            template = get_object_or_404(ImpositionTemplate, pk=template_id)
+        stock_override = None
+        if paper_stock_id is not None:
+            stock_override = get_object_or_404(PaperStock, pk=paper_stock_id)
+
+        if template is not None:
+            try:
+                spec = resolve_job_spec(
+                    template,
+                    paper_stock_override=stock_override,
+                    printer_profile_override=profile,
+                )
+            except JobSpecError as exc:
+                raise HttpError(400, str(exc)) from None
+            options["job_spec"] = spec.to_dict()
+            if spec.media.paper_stock_id:
+                options["paper_stock"] = PaperStock.objects.filter(
+                    pk=spec.media.paper_stock_id
+                ).first()
+            if profile is None:
+                profile = template.printer_profile
+            options["imposition_template"] = template
+        elif stock_override is not None:
+            options["paper_stock"] = stock_override
+
     if profile is not None:
         options["printer_profile"] = profile
 
@@ -128,6 +197,10 @@ def upload_job(
         product_type=product_type,
         **options,
     )
+    if not job.uses_product_option:
+        # Fill Option A reference fields for display/curation; legacy jobs
+        # keep resolving through their template.
+        backfill_job_product_fields(job)
     process_job_task.delay(str(job.pk))
     return job
 

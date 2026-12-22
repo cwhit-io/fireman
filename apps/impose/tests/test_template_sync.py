@@ -255,6 +255,9 @@ def test_sync_does_not_publish_sizes_or_clutter_public_templates_page(
     client.force_login(user)
     upload = client.get(reverse("jobs:upload"))
     assert upload.status_code == 200
-    assert template in list(upload.context["templates"])
+    # The upload page now picks Products + derived options (Option A), not raw
+    # templates; a synced template alone does not clutter the picker.
+    assert "product_items" in upload.context
+    assert "templates" not in upload.context
     public = client.get(reverse("impose:print_templates"))
     assert public.status_code == 200

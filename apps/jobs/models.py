@@ -139,6 +139,37 @@ class PrintJob(models.Model):
         related_name="print_jobs",
         help_text="Paper stock selected for/override on this job (defaults to template/profile).",
     )
+    # ── Option A product fields (Stage 1 additive) ────────────────────────
+    product = models.ForeignKey(
+        "impose.Product",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="print_jobs",
+        help_text="Product (final cut size) this job belongs to (Option A).",
+    )
+    cutter_profile = models.ForeignKey(
+        "cutter.CutterProfile",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="print_jobs",
+        help_text="Cutter profile chosen for this job (derived-option geometry).",
+    )
+    uses_product_option = models.BooleanField(
+        default=False,
+        help_text=(
+            "True when this job resolves through a derived product option "
+            "(product + cutter profile + paper stock via "
+            "apps.impose.options.resolve_product_job_spec) instead of a legacy "
+            "ImpositionTemplate pairing."
+        ),
+    )
+    product_option_label = models.CharField(
+        max_length=512,
+        blank=True,
+        help_text="Snapshot of the derived option label chosen at upload time.",
+    )
     job_spec = models.JSONField(
         default=dict,
         blank=True,
@@ -204,10 +235,27 @@ class PrintJob(models.Model):
         return print_block if isinstance(print_block, dict) else None
 
     @property
+    def has_imposition_source(self) -> bool:
+        """Whether this job can resolve press geometry for preflight/impose.
+
+        True for legacy template jobs and for product-option jobs (Option A)
+        whose product + cutter profile are still assigned.
+        """
+        if self.imposition_template_id:
+            return True
+        return bool(
+            self.uses_product_option and self.product_id and self.cutter_profile_id
+        )
+
+    @property
     def effective_cutter_profile(self):
+        if self.uses_product_option and self.cutter_profile_id:
+            return self.cutter_profile
         tmpl = self._effective_template()
         if tmpl is not None and tmpl.cutter_profile_id:
             return tmpl.cutter_profile
+        if self.cutter_profile_id:
+            return self.cutter_profile
         return None
 
     @property
@@ -235,6 +283,26 @@ class PrintJob(models.Model):
     @property
     def has_cutter(self) -> bool:
         return self.effective_cutter_profile is not None or bool(self.cutter_duplo_code)
+
+    @property
+    def product_display_name(self) -> str:
+        """Product name with its final size label, e.g. 'Business Card (3.5 × 2 in)'."""
+        if self.product_id and self.product is not None:
+            return f"{self.product.name} ({self.product.label})"
+        return ""
+
+    @property
+    def option_display_label(self) -> str:
+        """Derived option label: upload-time snapshot first, else rebuilt from FKs."""
+        if self.product_option_label:
+            return self.product_option_label
+        profile = self.cutter_profile if self.cutter_profile_id else None
+        stock = self.paper_stock if self.paper_stock_id else None
+        if profile is not None and stock is not None:
+            return f"{profile.name} — {stock.name}"
+        if profile is not None:
+            return profile.name
+        return ""
 
     @property
     def printer_display_name(self) -> str:

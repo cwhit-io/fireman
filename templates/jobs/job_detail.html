@@ -75,7 +75,7 @@
   </div>
   {% endif %}
   
-  {% if job.status == 'processing' or job.status == 'pending' and job.imposition_template_id %}
+  {% if job.status == 'processing' or job.status == 'pending' and job.has_imposition_source %}
   <div class="alert alert-soft alert-info shadow-sm mb-6"
        x-data="{
          timer: null,
@@ -355,6 +355,12 @@
           <tr><th>Artwork Placement</th><td>
             {% if job.fit_mode == 'center' %}Centered within cut size{% else %}Stretched to cover bleed{% endif %}
           </td></tr>
+          {% if job.product_id %}
+          <tr><th>Product</th><td class="font-semibold">{{ job.product_display_name }}</td></tr>
+          {% if job.option_display_label %}
+          <tr><th>Option</th><td>{{ job.option_display_label }}</td></tr>
+          {% endif %}
+          {% endif %}
           {% if job.imposition_template %}
           <tr><th>Template</th><td>{{ job.imposition_template.name }}</td></tr>
           {% endif %}
@@ -458,7 +464,7 @@
     </div>
   </div>
 
-  {% if job.imposition_template and paper_stocks %}
+  {% if job.has_imposition_source and paper_stocks %}
   <div class="card card-bordered bg-base-100 shadow mb-6">
     <div class="card-body">
       <h3 class="card-title text-sm mb-1">Paper stock</h3>
@@ -471,7 +477,9 @@
         <div class="form-control flex-1 min-w-[14rem]">
           <label class="label" for="id_paper_stock_id"><span class="label-text">Paper stock</span></label>
           <select id="id_paper_stock_id" name="paper_stock_id" class="select select-bordered">
+            {% if not job.uses_product_option %}
             <option value="">Template default</option>
+            {% endif %}
             {% for stock in paper_stocks %}
             <option value="{{ stock.pk }}" {% if current_paper_stock_id == stock.pk %}selected{% endif %}>
               {{ stock.name }} ({{ stock.sheet_size_label }})
