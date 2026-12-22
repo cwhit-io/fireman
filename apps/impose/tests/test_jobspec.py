@@ -36,7 +36,7 @@ LIVE_17_TEMPLATES = [
         "template_duplo": "003",
     },
     {
-        "name": "S13_3.5_2.5_18up_Trading_Cards",
+        "name": "S12_3.5_2.5_18up_Trading_Cards",
         "sheet": [936.0, 1368.0],
         "cut": [252.0, 180.0],
         "bleed": 9.0,

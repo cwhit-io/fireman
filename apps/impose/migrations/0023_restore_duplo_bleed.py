@@ -23,6 +23,7 @@ BLEED_PT = Decimal("9.000")  # 0.125 in
 MATCHED_PROFILES = {
     "S13_3.5x2_24up_Business_Card": "003",
     "S13_3.5_2.5_18up_Trading_Cards": "058",
+    "S12_3.5_2.5_18up_Trading_Cards": "058",
     "S13_3.5x8.5_6up_Bleed": "055",
     "S13_4x4_12up_Bleed": "039",
     "S13_5.5x8.5_4up_Bleed": "043",
