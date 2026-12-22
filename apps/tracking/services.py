@@ -255,6 +255,39 @@ def _skip_reason(entry: dict) -> str | None:
     return None
 
 
+def _resolve_log_paper_stock(entry: dict, fiery_id: str):
+    """Link a Fiery log entry to a PaperStock via JobSpec snapshot or media."""
+    from apps.estimates.models import PaperStock
+    from apps.jobs.models import PrintJob
+    from apps.routing.profile_resolution import match_stock_from_media
+
+    if fiery_id:
+        job = (
+            PrintJob.objects.filter(fiery_job_id=fiery_id)
+            .only("job_spec", "paper_stock_id")
+            .first()
+        )
+        if job is not None:
+            spec = job.job_spec if isinstance(job.job_spec, dict) else {}
+            media = spec.get("media") if isinstance(spec.get("media"), dict) else {}
+            stock_id = media.get("paper_stock_id") or job.paper_stock_id
+            if stock_id:
+                stock = PaperStock.objects.filter(pk=stock_id).first()
+                if stock is not None:
+                    return stock
+
+    media_size = str(_first_value(entry, "media size", "mediaSize") or "")
+    media_type = str(_first_value(entry, "media type", "mediaType") or "")
+    if not media_size and not media_type:
+        return None
+    stocks = list(
+        PaperStock.objects.filter(active=True, kind=PaperStock.Kind.SHEET)
+        .select_related("sheet_size")
+        .order_by("id")
+    )
+    return match_stock_from_media(media_type, media_size, stocks)
+
+
 def _build_print_log(entry: dict, rate: CostRate | None) -> tuple[PrintLog | None, str]:
     """Build an unsaved PrintLog from a raw Fiery job dict, or return (None, reason)."""
     fiery_id = str(entry.get("id") or "")
@@ -323,6 +356,7 @@ def _build_print_log(entry: dict, rate: CostRate | None) -> tuple[PrintLog | Non
         duplex=duplex,
         raw_data=entry,
     )
+    log.paper_stock = _resolve_log_paper_stock(entry, fiery_id)
 
     if rate:
         cost = (

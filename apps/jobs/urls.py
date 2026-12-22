@@ -18,6 +18,11 @@ urlpatterns = [
         views.JobApplyTemplateView.as_view(),
         name="apply_template",
     ),
+    path(
+        "<uuid:pk>/paper-stock/",
+        views.JobApplyPaperStockView.as_view(),
+        name="apply_paper_stock",
+    ),
     path("<uuid:pk>/delete/", views.JobDeleteView.as_view(), name="delete"),
     path("<uuid:pk>/preview/", views.JobPreviewView.as_view(), name="preview"),
     path(

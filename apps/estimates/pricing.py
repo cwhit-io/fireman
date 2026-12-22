@@ -305,6 +305,92 @@ STOCKS_BY_KEY: dict[str, Stock] = {stock.key: stock for stock in STOCKS}
 if len(STOCKS_BY_KEY) != len(STOCKS):
     raise RuntimeError("Duplicate print-stock keys")
 
+
+def stock_size_token(width_pt, height_pt) -> str:
+    """Return the legacy stock-size token (8.5x11, 13x19, …) for dimensions."""
+    if width_pt is None or height_pt is None:
+        return ""
+    w, h = round(float(width_pt)), round(float(height_pt))
+    mapping = {
+        (612, 792): "8.5x11",
+        (792, 1224): "11x17",
+        (864, 1296): "12x18",
+        (936, 1368): "13x19",
+    }
+    return mapping.get((w, h)) or mapping.get((h, w), "")
+
+
+def stock_from_paper_stock(row) -> Stock:
+    """Adapt a PaperStock model row to the immutable pricing Stock record."""
+    if getattr(row, "kind", "") == "envelope":
+        size = "envelope"
+    else:
+        size = stock_size_token(
+            getattr(row, "sheet_width_pt", None),
+            getattr(row, "sheet_height_pt", None),
+        )
+    return Stock(
+        key=row.key,
+        name=row.name,
+        size=size,
+        kind=row.kind,
+        price_per_m=row.price_per_m,
+        cmp_item=row.cmp_item or "",
+        core=bool(row.core),
+        tray="",
+        carton=row.carton,
+        note=row.notes or "",
+    )
+
+
+def active_paper_stocks() -> list:
+    """Return active PaperStock rows in stable legacy order."""
+    from .models import PaperStock
+
+    return list(
+        PaperStock.objects.filter(active=True)
+        .select_related("sheet_size")
+        .order_by("id")
+    )
+
+
+def active_stocks() -> list[Stock]:
+    """Return active PaperStock rows adapted for pricing/forms."""
+    return [stock_from_paper_stock(row) for row in active_paper_stocks()]
+
+
+def _stock_by_key(key: str) -> Stock | None:
+    """Resolve any PaperStock key (including historical inactive rows)."""
+    from .models import PaperStock
+
+    row = PaperStock.objects.select_related("sheet_size").filter(key=key).first()
+    if row is None:
+        return None
+    return stock_from_paper_stock(row)
+
+
+def paper_stock_row_for_key(key: str):
+    """Return the PaperStock model row for a saved line key, or None."""
+    from .models import PaperStock
+
+    key = (key or "").strip()
+    if not key or key == "custom":
+        return None
+    return PaperStock.objects.filter(key=key).first()
+
+
+def resolve_estimate_paper_stock(specs):
+    """Return the primary PaperStock row referenced by estimate *specs*."""
+    for spec in specs or []:
+        if not isinstance(spec, dict):
+            continue
+        for field_key in ("stock_key", "inside_stock_key", "cover_stock_key"):
+            row = paper_stock_row_for_key(str(spec.get(field_key) or ""))
+            if row is not None:
+                return row
+    return None
+
+
 RATE_INFO = {
     "as_of": RATE_DATE_DISPLAY,
     "iso_date": RATE_DATE,
@@ -515,7 +601,7 @@ class EstimateQuote:
 
 def stock_choices(stocks: list[Stock] | None = None) -> list[tuple[str, list]]:
     """Optgroups for a stock <select>, plus an unlisted-stock option."""
-    chosen = list(STOCKS if stocks is None else stocks)
+    chosen = list(active_stocks() if stocks is None else stocks)
     groups: list[tuple[str, list]] = []
     order = (
         ("Core sheets", lambda stock: stock.core and stock.kind == "sheet"),
@@ -543,7 +629,7 @@ def stock_choices(stocks: list[Stock] | None = None) -> list[tuple[str, list]]:
 
 
 def parent_13x19_stocks() -> list[Stock]:
-    return [stock for stock in STOCKS if stock.size == "13x19"]
+    return [stock for stock in active_stocks() if stock.size == "13x19"]
 
 
 def _choice_label(stock: Stock) -> str:
@@ -580,11 +666,11 @@ def _resolve_stock(
             False,
         )
     if not key and default_key:
-        stock = STOCKS_BY_KEY.get(default_key)
+        stock = _stock_by_key(default_key)
         if stock is None:
             raise PricingError("The default stock is missing from the price list.")
         return stock, True
-    stock = STOCKS_BY_KEY.get(key)
+    stock = _stock_by_key(key)
     if stock is None:
         raise PricingError("Pick a stock, or choose Unlisted stock.")
     return stock, False
@@ -956,7 +1042,7 @@ def _default_booklet_stock(stock_size: str, *, cover: bool) -> str | None:
     return next(
         (
             stock.key
-            for stock in STOCKS
+            for stock in active_stocks()
             if stock.size == stock_size and stock.kind == "sheet"
         ),
         None,

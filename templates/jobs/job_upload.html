@@ -104,6 +104,17 @@
     outline: 2px solid var(--color-primary);
     outline-offset: -2px;
   }
+  .paper-stock-grid { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); }
+  .paper-stock-option {
+    display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.65rem;
+    border: 1px solid var(--color-base-300); border-radius: 0.5rem; cursor: pointer;
+    font-size: 0.8rem; line-height: 1.2;
+  }
+  .paper-stock-option:has(input:checked) {
+    border-color: var(--color-primary);
+    background: color-mix(in oklab, var(--color-primary) 10%, transparent);
+  }
+  .paper-stock-option input { position: absolute; opacity: 0; width: 0; height: 0; }
   .tpl-shape {
     width: 2.75rem; height: 2.75rem; display: grid; place-items: center;
     border-radius: 0.5rem; background: var(--color-base-200);
@@ -273,6 +284,32 @@
           <p class="mt-2 text-xs text-error" x-show="sizeError" x-cloak x-text="sizeError"></p>
         </div>
 
+        <div class="mt-5" x-show="templateId">
+          <p class="text-sm font-medium text-base-content mb-2">Paper stock</p>
+          <div class="paper-stock-grid" id="paper-stock-options">
+            <label class="paper-stock-option" data-paper-stock-default>
+              <input type="radio" name="paper_stock_id" value="" checked>
+              <span>Template default</span>
+            </label>
+            {% for stock in paper_stocks %}
+            <label class="paper-stock-option"
+                   data-sheet-size-id="{{ stock.sheet_size_id|default:'' }}"
+                   data-sheet-width="{{ stock.sheet_width_pt|default:'' }}"
+                   data-sheet-height="{{ stock.sheet_height_pt|default:'' }}">
+              <input type="radio" name="paper_stock_id" value="{{ stock.pk }}"
+                     data-sheet-size-id="{{ stock.sheet_size_id|default:'' }}"
+                     data-sheet-width="{{ stock.sheet_width_pt|default:'' }}"
+                     data-sheet-height="{{ stock.sheet_height_pt|default:'' }}">
+              <span>{{ stock.name }} ({{ stock.sheet_size_label }})</span>
+            </label>
+            {% endfor %}
+          </div>
+          <p class="mt-1 text-xs text-base-content/60">
+            Only stocks matching the selected cutter's sheet size are available. Leave on
+            template default to use the template/profile stock.
+          </p>
+        </div>
+
         <template x-if="showMultiPageOptions">
           <div class="mt-5 rounded-lg border border-info/40 bg-info/10 p-4">
               <div class="flex items-center gap-2 mb-3">
@@ -388,6 +425,37 @@ function uploadForm() {
           }
         });
       });
+      this.$watch('templateId', () => this.$nextTick(() => this._syncPaperStocks()));
+      this.$nextTick(() => this._syncPaperStocks());
+    },
+
+    _syncPaperStocks() {
+      const wrap = this.$root.querySelector('#paper-stock-options');
+      if (!wrap) return;
+      const tmplRadio = this.$root.querySelector('input[name="template_id"]:checked');
+      const sheetId = tmplRadio ? (tmplRadio.dataset.sheetSizeId || '') : '';
+      const sheetW = tmplRadio ? (tmplRadio.dataset.sheetWidth || '') : '';
+      const sheetH = tmplRadio ? (tmplRadio.dataset.sheetHeight || '') : '';
+      const defaultStock = tmplRadio ? (tmplRadio.dataset.defaultPaperStock || '') : '';
+      const inputs = Array.from(wrap.querySelectorAll('input[name="paper_stock_id"]'));
+      let defaultInput = null;
+      inputs.forEach((input) => {
+        if (!input.value) {
+          input.disabled = false;
+          input.closest('label').hidden = false;
+          return;
+        }
+        const match = Boolean(sheetId && input.dataset.sheetSizeId === sheetId) ||
+          Boolean(sheetW && sheetH && input.dataset.sheetWidth === sheetW && input.dataset.sheetHeight === sheetH);
+        input.disabled = !match;
+        input.closest('label').hidden = !match;
+        if (match && input.value === defaultStock) defaultInput = input;
+      });
+      const checked = inputs.find((input) => input.checked && !input.disabled);
+      if (!checked) {
+        const target = defaultInput || inputs.find((input) => !input.value);
+        if (target) target.checked = true;
+      }
     },
 
     onSubmit(event) {

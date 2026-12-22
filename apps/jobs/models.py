@@ -137,6 +137,19 @@ class PrintJob(models.Model):
         on_delete=models.SET_NULL,
         related_name="jobs",
     )
+    paper_stock = models.ForeignKey(
+        "estimates.PaperStock",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="print_jobs",
+        help_text="Paper stock selected for/override on this job (defaults to template/profile).",
+    )
+    job_spec = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Immutable resolved JobSpec snapshot used for impose/send/resend.",
+    )
     # ── Preflight results ─────────────────────────────────────────────────
     preflight_status = models.CharField(
         max_length=10,
@@ -177,6 +190,130 @@ class PrintJob(models.Model):
 
     def __str__(self):
         return self.name or str(self.id)
+
+    def _effective_template(self):
+        return self.imposition_template if self.imposition_template_id else None
+
+    def _spec_geometry(self):
+        spec = self.job_spec if isinstance(self.job_spec, dict) else {}
+        geometry = spec.get("geometry") if isinstance(spec, dict) else None
+        return geometry if isinstance(geometry, dict) else None
+
+    def _spec_media(self):
+        spec = self.job_spec if isinstance(self.job_spec, dict) else {}
+        media = spec.get("media") if isinstance(spec, dict) else None
+        return media if isinstance(media, dict) else None
+
+    def _spec_print(self):
+        spec = self.job_spec if isinstance(self.job_spec, dict) else {}
+        print_block = spec.get("print") if isinstance(spec, dict) else None
+        return print_block if isinstance(print_block, dict) else None
+
+    @property
+    def effective_cutter_profile(self):
+        tmpl = self._effective_template()
+        if tmpl is not None and tmpl.cutter_profile_id:
+            return tmpl.cutter_profile
+        return None
+
+    @property
+    def cutter_duplo_code(self) -> str:
+        geometry = self._spec_geometry()
+        if geometry is not None:
+            code = str(geometry.get("duplo_code") or "")
+            if code:
+                return code
+        profile = self.effective_cutter_profile
+        if profile is not None:
+            return str(profile.duplo_code or "")
+        if self.cutter_program_id and self.cutter_program is not None:
+            return str(self.cutter_program.duplo_code or "")
+        return ""
+
+    @property
+    def prints_barcode(self) -> bool:
+        geometry = self._spec_geometry()
+        if geometry is not None and "print_barcode" in geometry:
+            return bool(geometry.get("print_barcode"))
+        profile = self.effective_cutter_profile
+        if profile is not None:
+            return bool(profile.print_barcode)
+        tmpl = self._effective_template()
+        if tmpl is not None:
+            return bool(tmpl.print_barcode)
+        return True
+
+    @property
+    def has_cutter(self) -> bool:
+        if self.effective_cutter_profile is not None:
+            return True
+        if self.cutter_duplo_code:
+            return True
+        return bool(self.cutter_program_id)
+
+    @property
+    def printer_display_name(self) -> str:
+        print_block = self._spec_print()
+        if print_block is not None:
+            name = str(print_block.get("printer_profile_name") or "").strip()
+            if name:
+                return name
+            legacy = str(print_block.get("legacy_routing_preset_name") or "").strip()
+            if legacy:
+                return legacy
+        tmpl = self._effective_template()
+        if tmpl is not None:
+            if tmpl.printer_profile_id and tmpl.printer_profile is not None:
+                return tmpl.printer_profile.name
+            if tmpl.routing_preset_id and tmpl.routing_preset is not None:
+                return tmpl.routing_preset.name
+        if self.routing_preset_id and self.routing_preset is not None:
+            return self.routing_preset.name
+        return ""
+
+    @property
+    def has_printer_target(self) -> bool:
+        print_block = self._spec_print()
+        if print_block is not None and print_block.get("source") in {
+            "printer_profile",
+            "legacy_routing_preset",
+        }:
+            return True
+        if self.printer_display_name:
+            return True
+        return bool(self.routing_preset_id)
+
+    @property
+    def paper_stock_display(self) -> str:
+        media = self._spec_media()
+        if media is not None:
+            name = str(media.get("paper_stock_name") or "").strip()
+            if name:
+                return name
+        if self.paper_stock_id and self.paper_stock is not None:
+            return self.paper_stock.name
+        tmpl = self._effective_template()
+        if tmpl is not None:
+            if tmpl.paper_stock_id and tmpl.paper_stock is not None:
+                return tmpl.paper_stock.name
+            if tmpl.printer_profile_id and tmpl.printer_profile is not None:
+                stock = tmpl.printer_profile.paper_stock
+                if stock is not None:
+                    return stock.name
+        return ""
+
+    @property
+    def sheet_size_display(self) -> str:
+        geometry = self._spec_geometry()
+        if geometry is not None:
+            width = geometry.get("sheet_width")
+            height = geometry.get("sheet_height")
+            if width and height:
+                w = round(float(width) / 72.0, 4)
+                h = round(float(height) / 72.0, 4)
+                return f"{w:g} × {h:g} in"
+        tmpl = self._effective_template()
+        return tmpl.sheet_size_label if tmpl is not None else "—"
 
     @property
     def printer_status(self) -> tuple[str, str]:

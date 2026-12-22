@@ -257,6 +257,46 @@ class ImpositionTemplateAdminForm(forms.ModelForm):
                 else:
                     self.initial[name] = points_to_inches_text(value)
 
+        if (
+            not self.is_bound
+            and getattr(self.instance, "pk", None)
+            and getattr(self.instance, "cutter_profile_id", None)
+        ):
+            profile = self.instance.cutter_profile
+            if profile is not None:
+                if profile.sheet_size_id is not None:
+                    self.initial["sheet_width"] = points_to_inches_text(
+                        profile.sheet_size.width
+                    )
+                    self.initial["sheet_height"] = points_to_inches_text(
+                        profile.sheet_size.height
+                    )
+                if profile.cut_size_id is not None:
+                    self.initial["cut_width"] = points_to_inches_text(
+                        profile.cut_size.width
+                    )
+                    self.initial["cut_height"] = points_to_inches_text(
+                        profile.cut_size.height
+                    )
+                for name in (
+                    "bleed",
+                    "margin_top",
+                    "margin_right",
+                    "margin_bottom",
+                    "margin_left",
+                    "barcode_x",
+                    "barcode_y",
+                    "barcode_width",
+                    "barcode_height",
+                ):
+                    value = getattr(profile, name)
+                    self.initial[name] = (
+                        points_to_inches_text(value) if value is not None else ""
+                    )
+                self.initial["columns"] = profile.columns
+                self.initial["rows"] = profile.rows
+                self.initial["print_barcode"] = profile.print_barcode
+
         self.fields["name"].label = "Template name"
         self.fields[
             "name"
@@ -371,6 +411,31 @@ class ImpositionTemplateAdminForm(forms.ModelForm):
             cleaned["barcode_width"] = Decimal("90.0")
         if cleaned.get("barcode_height") is None:
             cleaned["barcode_height"] = Decimal("25.2")
+
+        cutter_profile = cleaned.get("cutter_profile")
+        if cutter_profile is not None:
+            # Stage 2a: a paired CutterProfile is authoritative. Mirror its
+            # geometry/barcode into the legacy duplicate columns so admin
+            # writes stay clearly in sync until those fields are retired.
+            if cutter_profile.sheet_size_id is not None:
+                cleaned["sheet_width"] = cutter_profile.sheet_size.width
+                cleaned["sheet_height"] = cutter_profile.sheet_size.height
+            if cutter_profile.cut_size_id is not None:
+                cleaned["cut_width"] = cutter_profile.cut_size.width
+                cleaned["cut_height"] = cutter_profile.cut_size.height
+            cleaned["bleed"] = cutter_profile.bleed
+            cleaned["margin_top"] = cutter_profile.margin_top
+            cleaned["margin_right"] = cutter_profile.margin_right
+            cleaned["margin_bottom"] = cutter_profile.margin_bottom
+            cleaned["margin_left"] = cutter_profile.margin_left
+            cleaned["columns"] = cutter_profile.columns
+            cleaned["rows"] = cutter_profile.rows
+            cleaned["barcode_x"] = cutter_profile.barcode_x
+            cleaned["barcode_y"] = cutter_profile.barcode_y
+            cleaned["barcode_width"] = cutter_profile.barcode_width
+            cleaned["barcode_height"] = cutter_profile.barcode_height
+            cleaned["print_barcode"] = cutter_profile.print_barcode
+            return cleaned
 
         cut_size = cleaned.get("cut_size")
         if cut_size:

@@ -12,7 +12,7 @@ from .forms import (
     spec_from_cleaned,
 )
 from .models import Estimate
-from .pricing import PricingError, price_estimate
+from .pricing import PricingError, price_estimate, resolve_estimate_paper_stock
 
 HEADER_FIELDS = ("title", "notes", "ministry", "gl_number", "account_name")
 # The web header form only asks for a title. These extra fields are stored on the
@@ -115,4 +115,5 @@ def create_estimate(data: dict, created_by=None) -> Estimate:
         per_piece=quote.per_piece,
         paper_unknown=quote.paper_unknown,
         result=quote.as_dict(),
+        paper_stock=resolve_estimate_paper_stock(specs),
     )

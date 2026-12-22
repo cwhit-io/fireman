@@ -77,6 +77,26 @@ def template_to_dict(tmpl: ImpositionTemplate) -> dict:
     if sheet_dims:
         d["sheet_width"] = round(float(sheet_dims[0]) / POINTS_PER_INCH, 6)
         d["sheet_height"] = round(float(sheet_dims[1]) / POINTS_PER_INCH, 6)
+    profile = tmpl.cutter_profile if tmpl.cutter_profile_id else None
+    if profile is not None:
+        for field in (
+            "bleed",
+            "margin_top",
+            "margin_right",
+            "margin_bottom",
+            "margin_left",
+            "barcode_x",
+            "barcode_y",
+            "barcode_width",
+            "barcode_height",
+        ):
+            value = getattr(profile, field)
+            d[field] = (
+                round(float(value) / POINTS_PER_INCH, 6) if value is not None else None
+            )
+        d["columns"] = profile.columns
+        d["rows"] = profile.rows
+        d["print_barcode"] = profile.print_barcode
 
     d["product_category"] = (
         tmpl.product_category.name if tmpl.product_category_id else None

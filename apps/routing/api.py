@@ -192,7 +192,15 @@ def discover(request):
 
 
 class AttributesIn(Schema):
-    attributes: dict[str, str | int | float | bool]
+    attributes: dict[str, str | int | float | bool] = Field(default_factory=dict)
+    pcmid: str | None = Field(
+        default=None,
+        description="Optional Fiery Paper Catalog id (sent as the documented PUT parameter).",
+    )
+    preset: str | None = Field(
+        default=None,
+        description="Optional Fiery preset id (sent as the documented PUT parameter).",
+    )
 
 
 def _held_job(request, job_id):
@@ -251,7 +259,15 @@ def _held_job(request, job_id):
 def edit_attributes(request, job_id: UUID, data: AttributesIn):
     try:
         job, client = _held_job(request, job_id)
-        client.update_job_attributes(job.fiery_job_id, data.attributes)
+        extra = {}
+        if data.pcmid is not None:
+            extra["pcmid"] = data.pcmid
+        if data.preset is not None:
+            extra["preset_id"] = data.preset
+        if extra:
+            client.update_job_attributes(job.fiery_job_id, data.attributes, **extra)
+        else:
+            client.update_job_attributes(job.fiery_job_id, data.attributes)
     except FieryValidationError:
         raise HttpError(400, "Invalid Hold attributes or ID") from None
     except FieryApiError:
