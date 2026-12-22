@@ -113,10 +113,16 @@ def process_mail_merge_task(job_id: str) -> None:
         card_h = float(job.card_height) if job.card_height else None
 
         template_layout = None
-        if job.impose_template:
+        # Gang-up layout comes from the Option A product option (cutter
+        # profile) when set, else the legacy imposition template, else the
+        # auto-computed grid fallback.
+        from .options import job_layout_source
+
+        layout_source = job_layout_source(job)
+        if layout_source is not None:
             from apps.impose.services import get_template_effective_margins
 
-            template_layout = get_template_effective_margins(job.impose_template)
+            template_layout = get_template_effective_margins(layout_source)
             sheet_w = float(template_layout["sheet_w"])
             sheet_h = float(template_layout["sheet_h"])
             cols = int(template_layout["cols"])
@@ -147,16 +153,16 @@ def process_mail_merge_task(job_id: str) -> None:
             ) as gangup_tmp:
                 gangup_tmp_path = gangup_tmp.name
                 with job.artwork_file.open("rb") as art_fh:
-                    if job.impose_template:
+                    if layout_source is not None:
                         from apps.impose.services import impose_from_template
 
                         # The imposition engine reads geometry/barcode/duplo
                         # from the paired CutterProfile (or legacy fallback).
                         layout = template_layout or get_template_effective_margins(
-                            job.impose_template
+                            layout_source
                         )
                         impose_from_template(
-                            job.impose_template,
+                            layout_source,
                             art_fh,
                             gangup_tmp,
                             pages_are_unique=True,
@@ -200,12 +206,10 @@ def process_mail_merge_task(job_id: str) -> None:
         addr_bleed = 0.0
         addr_gutter_h = 0.0
         addr_gutter_v = 0.0
-        if job.impose_template:
+        if layout_source is not None:
             from apps.impose.services import get_template_effective_margins
 
-            layout = template_layout or get_template_effective_margins(
-                job.impose_template
-            )
+            layout = template_layout or get_template_effective_margins(layout_source)
             addr_margin_left = layout["margin_left"]
             addr_margin_right = layout["margin_right"]
             addr_margin_top = layout["margin_top"]
