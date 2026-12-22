@@ -33,8 +33,9 @@ LETTER = {
 }
 
 
-# Size used by default for sheet parts: a Letter template, so the 8.5×11 stock fits.
-_DEFAULT_SIZE = {"pk": ""}
+# Option used by default for sheet parts: a Letter-half product option, so the
+# 8.5×11 stock fits the cutter profile sheet.
+_DEFAULT_OPTION = {"product": "", "option": ""}
 
 
 def _post(**overrides):
@@ -60,7 +61,8 @@ def _post(**overrides):
         "form-0-side1": "color",
         "form-0-side2": "color",
         "form-0-sheets_per_piece": "1",
-        "form-0-template": str(_DEFAULT_SIZE["pk"]),
+        "form-0-product": _DEFAULT_OPTION["product"],
+        "form-0-option": _DEFAULT_OPTION["option"],
         "form-0-spoilage_pct": "0",
         "form-0-staples_each": "0",
         "form-0-inside_pages": "8",
@@ -372,9 +374,9 @@ class TestCutAndBooklet:
 
 class TestEstimatePages:
     @pytest.fixture(autouse=True)
-    def _letter_size(self):
+    def _letter_option(self):
         from apps.cutter.models import CutterProfile
-        from apps.impose.models import ImpositionTemplate, ProductCategory, Size
+        from apps.impose.models import Product, ProductCategory, Size
 
         category, _ = ProductCategory.objects.get_or_create(name="Letter")
         sheet, _ = Size.objects.get_or_create(
@@ -395,14 +397,17 @@ class TestEstimatePages:
             columns=1,
             rows=1,
         )
-        template = ImpositionTemplate.objects.create(
-            name="Letter 1-up",
-            product_category=category,
-            cutter_profile=profile,
+        product = Product.objects.create(
+            name="Letter Half Product",
+            final_width=Decimal("306"),
+            final_height=Decimal("396"),
+            category=category,
         )
-        _DEFAULT_SIZE["pk"] = template.pk
+        _DEFAULT_OPTION["product"] = str(product.pk)
+        _DEFAULT_OPTION["option"] = str(profile.pk)
         yield
-        _DEFAULT_SIZE["pk"] = ""
+        _DEFAULT_OPTION["product"] = ""
+        _DEFAULT_OPTION["option"] = ""
 
     def test_login_required(self, client):
         response = client.get(reverse("estimates:list"))
@@ -523,11 +528,15 @@ class TestEstimatePages:
         assert line["spoilage_pct"] == "2"
         assert line["staples_each"] == 0
 
-    def test_sheet_part_needs_a_size(self, client, user):
+    def test_sheet_part_needs_a_product_option(self, client, user):
         client.force_login(user)
         response = client.post(
             reverse("estimates:new"),
-            _post(action="save", title="No size", **{"form-0-template": ""}),
+            _post(
+                action="save",
+                title="No size",
+                **{"form-0-product": "", "form-0-option": ""},
+            ),
         )
         assert response.status_code == 200
         assert Estimate.objects.count() == 0
@@ -605,9 +614,10 @@ ENVELOPE_KEY = next(
 
 @pytest.mark.django_db
 class TestTypeAndSize:
-    def _template(self, columns=2, rows=4):
+    def _option(self, columns=2, rows=4):
+        """Postcard category + 4x6 product + one cutter profile option."""
         from apps.cutter.models import CutterProfile
-        from apps.impose.models import ImpositionTemplate, ProductCategory, Size
+        from apps.impose.models import Product, ProductCategory, Size
 
         category, _ = ProductCategory.objects.get_or_create(name="Postcard")
         sheet, _ = Size.objects.get_or_create(
@@ -621,31 +631,43 @@ class TestTypeAndSize:
             defaults={"name": "4 × 6 in", "size_type": Size.SizeType.CUT},
         )
         profile = CutterProfile.objects.create(
-            name=f"S13_4x6_8up_Bleed Cutter {columns}x{rows}",
+            name=f"S13_4x6_{columns}x{rows}_Cutter",
             sheet_size=sheet,
             cut_size=cut,
             bleed=Decimal("9"),
             columns=columns,
             rows=rows,
         )
-        template = ImpositionTemplate.objects.create(
-            name="S13_4x6_8up_Bleed",
-            product_category=category,
-            cutter_profile=profile,
+        product = Product.objects.create(
+            name="4 × 6 in Product",
+            final_width=Decimal("288"),
+            final_height=Decimal("432"),
+            category=category,
         )
-        return category, template
+        return category, product, profile
 
-    def test_size_sets_copies_per_sheet_from_the_template(self, client, user):
-        category, template = self._template()
+    def _post_option(self, category, product, profile, **overrides):
+        return _post(
+            **{
+                "form-0-category": str(category.pk),
+                "form-0-product": str(product.pk),
+                "form-0-option": str(profile.pk),
+                **overrides,
+            }
+        )
+
+    def test_option_sets_copies_per_sheet(self, client, user):
+        category, product, profile = self._option()
         client.force_login(user)
         response = client.post(
             reverse("estimates:new"),
-            _post(
+            self._post_option(
+                category,
+                product,
+                profile,
                 action="save",
                 title="Postcards",
                 **{
-                    "form-0-category": str(category.pk),
-                    "form-0-template": str(template.pk),
                     "form-0-pieces_per_sheet": "1",
                     "form-0-stock_key": "13x19-60-omnilux",
                 },
@@ -656,58 +678,28 @@ class TestTypeAndSize:
         assert line["job_type"] == "sheet"
         assert line["pieces_per_sheet"] == 8
         assert line["category"] == str(category.pk)
+        assert line["product"] == str(product.pk)
+        assert line["option"] == str(profile.pk)
 
     def test_stock_validation_uses_cutter_profile_sheet(self, client, user):
-        category, template = self._template()
-        assert template.effective_sheet_dims == (
-            Decimal("936.000"),
-            Decimal("1368.000"),
-        )
+        from apps.impose.options import cutter_sheet_dims
+
+        category, product, profile = self._option()
+        assert cutter_sheet_dims(profile) == (Decimal("936.000"), Decimal("1368.000"))
         client.force_login(user)
         response = client.post(
             reverse("estimates:new"),
-            _post(
+            self._post_option(
+                category,
+                product,
+                profile,
                 action="save",
                 title="Wrong sheet stock",
-                **{
-                    "form-0-category": str(category.pk),
-                    "form-0-template": str(template.pk),
-                    "form-0-stock_key": "8.5x11-60-omnilux",
-                },
+                **{"form-0-stock_key": "8.5x11-60-omnilux"},
             ),
         )
         assert response.status_code == 200
         assert "prints on 13×19 stock" in response.content.decode()
-
-    def _sheet_template(self, width, height, name="Sheet 13x19"):
-        from apps.cutter.models import CutterProfile
-        from apps.impose.models import ImpositionTemplate, ProductCategory, Size
-
-        category, _ = ProductCategory.objects.get_or_create(name="Postcard")
-        sheet, _ = Size.objects.get_or_create(
-            width=Decimal(str(width)),
-            height=Decimal(str(height)),
-            defaults={"name": name, "size_type": Size.SizeType.SHEET},
-        )
-        cut, _ = Size.objects.get_or_create(
-            width=Decimal("288"),
-            height=Decimal("432"),
-            defaults={"name": "Sheet Cut 4x6", "size_type": Size.SizeType.CUT},
-        )
-        profile = CutterProfile.objects.create(
-            name=f"T {name} Cutter",
-            sheet_size=sheet,
-            cut_size=cut,
-            bleed=Decimal("9"),
-            columns=2,
-            rows=4,
-        )
-        template = ImpositionTemplate.objects.create(
-            name=f"T {name}",
-            product_category=category,
-            cutter_profile=profile,
-        )
-        return category, template
 
     def test_custom_type_takes_any_stock_and_typed_pieces(self, client, user):
         client.force_login(user)
@@ -718,7 +710,8 @@ class TestTypeAndSize:
                 title="Custom",
                 **{
                     "form-0-category": "custom",
-                    "form-0-template": "",
+                    "form-0-product": "",
+                    "form-0-option": "",
                     "form-0-pieces_per_sheet": "3",
                     "form-0-stock_key": "13x19-80-blazer-text",
                     "form-0-sides": "2",
@@ -732,33 +725,13 @@ class TestTypeAndSize:
         assert line["pieces_per_sheet"] == 3
         assert line["sheets_per_piece"] == 1
 
-    def test_size_name_matches_the_upload_form(self, client, user):
-        from apps.impose.models import Product, Size
-
-        category, template = self._sheet_template(936, 1368)
-        cut, _ = Size.objects.get_or_create(
-            width=Decimal("288"),
-            height=Decimal("432"),
-            defaults={"name": "4x6 cut", "size_type": Size.SizeType.CUT},
-        )
-        template.cutter_profile.cut_size = cut
-        template.cutter_profile.save(update_fields=["cut_size"])
-        template.notes = "Bleed"
-        template.save()
-        assert template.picker_label == "4 × 6 in - Bleed"
-        # The estimate page now lists the Product (final cut size) and its
-        # derived layout options instead of the raw template.
-        product = Product.objects.create(
-            name="4 × 6 in",
-            final_width=Decimal("288"),
-            final_height=Decimal("432"),
-            category=category,
-        )
+    def test_product_name_matches_the_picker(self, client, user):
+        category, product, profile = self._option()
         client.force_login(user)
         body = client.get(reverse("estimates:new")).content.decode()
         assert f'value="{product.pk}"' in body
         assert "4 × 6 in" in body
-        assert template.cutter_profile.name in body
+        assert profile.name in body
 
     def test_quantity_has_preset_chips(self, client, user):
         client.force_login(user)
@@ -777,35 +750,26 @@ class TestTypeAndSize:
         assert stock_size_for_sheet(1, 2) == ""
         assert stock_size_for_sheet(None, None) == ""
 
-    def test_size_list_carries_the_stock_size(self, client, user):
-        from apps.impose.models import Product
-
-        category, template = self._sheet_template(936, 1368)
-        product = Product.objects.create(
-            name="Sheet 4x6",
-            final_width=Decimal("288"),
-            final_height=Decimal("432"),
-            category=category,
-        )
+    def test_product_list_carries_the_stock_size(self, client, user):
+        category, product, profile = self._option()
         client.force_login(user)
         body = client.get(reverse("estimates:new")).content.decode()
         assert f'value="{product.pk}"' in body
         assert f'data-product="{product.pk}"' in body
         assert 'data-stock-size="13x19"' in body
 
-    def test_stock_must_fit_the_chosen_size(self, client, user):
-        category, template = self._sheet_template(936, 1368)
+    def test_stock_must_fit_the_chosen_option(self, client, user):
+        category, product, profile = self._option()
         client.force_login(user)
         response = client.post(
             reverse("estimates:new"),
-            _post(
+            self._post_option(
+                category,
+                product,
+                profile,
                 action="save",
                 title="Wrong stock",
-                **{
-                    "form-0-category": str(category.pk),
-                    "form-0-template": str(template.pk),
-                    "form-0-stock_key": "8.5x11-60-omnilux",
-                },
+                **{"form-0-stock_key": "8.5x11-60-omnilux"},
             ),
         )
         assert response.status_code == 200
@@ -813,18 +777,17 @@ class TestTypeAndSize:
         assert Estimate.objects.count() == 0
 
     def test_matching_stock_saves(self, client, user):
-        category, template = self._sheet_template(936, 1368)
+        category, product, profile = self._option()
         client.force_login(user)
         response = client.post(
             reverse("estimates:new"),
-            _post(
+            self._post_option(
+                category,
+                product,
+                profile,
                 action="save",
                 title="Right stock",
-                **{
-                    "form-0-category": str(category.pk),
-                    "form-0-template": str(template.pk),
-                    "form-0-stock_key": "13x19-60-omnilux",
-                },
+                **{"form-0-stock_key": "13x19-60-omnilux"},
             ),
         )
         assert response.status_code == 302
@@ -861,7 +824,7 @@ class TestTypeAndSize:
         assert Estimate.objects.get().lines[0]["job_type"] == "envelope"
 
     def test_form_offers_type_and_size_choices(self, client, user):
-        self._template()
+        self._option()
         client.force_login(user)
         body = client.get(reverse("estimates:new")).content.decode()
         assert 'name="form-0-category"' in body

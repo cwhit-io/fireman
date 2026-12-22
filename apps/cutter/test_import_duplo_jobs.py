@@ -12,7 +12,6 @@ from django.core.management.base import CommandError
 
 from apps.cutter.models import CutterProfile
 from apps.cutter.test_duplo_codec import synthetic_duplo_record
-from apps.impose.models import ImpositionTemplate
 
 pytestmark = pytest.mark.django_db
 
@@ -117,9 +116,6 @@ def test_import_creates_updates_and_preserves_pairings(tmp_path):
         columns=1,
         rows=1,
     )
-    template = ImpositionTemplate.objects.create(
-        name="Synthetic Pairing", cutter_profile=existing
-    )
     summary = json.loads(
         call_command_stdout("import_duplo_jobs", str(am_path), "--json")
     )
@@ -143,9 +139,6 @@ def test_import_creates_updates_and_preserves_pairings(tmp_path):
     assert existing.cut_size.width == Decimal("432.000")
     assert (existing.columns, existing.rows) == (2, 2)
     assert existing.duplo_settings["job_name"] == "SYNTHETIC_ONE"
-    template.refresh_from_db()
-    assert template.cutter_profile_id == existing.pk
-
     created = CutterProfile.objects.get(duplo_code="003")
     assert created.name == "SYNTHETIC_THREE"
     assert created.duplo_settings["job_name"] == "SYNTHETIC_THREE"

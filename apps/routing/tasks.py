@@ -31,9 +31,6 @@ def send_job_task(job_id: str, duplex_override: str | None = None) -> dict | Non
 
     try:
         job = PrintJob.objects.select_related(
-            "imposition_template__cutter_profile__sheet_size",
-            "imposition_template__cutter_profile__cut_size",
-            "imposition_template__printer_profile__paper_stock",
             "printer_profile__paper_stock",
             "paper_stock",
             "product",

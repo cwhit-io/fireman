@@ -10,7 +10,7 @@ from django.urls import reverse
 from apps.cutter.duplo import parse_duplo_file
 from apps.cutter.models import CutterProfile
 from apps.cutter.test_duplo_codec import synthetic_duplo_record
-from apps.impose.models import ImpositionTemplate, Size
+from apps.impose.models import Size
 
 pytestmark = pytest.mark.django_db
 
@@ -347,14 +347,9 @@ def test_import_jm646_rejects_bad_upload_and_changelist_action_redirects(
     assert response.url == import_url
 
 
-def test_import_jm646_view_requires_permissions_and_keeps_pairing_intact(
-    client, django_user_model
-):
+def test_import_jm646_view_requires_permissions(client, django_user_model):
     _login(client, django_user_model)
     profile = _profile()
-    template = ImpositionTemplate.objects.create(
-        name="Duplo Pairing Template", cutter_profile=profile
-    )
     # The change form no longer offers manual pairing or geometry editing.
     response = client.get(
         reverse("admin:cutter_cutterprofile_change", args=[profile.pk])
@@ -363,5 +358,3 @@ def test_import_jm646_view_requires_permissions_and_keeps_pairing_intact(
     html = response.content.decode()
     assert "Pair into template" not in html
     assert 'name="pair_template"' not in html
-    template.refresh_from_db()
-    assert template.cutter_profile_id == profile.pk

@@ -6,9 +6,13 @@ from django.urls import reverse
 from pypdf import PageObject, PdfReader, PdfWriter
 
 from apps.cutter.models import CutterProfile
-from apps.impose.jobspec import JobSpecError, resolve_geometry
-from apps.impose.models import ImpositionTemplate, Size
-from apps.impose.services import get_template_effective_margins, impose_from_template
+from apps.impose.jobspec import resolve_geometry
+from apps.impose.models import Size
+from apps.impose.services import (
+    get_template_effective_margins,
+    impose_from_template,
+    profile_imposition_target,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -47,11 +51,8 @@ def _template_with_profile(**profile_overrides):
     }
     profile_values.update(profile_overrides)
     profile = CutterProfile.objects.create(**profile_values)
-    template = ImpositionTemplate.objects.create(
-        name=f"Template {profile.name}",
-        cutter_profile=profile,
-    )
-    return template, profile
+    target = profile_imposition_target(profile)
+    return target, profile
 
 
 def test_layout_and_resolver_read_profile_geometry():
@@ -135,76 +136,15 @@ def test_impose_profile_skips_barcode_when_print_barcode_off():
     assert "/Bc0" not in (resources.get("/XObject") or {})
 
 
-def test_missing_cutter_profile_is_rejected_not_legacy_fallback():
-    template = ImpositionTemplate.objects.create(name="No Profile Template")
-    with pytest.raises(JobSpecError, match="no paired CutterProfile"):
-        resolve_geometry(template)
-    with pytest.raises(JobSpecError, match="no paired CutterProfile"):
-        get_template_effective_margins(template)
-
-
-def test_retired_template_admin_post_redirects_and_changes_nothing(
-    client, django_user_model
-):
+def test_retired_template_admin_post_redirects(client, django_user_model):
     """The template admin screen is retired; old POSTs redirect, never save."""
-    template, profile = _template_with_profile(name="Admin Sync Profile")
     staff = django_user_model.objects.create_superuser(
         "sync-admin", "sync-admin@example.com", "pw-test-123"
     )
     client.force_login(staff)
     response = client.post(
-        reverse("admin:impose_impositiontemplate_change", args=[template.pk]),
-        {
-            "name": template.name,
-            "product_category": "",
-            "is_published": "on",
-            "notes": "pairing only",
-            "cutter_profile": str(profile.pk),
-            "printer_profile": "",
-            "paper_stock": "",
-            "allow_mailmerge": "",
-        },
+        reverse("admin:impose_impositiontemplate_change", args=[1]),
+        {"name": "Gone", "cutter_profile": "1"},
     )
     assert response.status_code == 302
     assert response.url == reverse("admin:impose_product_changelist")
-    template.refresh_from_db()
-    assert template.notes == ""
-    # Geometry still reads from the paired profile, untouched by the POST.
-    assert template.effective_sheet_width == Decimal("936.000")
-    assert template.columns == 2
-    assert template.rows == 2
-    assert template.bleed_in == pytest.approx(0.125)
-
-
-def test_template_geometry_properties_read_from_profile():
-    profile = CutterProfile.objects.create(
-        name="Model Sync Profile",
-        duplo_code="007",
-        sheet_size=_size("Model Sync Sheet", 792, 1224),
-        cut_size=_size("Model Sync Cut", 396, 612),
-        bleed=Decimal("9"),
-        columns=2,
-        rows=2,
-        barcode_x=Decimal("18"),
-        barcode_y=Decimal("9"),
-        barcode_width=Decimal("90"),
-        barcode_height=Decimal("25.2"),
-        print_barcode=False,
-    )
-    template = ImpositionTemplate.objects.create(
-        name="Model Sync Template",
-        cutter_profile=profile,
-    )
-    template.refresh_from_db()
-    assert template.effective_sheet_width == Decimal("792.000")
-    assert template.effective_cut_width == Decimal("396.000")
-    assert template.columns == 2
-    assert template.cut_size.pk == profile.cut_size_id
-    # The profile remains authoritative after later edits.
-    profile.barcode_x = Decimal("27")
-    profile.print_barcode = True
-    profile.save()
-    template = ImpositionTemplate.objects.get(pk=template.pk)
-    layout = get_template_effective_margins(template)
-    assert layout["barcode_x"] == 27.0
-    assert layout["print_barcode"] is True

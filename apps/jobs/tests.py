@@ -7,47 +7,6 @@ pytestmark = pytest.mark.django_db
 _TEMPLATE_SEQ = {"n": 0}
 
 
-def _make_template(
-    name,
-    *,
-    sheet_w=936,
-    sheet_h=1368,
-    cut_w=None,
-    cut_h=None,
-    columns=1,
-    rows=1,
-    **extra,
-):
-    """Create a paired ImpositionTemplate for upload/job tests."""
-    from decimal import Decimal
-
-    from apps.cutter.models import CutterProfile
-    from apps.impose.models import ImpositionTemplate, Size
-
-    sheet, _ = Size.objects.get_or_create(
-        width=Decimal(str(sheet_w)),
-        height=Decimal(str(sheet_h)),
-        defaults={"name": f"Test Sheet {sheet_w}x{sheet_h}"},
-    )
-    cut = None
-    if cut_w is not None and cut_h is not None:
-        cut, _ = Size.objects.get_or_create(
-            width=Decimal(str(cut_w)),
-            height=Decimal(str(cut_h)),
-            defaults={"name": f"Test Cut {cut_w}x{cut_h}"},
-        )
-    _TEMPLATE_SEQ["n"] += 1
-    profile = CutterProfile.objects.create(
-        name=f"{name} Cutter {_TEMPLATE_SEQ['n']}",
-        sheet_size=sheet,
-        cut_size=cut,
-        bleed=Decimal("0"),
-        columns=columns,
-        rows=rows,
-    )
-    return ImpositionTemplate.objects.create(name=name, cutter_profile=profile, **extra)
-
-
 def _make_minimal_pdf() -> bytes:
     """Return a tiny but valid single-page PDF."""
     return (
@@ -254,14 +213,19 @@ class TestJobUploadView:
             "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
         )
 
-        tmpl = _make_template(
-            name="Test Template", sheet_w=900, sheet_h=1368, columns=1, rows=1
+        product, profile, stock = _make_product_with_option(
+            "Test Product", final_w=252, final_h=144
         )
         pdf = SimpleUploadedFile(
             "sample.pdf", _make_minimal_pdf(), content_type="application/pdf"
         )
         response = client.post(
-            reverse("jobs:upload"), {"file": pdf, "template_id": str(tmpl.pk)}
+            reverse("jobs:upload"),
+            {
+                "file": pdf,
+                "product_id": str(product.pk),
+                "option": f"{profile.pk}:{stock.pk}",
+            },
         )
         # redirects to detail page
         assert response.status_code == 302
@@ -274,8 +238,8 @@ class TestJobUploadView:
         )
         from apps.jobs.models import PrintJob
 
-        tmpl = _make_template(
-            name="Test Template 2", sheet_w=900, sheet_h=1368, columns=1, rows=1
+        product, profile, stock = _make_product_with_option(
+            "Test Product 2", final_w=252, final_h=144
         )
         pdf = SimpleUploadedFile(
             "flyer.pdf", _make_minimal_pdf(), content_type="application/pdf"
@@ -284,7 +248,8 @@ class TestJobUploadView:
             reverse("jobs:upload"),
             {
                 "file": pdf,
-                "template_id": str(tmpl.pk),
+                "product_id": str(product.pk),
+                "option": f"{profile.pk}:{stock.pk}",
                 "is_double_sided": "on",
                 "pages_are_unique": "on",
             },
@@ -311,15 +276,20 @@ class TestJobUploadView:
         )
         from apps.jobs.models import PrintJob
 
-        tmpl = _make_template(
-            name="Center Tmpl", sheet_w=900, sheet_h=1368, columns=1, rows=1
+        product, profile, stock = _make_product_with_option(
+            "Center Product", final_w=252, final_h=144
         )
         pdf = SimpleUploadedFile(
             "centered.pdf", _make_minimal_pdf(), content_type="application/pdf"
         )
         response = client.post(
             reverse("jobs:upload"),
-            {"file": pdf, "template_id": str(tmpl.pk), "fit_mode": "center"},
+            {
+                "file": pdf,
+                "product_id": str(product.pk),
+                "option": f"{profile.pk}:{stock.pk}",
+                "fit_mode": "center",
+            },
         )
         assert response.status_code == 302
         job = PrintJob.objects.filter(owner=user).latest("created_at")
@@ -335,15 +305,20 @@ class TestJobUploadView:
         )
         from apps.jobs.models import PrintJob
 
-        tmpl = _make_template(
-            name="Bogus Mode Tmpl", sheet_w=900, sheet_h=1368, columns=1, rows=1
+        product, profile, stock = _make_product_with_option(
+            "Bogus Mode Product", final_w=252, final_h=144
         )
         pdf = SimpleUploadedFile(
             "bogus.pdf", _make_minimal_pdf(), content_type="application/pdf"
         )
         response = client.post(
             reverse("jobs:upload"),
-            {"file": pdf, "template_id": str(tmpl.pk), "fit_mode": "bogus"},
+            {
+                "file": pdf,
+                "product_id": str(product.pk),
+                "option": f"{profile.pk}:{stock.pk}",
+                "fit_mode": "bogus",
+            },
         )
         assert response.status_code == 302
         job = PrintJob.objects.filter(owner=user).latest("created_at")
@@ -357,14 +332,19 @@ class TestJobUploadView:
         )
         from apps.jobs.models import PrintJob
 
-        tmpl = _make_template(
-            name="No Mode Tmpl", sheet_w=900, sheet_h=1368, columns=1, rows=1
+        product, profile, stock = _make_product_with_option(
+            "No Mode Product", final_w=252, final_h=144
         )
         pdf = SimpleUploadedFile(
             "nomode.pdf", _make_minimal_pdf(), content_type="application/pdf"
         )
         response = client.post(
-            reverse("jobs:upload"), {"file": pdf, "template_id": str(tmpl.pk)}
+            reverse("jobs:upload"),
+            {
+                "file": pdf,
+                "product_id": str(product.pk),
+                "option": f"{profile.pk}:{stock.pk}",
+            },
         )
         assert response.status_code == 302
         job = PrintJob.objects.filter(owner=user).latest("created_at")
@@ -577,14 +557,8 @@ class TestPreflight:
         from apps.jobs.models import PrintJob
         from apps.jobs.services import run_preflight_for_job
 
-        tmpl = _make_template(
-            name="Preflight Test Tmpl",
-            sheet_w=900,
-            sheet_h=1368,
-            columns=1,
-            rows=1,
-            cut_w=252,
-            cut_h=144,
+        product, profile, stock = _make_product_with_option(
+            "Preflight Test Product", final_w=252, final_h=144
         )
 
         # Build PDF at exact trim size (triggers R1)
@@ -594,7 +568,12 @@ class TestPreflight:
         w.write(buf)
         pdf_bytes = buf.getvalue()
 
-        job = PrintJob.objects.create(name="pf.pdf", imposition_template=tmpl)
+        job = PrintJob.objects.create(
+            name="pf.pdf",
+            product=product,
+            cutter_profile=profile,
+            paper_stock=stock,
+        )
         job.file.save("pf.pdf", ContentFile(pdf_bytes), save=True)
 
         run_preflight_for_job(job, pdf_bytes=pdf_bytes)
@@ -643,14 +622,8 @@ class TestPreflight:
         from apps.jobs.models import PrintJob
         from apps.jobs.services import run_preflight_for_job
 
-        tmpl = _make_template(
-            name="R1 Center Tmpl",
-            sheet_w=900,
-            sheet_h=1368,
-            columns=1,
-            rows=1,
-            cut_w=252,
-            cut_h=144,
+        product, profile, stock = _make_product_with_option(
+            "R1 Center Product", final_w=252, final_h=144
         )
         buf = _io.BytesIO()
         w = PdfWriter()
@@ -659,7 +632,11 @@ class TestPreflight:
         pdf_bytes = buf.getvalue()
 
         job = PrintJob.objects.create(
-            name="pf-center.pdf", imposition_template=tmpl, fit_mode="center"
+            name="pf-center.pdf",
+            product=product,
+            cutter_profile=profile,
+            paper_stock=stock,
+            fit_mode="center",
         )
         job.file.save("pf-center.pdf", ContentFile(pdf_bytes), save=True)
 
@@ -882,8 +859,8 @@ class TestPreflight:
         assert "R9_CRITICAL" in result.rules_triggered
 
 
-class TestJobApplyTemplateView:
-    """Tests for the Change-Template flow, including fit-mode selection."""
+class TestJobApplyOptionView:
+    """Tests for the Change-product-option flow, including fit-mode selection."""
 
     def _make_job(self, user):
         import io
@@ -901,26 +878,33 @@ class TestJobApplyTemplateView:
         job.file.save("apply.pdf", ContentFile(buf.getvalue()), save=True)
         return job
 
-    def test_apply_template_updates_fit_mode(self, client, user, monkeypatch):
+    def test_apply_option_updates_fit_mode(self, client, user, monkeypatch):
         client.force_login(user)
         monkeypatch.setattr(
             "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
         )
 
-        tmpl = _make_template(
-            name="Apply Tmpl", sheet_w=900, sheet_h=1368, columns=1, rows=1
+        product, profile, stock = _make_product_with_option(
+            "Apply Product", final_w=252, final_h=144
         )
         job = self._make_job(user)
         response = client.post(
-            reverse("jobs:apply_template", kwargs={"pk": job.pk}),
-            {"template_id": str(tmpl.pk), "fit_mode": "center"},
+            reverse("jobs:apply_option", kwargs={"pk": job.pk}),
+            {
+                "product_id": str(product.pk),
+                "option": f"{profile.pk}:{stock.pk}",
+                "fit_mode": "center",
+            },
         )
         assert response.status_code == 302
         job.refresh_from_db()
-        assert job.imposition_template == tmpl
+        assert job.product == product
+        assert job.cutter_profile == profile
+        assert job.paper_stock == stock
+        assert job.uses_product_option is True
         assert job.fit_mode == "center"
 
-    def test_apply_template_missing_fit_mode_keeps_existing(
+    def test_apply_option_missing_fit_mode_keeps_existing(
         self, client, user, monkeypatch
     ):
         """Omitting fit_mode leaves the job's current placement mode alone."""
@@ -929,23 +913,26 @@ class TestJobApplyTemplateView:
             "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
         )
 
-        tmpl = _make_template(
-            name="Keep Mode Tmpl", sheet_w=900, sheet_h=1368, columns=1, rows=1
+        product, profile, stock = _make_product_with_option(
+            "Keep Mode Product", final_w=252, final_h=144
         )
         job = self._make_job(user)
         job.fit_mode = "center"
         job.save(update_fields=["fit_mode"])
 
         response = client.post(
-            reverse("jobs:apply_template", kwargs={"pk": job.pk}),
-            {"template_id": str(tmpl.pk)},
+            reverse("jobs:apply_option", kwargs={"pk": job.pk}),
+            {
+                "product_id": str(product.pk),
+                "option": f"{profile.pk}:{stock.pk}",
+            },
         )
         assert response.status_code == 302
         job.refresh_from_db()
-        assert job.imposition_template == tmpl
+        assert job.cutter_profile == profile
         assert job.fit_mode == "center"
 
-    def test_apply_template_invalid_fit_mode_keeps_existing(
+    def test_apply_option_invalid_fit_mode_keeps_existing(
         self, client, user, monkeypatch
     ):
         client.force_login(user)
@@ -953,16 +940,20 @@ class TestJobApplyTemplateView:
             "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
         )
 
-        tmpl = _make_template(
-            name="Invalid Mode Tmpl", sheet_w=900, sheet_h=1368, columns=1, rows=1
+        product, profile, stock = _make_product_with_option(
+            "Invalid Mode Product", final_w=252, final_h=144
         )
         job = self._make_job(user)
         job.fit_mode = "cover"
         job.save(update_fields=["fit_mode"])
 
         response = client.post(
-            reverse("jobs:apply_template", kwargs={"pk": job.pk}),
-            {"template_id": str(tmpl.pk), "fit_mode": "nope"},
+            reverse("jobs:apply_option", kwargs={"pk": job.pk}),
+            {
+                "product_id": str(product.pk),
+                "option": f"{profile.pk}:{stock.pk}",
+                "fit_mode": "nope",
+            },
         )
         assert response.status_code == 302
         job.refresh_from_db()
@@ -1010,8 +1001,8 @@ class TestIntakeService:
         assert result.startswith("CoatedStock_")
         assert "flyer" in result
 
-    def test_run_preflight_for_job_no_template(self):
-        """Without a template, preflight still runs without crashing."""
+    def test_run_preflight_for_job_no_option(self):
+        """Without a product option, preflight still runs without crashing."""
         from django.core.files.base import ContentFile
 
         from apps.jobs.models import PrintJob
@@ -1113,8 +1104,8 @@ class TestProcessJobTaskBehavior:
         # Should not raise
         process_job_task("00000000-0000-0000-0000-000000000000")
 
-    def test_task_processes_job_without_template(self):
-        """A job without a template returns to pending after metadata extraction."""
+    def test_task_processes_job_without_option(self):
+        """A job without a product option returns to pending after metadata extraction."""
         from django.core.files.base import ContentFile
 
         from apps.jobs.models import PrintJob
@@ -1126,17 +1117,23 @@ class TestProcessJobTaskBehavior:
         job.refresh_from_db()
         assert job.status == PrintJob.Status.PENDING
 
-    def test_task_processes_job_with_template(self):
-        """A job with a template should reach IMPOSED status after task execution."""
+    def test_task_processes_job_with_option(self):
+        """A job with a product option should reach IMPOSED status after task execution."""
         from django.core.files.base import ContentFile
 
         from apps.jobs.models import PrintJob
         from apps.jobs.tasks import process_job_task
 
-        tmpl = _make_template(
-            name="2-up test", sheet_w=1224, sheet_h=792, columns=2, rows=1
+        product, profile, stock = _make_product_with_option(
+            "2-up test", final_w=252, final_h=144, columns=2, rows=1
         )
-        job = PrintJob.objects.create(name="withtmpl.pdf", imposition_template=tmpl)
+        job = PrintJob.objects.create(
+            name="withoption.pdf",
+            product=product,
+            cutter_profile=profile,
+            paper_stock=stock,
+            uses_product_option=True,
+        )
         job.file.save("withtmpl.pdf", ContentFile(self._make_pdf_bytes()), save=True)
         process_job_task(str(job.pk))
         job.refresh_from_db()
@@ -1151,10 +1148,16 @@ class TestProcessJobTaskBehavior:
         from apps.jobs.models import PrintJob
         from apps.jobs.tasks import process_job_task
 
-        tmpl = _make_template(
-            name="Order check", sheet_w=1224, sheet_h=792, columns=2, rows=1
+        product, profile, stock = _make_product_with_option(
+            "Order check", final_w=252, final_h=144, columns=2, rows=1
         )
-        job = PrintJob.objects.create(name="order.pdf", imposition_template=tmpl)
+        job = PrintJob.objects.create(
+            name="order.pdf",
+            product=product,
+            cutter_profile=profile,
+            paper_stock=stock,
+            uses_product_option=True,
+        )
         job.file.save("order.pdf", ContentFile(self._make_pdf_bytes()), save=True)
 
         events = []
@@ -1184,10 +1187,16 @@ class TestProcessJobTaskBehavior:
         from apps.jobs.models import PrintJob
         from apps.jobs.tasks import process_job_task
 
-        tmpl = _make_template(
-            name="Thumb fail check", sheet_w=1224, sheet_h=792, columns=2, rows=1
+        product, profile, stock = _make_product_with_option(
+            "Thumb fail check", final_w=252, final_h=144, columns=2, rows=1
         )
-        job = PrintJob.objects.create(name="thumbfail.pdf", imposition_template=tmpl)
+        job = PrintJob.objects.create(
+            name="thumbfail.pdf",
+            product=product,
+            cutter_profile=profile,
+            paper_stock=stock,
+            uses_product_option=True,
+        )
         job.file.save("thumbfail.pdf", ContentFile(self._make_pdf_bytes()), save=True)
 
         def boom(_job):
@@ -1450,9 +1459,13 @@ class TestJobDetailPreviewAndPolling:
         ).content.decode()
         assert 'hx-trigger="poll-job"' not in pending_html
 
-        pending.imposition_template = _make_template(
-            name="Polling", sheet_w=612, sheet_h=792, columns=1, rows=1
+        product, profile, stock = _make_product_with_option(
+            "Polling Product", final_w=252, final_h=144
         )
+        pending.product = product
+        pending.cutter_profile = profile
+        pending.paper_stock = stock
+        pending.uses_product_option = True
         pending.save()
         pending_html = client.get(
             reverse("jobs:detail", kwargs={"pk": pending.pk})
@@ -1561,11 +1574,16 @@ class TestJobsApiUpload:
         profile = PrinterProfile.objects.create(
             name="API Profile", printer_queue="fiery_hold"
         )
+        product, cutter, stock = _make_product_with_option(
+            "API Product", final_w=252, final_h=144
+        )
         pdf = SimpleUploadedFile(
             "sample.pdf", _make_minimal_pdf(), content_type="application/pdf"
         )
         response = client.post(
-            f"/api/jobs/upload?printer_profile_id={profile.pk}",
+            f"/api/jobs/upload?product_id={product.pk}"
+            f"&cutter_profile_id={cutter.pk}&paper_stock_id={stock.pk}"
+            f"&printer_profile_id={profile.pk}",
             {"file": pdf, "name": "sample.pdf"},
             **api_auth_headers,
         )
@@ -1573,7 +1591,7 @@ class TestJobsApiUpload:
         job = PrintJob.objects.get(pk=response.json()["id"])
         assert job.printer_profile_id == profile.pk
 
-    def test_upload_with_template_resolves_job_spec(
+    def test_upload_with_option_resolves_job_spec(
         self, client, api_auth_headers, monkeypatch
     ):
         from apps.jobs.models import PrintJob
@@ -1583,29 +1601,29 @@ class TestJobsApiUpload:
             "apps.jobs.tasks.process_job_task.delay", lambda *a, **kw: None
         )
         profile = PrinterProfile.objects.create(
-            name="Template Upload Profile", printer_queue="fiery_hold"
+            name="Option Upload Profile", printer_queue="fiery_hold"
         )
-        template = _make_template(
-            "Upload API Tmpl",
-            sheet_w=936,
-            sheet_h=1368,
-            cut_w=252,
-            cut_h=144,
+        product, cutter, stock = _make_product_with_option(
+            "Upload API Product",
+            final_w=252,
+            final_h=144,
             columns=3,
             rows=8,
-            printer_profile=profile,
         )
         pdf = SimpleUploadedFile(
             "sample.pdf", _make_minimal_pdf(), content_type="application/pdf"
         )
         response = client.post(
-            f"/api/jobs/upload?template_id={template.pk}",
+            f"/api/jobs/upload?product_id={product.pk}"
+            f"&cutter_profile_id={cutter.pk}&paper_stock_id={stock.pk}"
+            f"&printer_profile_id={profile.pk}",
             {"file": pdf, "name": "sample.pdf"},
             **api_auth_headers,
         )
         assert response.status_code == 200
         job = PrintJob.objects.get(pk=response.json()["id"])
-        assert job.imposition_template_id == template.pk
+        assert job.product_id == product.pk
+        assert job.cutter_profile_id == cutter.pk
         assert job.job_spec["geometry"]["sheet_width"] == 936.0
         assert job.job_spec["print"]["printer_profile_name"] == profile.name
 
@@ -1633,7 +1651,8 @@ class TestEffectiveGeometryInJobUI:
         from django.core.files.base import ContentFile
 
         from apps.cutter.models import CutterProfile
-        from apps.impose.models import ImpositionTemplate, Size
+        from apps.estimates.models import PaperStock
+        from apps.impose.models import Product, Size
         from apps.jobs.models import PrintJob
 
         cut, _ = Size.objects.get_or_create(
@@ -1648,13 +1667,19 @@ class TestEffectiveGeometryInJobUI:
             columns=2,
             rows=2,
         )
-        template = ImpositionTemplate.objects.create(
-            name="Detail Template", cutter_profile=profile
+        product = Product.objects.create(
+            name="Detail Product",
+            final_width=Decimal("396"),
+            final_height=Decimal("612"),
         )
+        stock = PaperStock.objects.get(key="13x19-60-omnilux")
         job = PrintJob.objects.create(
             name="geometry.pdf",
             owner=user,
-            imposition_template=template,
+            product=product,
+            cutter_profile=profile,
+            paper_stock=stock,
+            uses_product_option=True,
             status=PrintJob.Status.IMPOSED,
         )
         job.imposed_file.save(
@@ -1668,13 +1693,13 @@ class TestEffectiveGeometryInJobUI:
         assert "bleed_pt: 9.0, columns: 2, rows: 2" in html
         assert "13 × 19 in" in html
 
-    def test_job_detail_create_template_link_points_to_admin_add(self, client, user):
+    def test_job_detail_create_product_link_points_to_admin_add(self, client, user):
         from apps.jobs.models import PrintJob
 
-        job = PrintJob.objects.create(name="no-templates.pdf", owner=user)
+        job = PrintJob.objects.create(name="no-options.pdf", owner=user)
         client.force_login(user)
         html = client.get(
             reverse("jobs:detail", kwargs={"pk": job.pk})
         ).content.decode()
-        assert reverse("admin:impose_impositiontemplate_add") in html
-        assert "Create a template" in html
+        assert reverse("admin:impose_product_add") in html
+        assert "Create a product" in html

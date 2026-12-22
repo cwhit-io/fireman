@@ -123,7 +123,7 @@ def visible_job(user, job_id):
     """The print job on this page, when this person is allowed to see it."""
     from apps.jobs.models import PrintJob
 
-    jobs = PrintJob.objects.select_related("imposition_template")
+    jobs = PrintJob.objects.select_related("product", "cutter_profile")
     if not user.is_staff:
         jobs = jobs.filter(owner=user)
     return jobs.filter(pk=job_id).first()
@@ -163,7 +163,6 @@ def open_file_note(user, path):
     job = job_on_page(user, path)
     if job is None:
         return ""
-    template = job.imposition_template
     width = f"{job.page_width:g}" if job.page_width is not None else "unknown"
     height = f"{job.page_height:g}" if job.page_height is not None else "unknown"
     lines = [
@@ -175,8 +174,9 @@ def open_file_note(user, path):
         f"page_size_points: {width} x {height}",
         f"double_sided: {'yes' if job.is_double_sided else 'no'}",
         f"fit_mode: {job.fit_mode}",
-        f"template_id: {template.pk if template else 'none'}",
-        f"template_name: {json.dumps(template.name, ensure_ascii=False) if template else 'none'}",
+        f"product_id: {job.product_id if job.product_id else 'none'}",
+        f"product_name: {json.dumps(job.product.name, ensure_ascii=False) if job.product_id and job.product else 'none'}",
+        f"cutter_profile_id: {job.cutter_profile_id if job.cutter_profile_id else 'none'}",
         f"imposed_file: {'yes' if job.imposed_file else 'no'}",
         "",
     ]

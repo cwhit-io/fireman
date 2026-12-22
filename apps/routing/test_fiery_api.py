@@ -582,7 +582,7 @@ class TestTransportFeatureFlagAndHealth:
     ):
         from apps.cutter.models import CutterProfile
         from apps.estimates.models import PaperStock
-        from apps.impose.models import ImpositionTemplate
+        from apps.impose.models import Product
         from apps.jobs.models import PrintJob
         from apps.routing.models import PrinterProfile
         from apps.routing.tasks import send_job_task
@@ -600,14 +600,18 @@ class TestTransportFeatureFlagAndHealth:
         profile = PrinterProfile.objects.create(
             name="Gloss", printer_queue="fiery_hold", copies=1
         )
-        template = ImpositionTemplate.objects.create(
-            name="Brochure Template",
-            cutter_profile=cutter,
-            printer_profile=profile,
+        product, _ = Product.objects.get_or_create(
+            final_width=stock.sheet_size.width,
+            final_height=stock.sheet_size.height,
+            defaults={"name": "Brochure Product"},
         )
         job = PrintJob.objects.create(
             name="brochure.pdf",
-            imposition_template=template,
+            product=product,
+            cutter_profile=cutter,
+            paper_stock=stock,
+            printer_profile=profile,
+            uses_product_option=True,
         )
         job.file.name = str(pdf)
         job.save(update_fields=["file"])
@@ -716,7 +720,7 @@ class TestTransportFeatureFlagAndHealth:
     def test_send_job_task_cups_default_keeps_ipp_path(self, settings, tmp_path):
         from apps.cutter.models import CutterProfile
         from apps.estimates.models import PaperStock
-        from apps.impose.models import ImpositionTemplate
+        from apps.impose.models import Product
         from apps.jobs.models import PrintJob
         from apps.routing.models import PrinterProfile
         from apps.routing.tasks import send_job_task
@@ -734,12 +738,19 @@ class TestTransportFeatureFlagAndHealth:
         profile = PrinterProfile.objects.create(
             name="Plain", printer_queue="fiery_hold", copies=1
         )
-        template = ImpositionTemplate.objects.create(
-            name="Flyer Template",
-            cutter_profile=cutter,
-            printer_profile=profile,
+        product, _ = Product.objects.get_or_create(
+            final_width=stock.sheet_size.width,
+            final_height=stock.sheet_size.height,
+            defaults={"name": "Flyer Product"},
         )
-        job = PrintJob.objects.create(name="flyer.pdf", imposition_template=template)
+        job = PrintJob.objects.create(
+            name="flyer.pdf",
+            product=product,
+            cutter_profile=cutter,
+            paper_stock=stock,
+            printer_profile=profile,
+            uses_product_option=True,
+        )
         job.file.name = str(pdf)
         job.save(update_fields=["file"])
 

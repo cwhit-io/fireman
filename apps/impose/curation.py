@@ -1,27 +1,29 @@
-"""Option A curation plan + apply (Stage 1 follow-up; data only, no schema).
+"""Option A curation plan + apply (data only, no schema) — post-retirement.
 
-Implements the curation recommendations from the Option A audit
-(``/tmp/optionA-curation-plan.md``) against the Stage 1 models:
+Reads only Product, CutterProfile, PaperStock, ProductCategory (plus PrintJob
+for the archive history check). The retired Size / ImpositionTemplate /
+PrinterProfile inputs are gone; the steps that depended on them are skipped
+with an info note so post-retirement re-runs report 0/no-op instead of
+crashing.
 
 - Archive the audit's test/duplicate/one-off CutterProfiles (id-based, with
-  name verification and a job-history safety skip): ``active=False`` and
-  unpublish the paired ImpositionTemplates. Rows are never deleted.
+  name verification and a job-history safety skip via PrintJob.cutter_profile):
+  ``active=False``. Rows are never deleted.
 - Products: merge orientation-flipped duplicate Products (one active Product
-  per orientation-normalized final size), set ``is_published`` from the
-  published-Size match (0.01 in tolerance, orientation-normalized), fill NULL
-  categories (published Size first, then majority template category, then
-  ``infer_product_category_name``; ambiguous stays NULL with a warning),
-  normalize dims-style names to the published Size name, and set
-  ``default_cutter_profile``/``default_paper_stock`` only where unambiguous.
-- PaperStock print presets: clone the sheet-class PrinterProfile preset onto
-  active sheet stocks that have no mapped (non-debug) PrinterProfile, per the
-  audit's PrinterProfile -> PaperStock mapping. Local pricing and the Fiery
-  catalog identity columns are never touched; ``13x19 Text`` and
-  ``Print to PDF (Debug)`` are never used as clone sources.
+  per orientation-normalized final size), fill NULL categories via
+  ``infer_product_category_name`` over the matching profile names (ambiguous
+  stays NULL with a warning), and set ``default_cutter_profile`` /
+  ``default_paper_stock`` only where the derived options are unambiguous.
+- PaperStock print presets: clone the sheet-class source stock's preset onto
+  active sheet stocks whose preset fields are still at field defaults, with
+  ``InputSlot=Tray2`` → ``AutoSelect`` and, for Fiery-synced stocks,
+  ``EFMediaType`` / ``EFMediaWeight`` taken from the stock's own catalog
+  columns. Local pricing and the Fiery catalog identity columns are never
+  touched.
 
 ``build_curation_plan`` is pure read-only: it returns the exact changes that
-``apply_curation_plan`` would write, so a dry-run never writes anything (not
-even inside a rolled-back transaction) and a second run plans zero changes.
+``apply_curation_plan`` would write, so a dry-run never writes anything and a
+second run plans zero changes.
 """
 
 from __future__ import annotations
@@ -33,23 +35,13 @@ from typing import Any
 
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
-from apps.impose.models import (
-    ImpositionTemplate,
-    Product,
-    ProductCategory,
-    Size,
-)
+from apps.impose.models import Product, ProductCategory
 from apps.impose.options import cutter_cut_dims, cutter_sheet_dims, stock_sheet_dims
-from apps.impose.product_backfill import PRESET_FIELDS, is_debug_printer_profile
+from apps.impose.product_backfill import PRESET_FIELDS
 from apps.impose.template_sync import infer_product_category_name
 from apps.jobs.models import PrintJob
-from apps.routing.models import PrinterProfile
 
 POINTS_PER_INCH = 72.0
-
-# Product <-> published Size matching tolerance (audit gotcha 2: the Duplo
-# works in mm, so stored points differ from nominal inches by ~0.002-0.005 in).
-PUBLISHED_SIZE_TOLERANCE_IN = 0.01
 
 # Audit section 1.5 archive list: profile id -> (expected name, reason).
 # Id-based per the audit, but the name is verified before archiving so an id
@@ -76,7 +68,7 @@ ARCHIVE_PROFILES: dict[int, tuple[str, str]] = {
 
 # Audit section 1.5 hide list. NOT applied: hiding from the picker needs a
 # schema flag (e.g. hidden_from_picker) that this data-only command will not
-# add. Reported as info so the runtime/UI lanes can pick it up.
+# add. Reported as info so the shop can pick it up.
 HIDE_PROFILES: dict[int, str] = {
     52: "Bookmark Step 1",
     53: "Bookmark Step 2",
@@ -98,16 +90,16 @@ RENAME_WARNING_PROFILES: dict[int, str] = {
     15: "name says 'Bleed' but bleed=0 (CSV#20)",
 }
 
-# Audit section 3: PrinterProfile -> PaperStock preset clone sources, keyed by
-# orientation-normalized sheet size in inches (rounded to 2 dp). Stocks whose
-# sheet class has no source are skipped with a warning. The unpaired
-# '13x19 Text' and 'Print to PDF (Debug)' profiles are deliberately absent:
-# they stay unpaired/flagged per the audit.
+# Sheet-class preset clone sources, keyed by orientation-normalized sheet size
+# in inches (rounded to 2 dp), valued by the source PaperStock key. These are
+# the stocks that received the folded PrinterProfile presets before that table
+# was retired; their preset fields are the class reference. Stocks whose sheet
+# class has no source are skipped with a warning.
 PRESET_CLONE_SOURCES: dict[tuple[float, float], str] = {
-    (8.5, 11.0): "8.5x11",
-    (11.0, 17.0): "Program Inserts",
-    (12.0, 18.0): "12x18 Cover",
-    (13.0, 19.0): "13x19 Cover",
+    (8.5, 11.0): "8.5x11-60-omnilux",
+    (11.0, 17.0): "11x17-60-omnilux",
+    (12.0, 18.0): "12x18-80-blazer-cover",
+    (13.0, 19.0): "13x19-130-finch-cover",
 }
 
 _DIMS_NAME_RE = re.compile(r"^\s*[\d.]+\s*[×xX]\s*[\d.]+\s*(in)?\s*$")
@@ -119,15 +111,6 @@ def _norm_point_pair(width: Any, height: Any) -> tuple[Decimal, Decimal]:
     return (min(pair), max(pair))
 
 
-def _norm_inches(width: Any, height: Any) -> tuple[float, float]:
-    """Orientation-normalized (min, max) pair in inches, rounded to 4 dp."""
-    pair = (
-        round(float(width) / POINTS_PER_INCH, 4),
-        round(float(height) / POINTS_PER_INCH, 4),
-    )
-    return (min(pair), max(pair))
-
-
 def _sheet_class_key(width: Any, height: Any) -> tuple[float, float]:
     """Orientation-normalized sheet size in inches, rounded to 2 dp."""
     pair = (
@@ -135,15 +118,6 @@ def _sheet_class_key(width: Any, height: Any) -> tuple[float, float]:
         round(float(height) / POINTS_PER_INCH, 2),
     )
     return (min(pair), max(pair))
-
-
-def _close(a: float, b: float, tol: float = PUBLISHED_SIZE_TOLERANCE_IN) -> bool:
-    return abs(a - b) <= tol
-
-
-def _is_dims_like_name(name: str) -> bool:
-    """True for raw dimension labels like '5.8281 × 8.268 in' or '11x8.5'."""
-    return bool(_DIMS_NAME_RE.match(name or ""))
 
 
 def _field_default(model: Any, field_name: str) -> Any:
@@ -172,15 +146,13 @@ def _change(field: str, old: Any, new: Any, reason: str, *, to_id: Any = None) -
 # ── Archive plan ────────────────────────────────────────────────────────────
 
 
-def plan_profile_archives() -> tuple[list[dict], list[dict], list[str]]:
-    """Plan the audit's archive list.
+def plan_profile_archives() -> tuple[list[dict], list[str]]:
+    """Plan the audit's archive list. Returns (archives, warnings).
 
-    Returns (archives, template_unpublishes, warnings). Profiles that are
-    missing, name-mismatched, or referenced by jobs are skipped with a
-    warning and do not appear in ``archives``.
+    Profiles that are missing, name-mismatched, or referenced by jobs are
+    skipped with a warning and do not appear in ``archives``.
     """
     archives: list[dict] = []
-    unpublishes: list[dict] = []
     warnings: list[str] = []
     for profile_id, (expected_name, reason) in sorted(ARCHIVE_PROFILES.items()):
         profile = CutterProfile.objects.filter(pk=profile_id).first()
@@ -195,13 +167,11 @@ def plan_profile_archives() -> tuple[list[dict], list[dict], list[str]]:
                 f"{expected_name!r}; skipped (id drift guard)"
             )
             continue
-        job_count = PrintJob.objects.filter(
-            imposition_template__cutter_profile=profile
-        ).count()
+        job_count = PrintJob.objects.filter(cutter_profile=profile).count()
         if job_count:
             warnings.append(
                 f"profile id={profile_id} {profile.name!r} has {job_count} job(s) "
-                "referencing its template(s); skipped (history safety)"
+                "referencing it; skipped (history safety)"
             )
             continue
         entry = {
@@ -216,103 +186,11 @@ def plan_profile_archives() -> tuple[list[dict], list[dict], list[str]]:
             entry["changes"].append(
                 _change("active", True, False, f"archive: {reason}")
             )
-        for template in ImpositionTemplate.objects.filter(cutter_profile=profile):
-            if template.is_published:
-                unpublishes.append(
-                    {
-                        "id": template.pk,
-                        "name": template.name,
-                        "profile_id": profile.pk,
-                        "changes": [
-                            _change(
-                                "is_published",
-                                True,
-                                False,
-                                f"paired profile {profile.name!r} archived",
-                            )
-                        ],
-                    }
-                )
         archives.append(entry)
-    return archives, unpublishes, warnings
+    return archives, warnings
 
 
 # ── Product plan ────────────────────────────────────────────────────────────
-
-
-def _matching_published_sizes(
-    product: Product, published_sizes: list[Size]
-) -> list[Size]:
-    """Published Sizes matching the product within tolerance (either orientation)."""
-    target = _norm_inches(product.final_width, product.final_height)
-    hits = []
-    for size in published_sizes:
-        candidate = _norm_inches(size.width, size.height)
-        if all(_close(a, b) for a, b in zip(candidate, target, strict=True)):
-            hits.append(size)
-    return hits
-
-
-def _resolve_product_category(
-    size: Size | None,
-    candidates: list[CutterProfile],
-    template_by_profile: dict[int, ImpositionTemplate],
-) -> tuple[ProductCategory | None, str]:
-    """Deterministic category fill for a NULL-category product.
-
-    Order (audit section 5 step 7): published Size category, then majority
-    template category, then infer_product_category_name over the matching
-    profile names. Ambiguous -> (None, ""); the caller warns.
-    """
-    if size is not None and size.category_id is not None:
-        return size.category, f"published Size {size.pk} {size.name!r} category"
-
-    template_categories = Counter(
-        template_by_profile[p.pk].product_category_id
-        for p in candidates
-        if p.pk in template_by_profile
-        and template_by_profile[p.pk].product_category_id is not None
-    )
-    if template_categories:
-        top = template_categories.most_common()
-        if len(top) == 1 or top[0][1] > top[1][1]:
-            category_id = top[0][0]
-            category = ProductCategory.objects.filter(pk=category_id).first()
-            if category is not None:
-                return category, "majority template category of matching profiles"
-
-    inferred = Counter(
-        name
-        for name in (infer_product_category_name(p.name) for p in candidates)
-        if name
-    )
-    if inferred:
-        top = inferred.most_common()
-        if len(top) == 1 or top[0][1] > top[1][1]:
-            category = ProductCategory.objects.filter(name=top[0][0]).first()
-            if category is not None:
-                return category, "infer_product_category_name over profile names"
-    return None, ""
-
-
-def _template_default_stock(
-    profile: CutterProfile,
-    template_by_profile: dict[int, ImpositionTemplate],
-    stocks: list[PaperStock],
-) -> tuple[PaperStock | None, str]:
-    """The paired template's default stock, verified against the profile sheet."""
-    template = template_by_profile.get(profile.pk)
-    if template is None:
-        return None, ""
-    stock_id = template.default_paper_stock_id
-    if stock_id is None:
-        return None, ""
-    stock = next((s for s in stocks if s.pk == stock_id), None)
-    if stock is None:
-        return None, ""
-    if stock_sheet_dims(stock) != cutter_sheet_dims(profile):
-        return None, ""
-    return stock, f"paired template {template.pk} {template.name!r} default stock"
 
 
 def plan_products(
@@ -324,33 +202,19 @@ def plan_products(
     merges: list[dict] = []
     updates: list[dict] = []
 
-    published_sizes = list(Size.objects.filter(is_published=True).order_by("id"))
-    profiles = list(
-        CutterProfile.objects.select_related("cut_size", "sheet_size").order_by("id")
+    info.append(
+        "published-flag and name normalization from Size rows skipped "
+        "(Size retired); current product values kept"
     )
-    stocks = list(PaperStock.objects.filter(active=True).select_related("sheet_size"))
-    templates = list(
-        ImpositionTemplate.objects.select_related(
-            "cutter_profile",
-            "product_category",
-            "paper_stock",
-            "printer_profile__paper_stock",
-        ).order_by("id")
-    )
-    template_by_profile: dict[int, ImpositionTemplate] = {}
-    for template in templates:
-        if template.cutter_profile_id is not None:
-            template_by_profile.setdefault(template.cutter_profile_id, template)
+
+    profiles = list(CutterProfile.objects.order_by("id"))
+    stocks = list(PaperStock.objects.filter(active=True).order_by("id"))
 
     def is_active_profile(profile: CutterProfile) -> bool:
         return profile.active and profile.pk not in archived_profile_ids
 
     def matching_profiles(product: Product) -> list[CutterProfile]:
-        """Active profiles whose cut dims equal the product's exact final dims.
-
-        Mirrors derive_option_groups (exact orientation); the runtime lane owns
-        orientation-normalized matching.
-        """
+        """Active profiles whose cut dims equal the product's exact final dims."""
         final = (product.final_width, product.final_height)
         return [
             profile
@@ -393,18 +257,11 @@ def plan_products(
             continue
 
         def canonical_key(product: Product) -> tuple:
-            exact_published = any(
-                size.width == product.final_width
-                and size.height == product.final_height
-                for size in published_sizes
-            )
             candidates = matching_profiles(product)
             job_count = sum(
-                PrintJob.objects.filter(imposition_template__cutter_profile=p).count()
-                for p in candidates
+                PrintJob.objects.filter(cutter_profile=p).count() for p in candidates
             )
             return (
-                exact_published,
                 product.is_published,
                 len(candidates),
                 job_count,
@@ -454,53 +311,26 @@ def plan_products(
             continue
         changes: list[dict] = []
 
-        size_hits = _matching_published_sizes(product, published_sizes)
-        if len(size_hits) > 1:
-            warnings.append(
-                f"product {product.pk} {product.name!r} matches multiple published "
-                f"Sizes ({[s.pk for s in size_hits]}); using the lowest id"
-            )
-        size = size_hits[0] if size_hits else None
-
-        # is_published follows the published-Size match (both directions).
-        want_published = size is not None
-        if product.is_published != want_published:
-            reason = (
-                f"matches published Size {size.pk} {size.name!r}"
-                if want_published
-                else "no published Size matches this final size"
-            )
-            changes.append(
-                _change("is_published", product.is_published, want_published, reason)
-            )
-
-        # Name normalization: dims-style names take the published Size name.
-        if (
-            size is not None
-            and _is_dims_like_name(product.name)
-            and size.name != product.name
-        ):
-            changes.append(
-                _change(
-                    "name",
-                    product.name,
-                    size.name,
-                    f"published Size {size.pk} is named {size.name!r}",
-                )
-            )
-
-        # Category: fill NULL only, published Size first.
+        # Category: fill NULL only, inferred from the matching profile names.
         if product.category_id is None:
-            category, reason = _resolve_product_category(
-                size, matching_profiles(product), template_by_profile
+            candidates = matching_profiles(product)
+            inferred = Counter(
+                name
+                for name in (infer_product_category_name(p.name) for p in candidates)
+                if name
             )
+            category = None
+            if inferred:
+                top = inferred.most_common()
+                if len(top) == 1 or top[0][1] > top[1][1]:
+                    category = ProductCategory.objects.filter(name=top[0][0]).first()
             if category is not None:
                 changes.append(
                     _change(
                         "category",
                         None,
                         category.name,
-                        reason,
+                        "infer_product_category_name over profile names",
                         to_id=category.pk,
                     )
                 )
@@ -511,11 +341,16 @@ def plan_products(
                 )
 
         # Defaults: only where unambiguous, only fill NULLs.
+        from apps.impose.options import derive_options
+
+        options = derive_options(product)
         candidates = matching_profiles(product)
         option_candidates = profiles_with_stocks(candidates)
         if product.default_cutter_profile_id is None:
-            if len(option_candidates) == 1:
-                profile = option_candidates[0]
+            distinct_profiles = {opt.cutter_profile_id for opt in options}
+            if len(distinct_profiles) == 1:
+                profile_pk = next(iter(distinct_profiles))
+                profile = next(p for p in profiles if p.pk == profile_pk)
                 changes.append(
                     _change(
                         "default_cutter_profile",
@@ -542,37 +377,34 @@ def plan_products(
                     "profiles match this final size"
                 )
         if product.default_paper_stock_id is None:
-            profile = None
-            if product.default_cutter_profile_id is not None:
-                profile = next(
-                    (p for p in profiles if p.pk == product.default_cutter_profile_id),
-                    None,
-                )
-            elif len(option_candidates) == 1:
-                profile = option_candidates[0]
-            if profile is not None:
-                stock, stock_reason = _template_default_stock(
-                    profile, template_by_profile, stocks
-                )
-                if stock is not None:
-                    changes.append(
-                        _change(
-                            "default_paper_stock",
-                            None,
-                            stock.key,
-                            stock_reason,
-                            to_id=stock.pk,
-                        )
+            stock = None
+            if len(options) == 1:
+                stock = PaperStock.objects.filter(pk=options[0].paper_stock_id).first()
+            elif product.default_cutter_profile_id is not None:
+                profile_options = [
+                    opt
+                    for opt in options
+                    if opt.cutter_profile_id == product.default_cutter_profile_id
+                ]
+                if len(profile_options) == 1:
+                    stock = PaperStock.objects.filter(
+                        pk=profile_options[0].paper_stock_id
+                    ).first()
+            if stock is not None:
+                changes.append(
+                    _change(
+                        "default_paper_stock",
+                        None,
+                        stock.key,
+                        "only unambiguous derived option stock for this product",
+                        to_id=stock.pk,
                     )
-                elif (
-                    product.default_cutter_profile_id is not None
-                    or len(option_candidates) == 1
-                ):
-                    info.append(
-                        f"product {product.pk} {product.name!r}: default paper "
-                        "stock left NULL (paired template has no unambiguous "
-                        "default stock)"
-                    )
+                )
+            elif options:
+                info.append(
+                    f"product {product.pk} {product.name!r}: default paper "
+                    "stock left NULL (multiple derived option stocks; ambiguous)"
+                )
 
         if changes:
             updates.append(
@@ -591,54 +423,53 @@ def plan_products(
 
 
 def plan_stock_preset_clones() -> tuple[list[dict], list[str], list[str]]:
-    """Plan sheet-class preset clones. Returns (clones, warnings, info)."""
+    """Plan sheet-class preset clones. Returns (clones, warnings, info).
+
+    Sources are the PaperStocks that received the folded PrinterProfile
+    presets before that table was retired (see PRESET_CLONE_SOURCES). Only
+    stocks whose preset fields are still at field defaults are cloned onto;
+    stocks with existing (folded, cloned, or hand-edited) presets are left
+    untouched so re-runs are no-ops.
+    """
     clones: list[dict] = []
     warnings: list[str] = []
     info: list[str] = []
 
-    printer_profiles = list(PrinterProfile.objects.order_by("id"))
-    by_name = {p.name: p for p in printer_profiles}
+    stocks = list(PaperStock.objects.filter(active=True).order_by("id"))
+    by_key = {stock.key: stock for stock in stocks}
+    skipped_existing = 0
 
-    def mapped_profile(stock: PaperStock) -> PrinterProfile | None:
-        candidates = [
-            p
-            for p in printer_profiles
-            if p.paper_stock_id == stock.pk and not is_debug_printer_profile(p)
-        ]
-        if not candidates:
-            return None
-        candidates.sort(key=lambda p: (not p.active, p.pk))
-        return candidates[0]
-
-    stocks = (
-        PaperStock.objects.filter(active=True)
-        .select_related("sheet_size")
-        .order_by("id")
-    )
     for stock in stocks:
         if stock.kind != PaperStock.Kind.SHEET:
             continue
-        if mapped_profile(stock) is not None:
-            continue  # already folded from its mapped PrinterProfile
+        untouched = all(
+            getattr(stock, field) == _field_default(PaperStock, field)
+            for field in PRESET_FIELDS
+        )
+        if not untouched:
+            skipped_existing += 1
+            continue
         dims = stock_sheet_dims(stock)
         if dims is None:
             warnings.append(
                 f"stock {stock.key!r} has no sheet dimensions; preset clone skipped"
             )
             continue
-        source_name = PRESET_CLONE_SOURCES.get(_sheet_class_key(*dims))
-        if source_name is None:
+        source_key = PRESET_CLONE_SOURCES.get(_sheet_class_key(*dims))
+        if source_key is None:
             warnings.append(
                 f"stock {stock.key!r}: no sheet-class preset source for sheet "
                 f"{_sheet_class_key(*dims)}; skipped"
             )
             continue
-        source = by_name.get(source_name)
-        if source is None or not source.active or is_debug_printer_profile(source):
+        source = by_key.get(source_key)
+        if source is None or not source.active:
             warnings.append(
-                f"stock {stock.key!r}: clone source {source_name!r} missing, "
-                "inactive, or debug; skipped"
+                f"stock {stock.key!r}: clone source {source_key!r} missing or "
+                "inactive; skipped"
             )
+            continue
+        if source.pk == stock.pk:
             continue
 
         new_values = {field: getattr(source, field) for field in PRESET_FIELDS}
@@ -670,26 +501,12 @@ def plan_stock_preset_clones() -> tuple[list[dict], list[str], list[str]]:
             new = new_values[field]
             if old != new:
                 changes.append(
-                    _change(field, old, new, f"clone of PrinterProfile {source_name!r}")
+                    _change(field, old, new, f"clone of stock {source_key!r} preset")
                 )
         if not changes:
             info.append(
-                f"stock {stock.key!r}: preset already matches the {source_name!r} "
+                f"stock {stock.key!r}: preset already matches the {source_key!r} "
                 "clone; no change"
-            )
-            continue
-
-        # Safety: only clone onto untouched (field-default) presets. A stock
-        # with hand-edited preset values and no mapped PrinterProfile is left
-        # alone and flagged.
-        untouched = all(
-            getattr(stock, field) == _field_default(PaperStock, field)
-            for field in PRESET_FIELDS
-        )
-        if not untouched:
-            warnings.append(
-                f"stock {stock.key!r} has custom preset values but no mapped "
-                "PrinterProfile; left untouched (review manually)"
             )
             continue
 
@@ -697,7 +514,7 @@ def plan_stock_preset_clones() -> tuple[list[dict], list[str], list[str]]:
         if not stock.fiery_pcmid:
             entry_warnings.append(
                 "stock is not Fiery-synced (no pcmid): cloned preset carries the "
-                f"{source_name!r} class media identity until the paper-catalog "
+                f"{source_key!r} class media identity until the paper-catalog "
                 "sync runs; review before printing"
             )
         clones.append(
@@ -705,22 +522,18 @@ def plan_stock_preset_clones() -> tuple[list[dict], list[str], list[str]]:
                 "stock_id": stock.pk,
                 "stock_key": stock.key,
                 "stock_name": stock.name,
-                "source_printer_profile": source_name,
-                "source_printer_profile_id": source.pk,
+                "source_stock_key": source_key,
                 "adjustments": adjustments,
                 "changes": changes,
                 "warnings": entry_warnings,
             }
         )
 
-    # Flag the deliberately unpaired profiles (audit section 3).
-    for name in ("13x19 Text", "Print to PDF (Debug)"):
-        profile = by_name.get(name)
-        if profile is not None and profile.paper_stock_id is None:
-            info.append(
-                f"PrinterProfile {name!r} (id={profile.pk}) left unpaired "
-                f"(needs_review={profile.needs_review}) per the audit"
-            )
+    if skipped_existing:
+        info.append(
+            f"{skipped_existing} active sheet stock(s) already carry preset "
+            "values (folded, cloned, or hand-edited); left untouched"
+        )
     return clones, warnings, info
 
 
@@ -729,7 +542,7 @@ def plan_stock_preset_clones() -> tuple[list[dict], list[str], list[str]]:
 
 def build_curation_plan() -> dict:
     """Read-only curation plan: the exact changes --apply would write."""
-    archives, unpublishes, archive_warnings = plan_profile_archives()
+    archives, archive_warnings = plan_profile_archives()
     # Every entry in archives is either planned for archiving or already
     # inactive; both count as archived for the product logic.
     archived_ids = {entry["id"] for entry in archives}
@@ -748,7 +561,7 @@ def build_curation_plan() -> dict:
             info.append(
                 f"hide-list profile id={profile_id} {profile.name!r} not touched: "
                 "hiding from the picker needs a schema flag (e.g. "
-                "hidden_from_picker); decision pending with the runtime/UI lanes"
+                "hidden_from_picker); decision pending with the shop"
             )
         else:
             info.append(f"hide-list profile id={profile_id} ({name!r}) not found")
@@ -760,30 +573,11 @@ def build_curation_plan() -> dict:
                 f"{reason}; not renamed (names feed option labels; shop decision)"
             )
 
-    # Informational: template default stock != printer profile stock (audit
-    # gotcha 12). Reported, not fixed (shop decision).
-    for template in ImpositionTemplate.objects.select_related(
-        "paper_stock", "printer_profile__paper_stock"
-    ).order_by("id"):
-        if (
-            template.paper_stock_id is not None
-            and template.printer_profile_id is not None
-            and template.printer_profile.paper_stock_id is not None
-            and template.paper_stock_id != template.printer_profile.paper_stock_id
-        ):
-            warnings.append(
-                f"template {template.pk} {template.name!r}: default paper stock "
-                f"{template.paper_stock.key!r} differs from its printer profile "
-                f"stock {template.printer_profile.paper_stock.key!r} (audit gotcha "
-                "12); not changed (shop decision)"
-            )
-
     counts = {
         "profiles_to_archive": sum(1 for entry in archives if entry["changes"]),
         "profiles_already_inactive": sum(
             1 for entry in archives if entry["already_inactive"]
         ),
-        "templates_to_unpublish": len(unpublishes),
         "products_to_deactivate": sum(1 for merge in merges if merge["changes"]),
         "products_to_update": len(product_updates),
         "product_field_changes": sum(
@@ -794,7 +588,6 @@ def build_curation_plan() -> dict:
     }
     counts["total_changes"] = (
         counts["profiles_to_archive"]
-        + counts["templates_to_unpublish"]
         + sum(len(merge["changes"]) for merge in merges)
         + counts["product_field_changes"]
         + sum(len(clone["changes"]) for clone in clones)
@@ -802,7 +595,6 @@ def build_curation_plan() -> dict:
     return {
         "dry_run": True,
         "archive_profiles": archives,
-        "unpublish_templates": unpublishes,
         "product_merges": merges,
         "product_updates": product_updates,
         "stock_preset_clones": clones,
@@ -824,15 +616,6 @@ def apply_curation_plan(plan: dict) -> dict:
             **{c["field"]: c["to"] for c in entry["changes"]}
         )
         applied["profiles_archived"] += updated
-
-    for entry in plan["unpublish_templates"]:
-        fields = [c["field"] for c in entry["changes"]]
-        if not fields:
-            continue
-        updated = ImpositionTemplate.objects.filter(pk=entry["id"]).update(
-            **{c["field"]: c["to"] for c in entry["changes"]}
-        )
-        applied["templates_unpublished"] += updated
 
     for merge in plan["product_merges"]:
         if not merge["changes"]:

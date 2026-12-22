@@ -7,8 +7,8 @@ from django.core.files.base import ContentFile
 from django.urls import reverse
 
 from apps.estimates.models import PaperStock
-from apps.impose.jobspec import resolve_job_spec
-from apps.impose.models import ImpositionTemplate, Size
+from apps.impose.jobspec import resolve_option_job_spec
+from apps.impose.models import Product, Size
 from apps.jobs.models import PrintJob
 from apps.routing import services as routing_services
 from apps.routing.fiery_api import (
@@ -39,7 +39,7 @@ def _sample_pdf(tmp_path, name="sample.pdf"):
     return pdf
 
 
-def _build_spec(name="Spec Template", *, pcmid="123", with_profile=True):
+def _build_spec(name="Spec Option", *, pcmid="123", with_profile=True):
     stock = PaperStock.objects.get(key="13x19-60-omnilux")
     stock.fiery_pcmid = pcmid
     stock.fiery_catalog_name = "13x19_086gsm_Text_065#_Plain"
@@ -89,17 +89,19 @@ def _build_spec(name="Spec Template", *, pcmid="123", with_profile=True):
             printer_queue="fiery_hold",
             hold=True,
         )
-    template = ImpositionTemplate.objects.create(
-        name=name,
-        cutter_profile=cutter,
-        printer_profile=printer,
+    product, _ = Product.objects.get_or_create(
+        final_width=Decimal("252.000"),
+        final_height=Decimal("144.000"),
+        defaults={"name": name},
     )
-    return template, stock, printer
+    return product, cutter, stock, printer
 
 
 def test_map_job_spec_builds_attributes_from_printer_profile_and_paper_stock():
-    template, _stock, _printer = _build_spec("Map Profile Template")
-    spec = resolve_job_spec(template)
+    _product, cutter, stock, printer = _build_spec("Map Profile Option")
+    spec = resolve_option_job_spec(
+        cutter_profile=cutter, paper_stock=stock, printer_profile=printer
+    )
     attrs, warnings = map_job_spec_to_fiery_attributes(
         spec, sheet_size_pt=spec.sheet_size_pt
     )
@@ -120,8 +122,10 @@ def test_map_job_spec_builds_attributes_from_printer_profile_and_paper_stock():
     overridden, _ = map_job_spec_to_fiery_attributes(spec, copies=5)
     assert overridden["num copies"] == "5"
     # no stock -> no pcmid
-    template2, _stock2, _printer2 = _build_spec("No Stock Template", with_profile=False)
-    spec2 = resolve_job_spec(template2)
+    _product2, cutter2, _stock2, _printer2 = _build_spec(
+        "No Stock Option", with_profile=False
+    )
+    spec2 = resolve_option_job_spec(cutter_profile=cutter2)
     attrs2, _ = map_job_spec_to_fiery_attributes(spec2)
     assert "pcmid" not in attrs2
     assert "EFDuplex" not in attrs2
@@ -180,8 +184,10 @@ def test_submit_and_update_support_pcmid_and_preset_as_api_parameters(tmp_path):
 
 
 def test_send_to_fiery_api_job_spec_passes_attributes_pcmid_and_preset(tmp_path):
-    template, _stock, _printer = _build_spec("API Send Profile Template")
-    spec = resolve_job_spec(template)
+    _product, cutter, stock, printer = _build_spec("API Send Profile Option")
+    spec = resolve_option_job_spec(
+        cutter_profile=cutter, paper_stock=stock, printer_profile=printer
+    )
     pdf = _sample_pdf(tmp_path)
     fake_client = mock.MagicMock(spec=FieryClient)
     fake_client.submit_pdf_to_hold.return_value = FierySubmitResult(
@@ -209,8 +215,10 @@ def test_send_to_fiery_api_validates_cached_fiery_property_constraints(tmp_path)
 
     from apps.routing.services import send_to_fiery_api
 
-    template, _stock, _printer = _build_spec("Bad Attr Send Template")
-    spec = resolve_job_spec(template)
+    _product, cutter, stock, printer = _build_spec("Bad Attr Send Option")
+    spec = resolve_option_job_spec(
+        cutter_profile=cutter, paper_stock=stock, printer_profile=printer
+    )
     from dataclasses import replace
 
     spec = replace(
@@ -235,8 +243,10 @@ def test_send_to_fiery_api_validates_cached_fiery_property_constraints(tmp_path)
 
 
 def test_cups_fallback_uses_profile_and_stock_identity(tmp_path, settings):
-    template, _stock, _printer = _build_spec("CUPS Profile Template")
-    spec = resolve_job_spec(template)
+    _product, cutter, stock, printer = _build_spec("CUPS Profile Option")
+    spec = resolve_option_job_spec(
+        cutter_profile=cutter, paper_stock=stock, printer_profile=printer
+    )
     pdf = _sample_pdf(tmp_path)
     adapter = routing_services.build_cups_preset_from_spec(spec)
     assert adapter.printer_queue == "fiery_hold"
@@ -270,12 +280,14 @@ def test_send_job_task_writes_and_uses_job_spec_snapshot(tmp_path, settings):
     from apps.routing.tasks import send_job_task
 
     settings.FIERY_TRANSPORT = "api"
-    template, _stock, _printer = _build_spec("Snapshot Send Template")
+    product, cutter, stock, _printer = _build_spec("Snapshot Send Option")
     pdf = _sample_pdf(tmp_path, "snapshot.pdf")
     job = PrintJob.objects.create(
         name="snapshot.pdf",
-        imposition_template=template,
-        paper_stock=_stock,
+        product=product,
+        cutter_profile=cutter,
+        paper_stock=stock,
+        uses_product_option=True,
     )
     job.file.save("snapshot.pdf", ContentFile(pdf.read_bytes()), save=True)
     job.imposed_file.save(
@@ -306,15 +318,19 @@ def test_send_job_task_writes_and_uses_job_spec_snapshot(tmp_path, settings):
 def test_resend_uses_persisted_snapshot_after_profile_changes(
     client, django_user_model, settings, tmp_path
 ):
-    template, _stock, printer = _build_spec("Resend Snapshot Template")
-    spec = resolve_job_spec(template)
+    product, cutter, stock, printer = _build_spec("Resend Snapshot Option")
+    spec = resolve_option_job_spec(
+        cutter_profile=cutter, paper_stock=stock, printer_profile=printer
+    )
     pdf = _sample_pdf(tmp_path, "resume.pdf")
     owner = django_user_model.objects.create_user("resender", password="pw-test-123")
     job = PrintJob.objects.create(
         name="resume.pdf",
         owner=owner,
-        imposition_template=template,
-        paper_stock=_stock,
+        product=product,
+        cutter_profile=cutter,
+        paper_stock=stock,
+        uses_product_option=True,
         job_spec=spec.to_dict(),
     )
     job.imposed_file.save(
@@ -365,7 +381,7 @@ def test_resolve_profile_stock_deterministic_decisions():
 def test_send_job_task_requires_resolvable_jobspec_and_profile():
     from apps.routing.tasks import send_job_task
 
-    job = PrintJob.objects.create(name="no-template.pdf")
+    job = PrintJob.objects.create(name="no-option.pdf")
     assert send_job_task(str(job.pk)) is None
 
 
@@ -397,12 +413,9 @@ def test_profile_without_paper_stock_is_supported_with_warning():
             "EFMediaWeight": "177_216",
         },
     )
-    template = ImpositionTemplate.objects.create(
-        name="Stockless Template",
-        cutter_profile=cutter,
-        printer_profile=profile,
+    spec = resolve_option_job_spec(
+        cutter_profile=cutter, printer_profile=profile, validate_fiery=False
     )
-    spec = resolve_job_spec(template, validate_fiery=False)
     assert spec.media.paper_stock_id is None
     assert spec.print.source == "printer_profile"
     assert spec.print.has_target is True

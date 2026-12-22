@@ -27,11 +27,17 @@ def _make_template(
     duplo_code="",
     **extra,
 ):
-    """Create a paired ImpositionTemplate (geometry on its CutterProfile)."""
+    """Create a CutterProfile and return it as an imposition target shim.
+
+    The impose engine reads geometry from ``target.cutter_profile`` (see
+    :func:`apps.impose.services.profile_imposition_target`), so the Option A
+    option path drives the exact same code as the retired template pairing.
+    """
     from decimal import Decimal
 
     from apps.cutter.models import CutterProfile
-    from apps.impose.models import ImpositionTemplate, Size
+    from apps.impose.models import Size
+    from apps.impose.services import profile_imposition_target
 
     sheet, _ = Size.objects.get_or_create(
         width=Decimal(str(sheet_w)),
@@ -60,7 +66,7 @@ def _make_template(
         barcode_height=Decimal(str(barcode_height)),
         print_barcode=print_barcode,
     )
-    return ImpositionTemplate.objects.create(name=name, cutter_profile=profile, **extra)
+    return profile_imposition_target(profile, name=name)
 
 
 def _make_minimal_pdf() -> bytes:
@@ -652,12 +658,14 @@ class TestImposeNup:
         assert len(reader.pages) == 1
 
 
-class TestImpositionTemplateModel:
-    def test_create_template(self):
+class TestImpositionTargetShim:
+    def test_create_target(self):
         t = _make_template(
             name="Test 2-Up", sheet_w=1224, sheet_h=792, columns=2, rows=1
         )
-        assert str(t) == "Test 2-Up"
+        assert t.name == "Test 2-Up"
+        assert t.cutter_profile.columns == 2
+        assert t.cutter_profile.rows == 1
 
 
 class TestImposeFromTemplateOptions:

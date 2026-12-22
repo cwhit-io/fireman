@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError
 
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
-from apps.impose.models import ImpositionTemplate, ProductCategory, Size
+from apps.impose.models import ProductCategory, Size
 from apps.routing.models import PrinterProfile
 
 pytestmark = pytest.mark.django_db
@@ -132,94 +132,6 @@ def test_cutter_profile_sheet_matches_paper_stock():
     assert profile.sheet_matches_paper_stock(matching_stock) is True
     assert profile.sheet_matches_paper_stock(other_stock) is False
     assert profile.sheet_matches_paper_stock(None) is False
-
-
-def test_paper_stock_validation_kind_rules_and_negative_price():
-    sheet = _size("13 × 19 in", "936", "1368")
-    sheet_stock = PaperStock(
-        key="sheet-stock",
-        name="13×19 Test",
-        kind=PaperStock.Kind.SHEET,
-        sheet_size=sheet,
-        price_per_m=Decimal("10.00"),
-    )
-    sheet_stock.full_clean()
-
-    missing_size = PaperStock(
-        key="missing-size", name="Sheet without size", kind=PaperStock.Kind.SHEET
-    )
-    with pytest.raises(ValidationError) as exc:
-        missing_size.full_clean()
-    assert "sheet_size" in exc.value.message_dict
-
-    envelope = PaperStock(
-        key="env-test",
-        name="A-9 Test envelope",
-        kind=PaperStock.Kind.ENVELOPE,
-        sheet_size=None,
-    )
-    envelope.full_clean()
-
-    envelope_with_size = PaperStock(
-        key="env-bad",
-        name="A-9 Test envelope",
-        kind=PaperStock.Kind.ENVELOPE,
-        sheet_size=sheet,
-    )
-    with pytest.raises(ValidationError) as exc:
-        envelope_with_size.full_clean()
-    assert "sheet_size" in exc.value.message_dict
-
-    negative = PaperStock(
-        key="negative",
-        name="13×19 Test",
-        kind=PaperStock.Kind.SHEET,
-        sheet_size=sheet,
-        price_per_m=Decimal("-0.01"),
-    )
-    with pytest.raises(ValidationError) as exc:
-        negative.full_clean()
-    assert "price_per_m" in exc.value.message_dict
-
-
-def test_template_pairing_rejects_cutter_profile_paper_stock_sheet_mismatch():
-    sheet_13x19 = _size("13 × 19 in", "936", "1368")
-    sheet_12x18 = _size("12 × 18 in", "864", "1296")
-    cut = _size("4 × 6 in", "288", "432")
-    profile = CutterProfile.objects.create(
-        name="Pairing Profile", sheet_size=sheet_13x19, cut_size=cut
-    )
-    matching_stock = PaperStock.objects.create(
-        key="pair-match", name="13×19 Test", sheet_size=sheet_13x19
-    )
-    other_stock = PaperStock.objects.create(
-        key="pair-other", name="12×18 Test", sheet_size=sheet_12x18
-    )
-
-    template = ImpositionTemplate(
-        name="Mismatched Pairing",
-        cutter_profile=profile,
-        paper_stock=other_stock,
-    )
-    with pytest.raises(ValidationError) as exc:
-        template.full_clean()
-    assert "paper_stock" in exc.value.message_dict
-
-    template.paper_stock = matching_stock
-    template.full_clean()
-
-    # A PrinterProfile whose stock mismatches the cutter sheet is also rejected.
-    other_printer = PrinterProfile.objects.create(
-        name="Other Sheet Printer", paper_stock=other_stock
-    )
-    bad = ImpositionTemplate(
-        name="Mismatched Printer Pairing",
-        cutter_profile=profile,
-        printer_profile=other_printer,
-    )
-    with pytest.raises(ValidationError) as exc:
-        bad.full_clean()
-    assert "printer_profile" in exc.value.message_dict
 
 
 def test_printer_profile_defaults_and_paper_stock_link():

@@ -110,18 +110,10 @@ class MailMergeJob(models.Model):
         blank=True,
         help_text="Number of rows in the artwork gang-up grid.",
     )
-    impose_template = models.ForeignKey(
-        "impose.ImpositionTemplate",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="mail_merge_jobs",
-        help_text="Imposition template used for gang-up sheet generation.",
-    )
-    # ── Option A product option (Stage 1 cutover; additive) ────────────────
-    # New jobs select a Product plus one of its derived options (cutter
-    # profile + paper stock) instead of an ImpositionTemplate. The legacy
-    # impose_template FK above stays until the template retirement lane.
+    # ── Option A product option ────────────────────────────────────────────
+    # Jobs select a Product plus one of its derived options (cutter profile +
+    # paper stock); gang-up layout and send resolution go through the shared
+    # Option A helpers in apps/mailmerge/options.py.
     product = models.ForeignKey(
         "impose.Product",
         null=True,

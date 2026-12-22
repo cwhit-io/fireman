@@ -18,7 +18,7 @@ from django.utils import timezone
 from apps.cutter.duplo import parse_duplo_file
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
-from apps.impose.models import ImpositionTemplate, ProductCategory, Size
+from apps.impose.models import Product, ProductCategory, Size
 from apps.jobs.models import PrintJob
 from apps.mailmerge.models import AddressBlockConfig
 from apps.routing.models import PrinterProfile
@@ -85,13 +85,15 @@ def _sample():
     printer = PrinterProfile.objects.create(
         name="Smoke Printer", paper_stock=stock, copies=2
     )
-    template = ImpositionTemplate.objects.create(
-        name="Smoke Template",
-        product_category=category,
-        cutter_profile=cutter,
-        printer_profile=printer,
-        paper_stock=stock,
-        is_published=True,
+    product, _ = Product.objects.get_or_create(
+        final_width=cut.width,
+        final_height=cut.height,
+        defaults={
+            "name": "Smoke Product",
+            "category": category,
+            "default_cutter_profile": cutter,
+            "default_paper_stock": stock,
+        },
     )
     return {
         "sheet": sheet,
@@ -100,7 +102,7 @@ def _sample():
         "stock": stock,
         "cutter": cutter,
         "printer": printer,
-        "template": template,
+        "product": product,
     }
 
 
@@ -135,7 +137,8 @@ def test_every_admin_page_and_app_index_renders(client: Client):
     job = PrintJob.objects.create(
         name="Smoke Job",
         status=PrintJob.Status.ERROR,
-        imposition_template=sample["template"],
+        product=sample["product"],
+        cutter_profile=sample["cutter"],
         printer_profile=sample["printer"],
         paper_stock=sample["stock"],
     )
@@ -184,7 +187,7 @@ def test_every_admin_page_and_app_index_renders(client: Client):
     job_page = client.get(reverse("admin:jobs_printjob_change", args=[job.pk]))
     assert job_page.status_code == 200
     job_html = job_page.content.decode()
-    assert "Imposition pairing &amp; print options" in job_html
+    assert "Product option &amp; print options" in job_html
     assert "When Ember handed the job to CUPS/the printer." in job_html
 
 

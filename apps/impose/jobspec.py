@@ -1,15 +1,17 @@
-"""Immutable JobSpec resolution for the Ember print engine (Stage 2a).
+"""Immutable JobSpec resolution for the Ember print engine.
 
-A template pairs geometry (``CutterProfile``) with print/media settings
-(``PrinterProfile`` + ``PaperStock``).  ``resolve_job_spec`` resolves those
-relationships once, validates grid fit, cutter/stock sheet size, and live Fiery
-v4 property constraints, and returns a frozen snapshot suitable for persisting
-on ``PrintJob.job_spec`` and replaying on resend/reprint.
+A derived product option pairs geometry (``CutterProfile``) with print/media
+settings (``PaperStock`` print preset, optionally a ``PrinterProfile``
+override).  ``resolve_option_job_spec`` / ``resolve_product_job_spec``
+(apps/impose/options.py) resolve those relationships once, validate grid fit,
+cutter/stock sheet size, and live Fiery v4 property constraints, and return a
+frozen snapshot suitable for persisting on ``PrintJob.job_spec`` and replaying
+on resend/reprint.
 
 The resolver is pure: it only reads the objects it is given (plus optional
-paper stock / printer profile overrides and extra property metadata) and never
-mutates the database. Geometry comes only from ``template.cutter_profile``;
-print/media settings come only from ``PrinterProfile`` + ``PaperStock``.
+property metadata) and never mutates the database. Geometry comes only from
+the CutterProfile; print/media settings come only from the PaperStock (and an
+optional PrinterProfile override).
 """
 
 from __future__ import annotations
@@ -350,13 +352,15 @@ def resolve_geometry(
     validate_fit: bool = True,
     warn: bool = True,
 ) -> tuple[GeometrySpec, list[str]]:
-    """Resolve press geometry from the template's paired CutterProfile."""
+    """Resolve press geometry from the target's paired CutterProfile.
+
+    *template* is any imposition target exposing ``cutter_profile`` (see
+    :func:`apps.impose.services.profile_imposition_target`).
+    """
     profile = _related(template, "cutter_profile")
     if profile is None:
         ident = getattr(template, "name", None) or getattr(template, "pk", None)
-        raise JobSpecError(
-            f"Template {ident!r} has no paired CutterProfile; assign one in admin."
-        )
+        raise JobSpecError(f"Imposition target {ident!r} has no paired CutterProfile.")
     return resolve_profile_geometry(profile, validate_fit=validate_fit, warn=warn)
 
 
@@ -531,25 +535,6 @@ def resolve_profile_geometry(
     return geometry, warnings
 
 
-def _resolve_paper_stock(template: Any, override: Any) -> Any:
-    if override is not None:
-        if not hasattr(override, "key"):
-            from apps.estimates.models import PaperStock
-
-            stock = PaperStock.objects.filter(pk=override).first()
-            if stock is None:
-                raise JobSpecError(f"Paper stock {override!r} was not found.")
-            return stock
-        return override
-    stock = _related(template, "paper_stock")
-    if stock is not None:
-        return stock
-    profile = _related(template, "printer_profile")
-    if profile is not None:
-        return _related(profile, "paper_stock")
-    return None
-
-
 def _media_from_stock(stock: Any) -> MediaSpec:
     if stock is None:
         return MediaSpec()
@@ -718,7 +703,7 @@ def resolve_option_job_spec(
 ) -> JobSpec:
     """Resolve a derived product option (cutter profile + paper stock) into a JobSpec.
 
-    Uses the same mapping code as :func:`resolve_job_spec`: geometry from
+    Geometry from
     :func:`resolve_profile_geometry`, media from the PaperStock, and print
     settings from ``printer_profile`` when given, otherwise from the
     PaperStock's folded print preset fields. Cutter/stock sheet-size agreement
@@ -770,65 +755,6 @@ def resolve_option_job_spec(
     )
 
 
-def resolve_job_spec(
-    template: Any,
-    paper_stock_override: Any = None,
-    *,
-    printer_profile_override: Any = None,
-    fiery_properties: Any = None,
-    validate_fiery: bool = True,
-    warn: bool = True,
-) -> JobSpec:
-    """Resolve *template* (+ optional stock/profile overrides) into a JobSpec.
-
-    Validates CutterProfile grid fit, cutter/stock sheet-size agreement, and
-    (when live v4 property metadata is supplied or cached) the mapped Fiery
-    attribute constraints.
-    """
-    if template is None:
-        raise JobSpecError("No imposition template is assigned.")
-    geometry, warnings = resolve_geometry(template, validate_fit=True, warn=warn)
-
-    stock = _resolve_paper_stock(template, paper_stock_override)
-    if stock is not None:
-        stock_sheet = _related(stock, "sheet_size")
-        stock_w = _opt_float(getattr(stock_sheet, "width", None))
-        stock_h = _opt_float(getattr(stock_sheet, "height", None))
-        if stock_w is None or stock_h is None:
-            raise JobSpecError(
-                f"Paper stock {getattr(stock, 'key', stock)!r} has no press sheet "
-                "size and cannot be paired with cutter geometry."
-            )
-        if (
-            abs(stock_w - geometry.sheet_width) > 0.01
-            or abs(stock_h - geometry.sheet_height) > 0.01
-        ):
-            raise JobSpecError(
-                f"Paper stock {getattr(stock, 'key', stock)!r} sheet size "
-                f"{stock_w:g}×{stock_h:g} pt does not match cutter profile sheet "
-                f"{geometry.sheet_width:g}×{geometry.sheet_height:g} pt."
-            )
-    else:
-        warnings.append(
-            "No paper stock resolved; media identity comes from profile options only."
-        )
-
-    media = _media_from_stock(stock)
-    print_spec = _resolve_print(template, printer_profile_override, warnings)
-
-    spec = JobSpec(
-        geometry=geometry,
-        media=media,
-        print=print_spec,
-        template_id=_opt_int(getattr(template, "pk", None)),
-        template_name=str(getattr(template, "name", "") or ""),
-        warnings=tuple(warnings),
-    )
-    return _finalize_job_spec(
-        spec, fiery_properties=fiery_properties, validate_fiery=validate_fiery
-    )
-
-
 def job_spec_from_job(
     job: Any,
     *,
@@ -840,10 +766,9 @@ def job_spec_from_job(
     """Return the persisted snapshot, or resolve one live from the job.
 
     Live resolution delegates to
-    :func:`apps.jobs.services.resolve_job_spec_for_job`, which covers both the
-    Option A product-option path (product + cutter profile + paper stock) and
-    the legacy ImpositionTemplate pairing, so callers never inspect template
-    presence themselves.
+    :func:`apps.jobs.services.resolve_job_spec_for_job`, which resolves the
+    Option A product-option path (product + cutter profile + paper stock), so
+    callers never inspect option presence themselves.
     """
     if use_snapshot:
         snapshot = getattr(job, "job_spec", None)

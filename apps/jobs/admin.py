@@ -157,21 +157,24 @@ class PrintJobAdmin(admin.ModelAdmin):
             },
         ),
         (
-            "Imposition pairing & print options",
+            "Product option & print options",
             {
                 "fields": [
-                    "imposition_template",
-                    "printer_profile",
+                    "product",
+                    "cutter_profile",
                     "paper_stock",
+                    "printer_profile",
+                    "uses_product_option",
+                    "product_option_label",
                     "is_double_sided",
                     "pages_are_unique",
                     "fit_mode",
                 ],
                 "description": (
-                    "A template pairs a CutterProfile (geometry) with a "
-                    "PrinterProfile (print settings) and its PaperStock (paper "
-                    "identity). The PrinterProfile and PaperStock fields here are "
-                    "per-job overrides of the paired defaults."
+                    "The product option pairs a Product (final cut size) with a "
+                    "CutterProfile (geometry) and a PaperStock (paper identity + "
+                    "print preset). The PrinterProfile field here is a per-job "
+                    "print-settings override."
                 ),
             },
         ),

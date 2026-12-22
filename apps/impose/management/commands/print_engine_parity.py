@@ -1,11 +1,14 @@
-"""Read-only parity/audit check for the Stage 2b print engine.
+"""Read-only parity/audit check for the Option A print engine.
 
-Verifies every imposition template pairing, compares resolved JobSpec geometry
-against the captured golden layouts (tests/golden/template_layouts.json), checks
-PaperStock local pricing against the frozen approved rate sheet, reports
-PrinterProfile resolution state (including the documented needs_review
-exceptions), verifies every saved Estimate line stock key resolves, and checks
-that jobs resolve a JobSpec for send.
+Verifies every CutterProfile resolves press geometry, compares resolved
+geometry against the captured golden layouts
+(tests/golden/template_layouts.json), checks that every Product derives its
+sellable options (cutter profile x paper stock) and that each derived option
+resolves a JobSpec, checks PaperStock local pricing against the frozen
+approved rate sheet, reports PrinterProfile resolution state (including the
+documented needs_review exceptions), verifies every saved Estimate line stock
+key resolves, and checks that jobs with a product option resolve a JobSpec
+for send.
 """
 
 from __future__ import annotations
@@ -17,11 +20,21 @@ from pathlib import Path
 from django.conf import settings
 from django.core.management.base import BaseCommand
 
+from apps.cutter.models import CutterProfile
 from apps.estimates.models import Estimate, PaperStock
 from apps.estimates.pricing import price_estimate
 from apps.estimates.rate_sheet import load_rate_sheet
-from apps.impose.jobspec import JobSpecError, job_spec_from_job, resolve_job_spec
-from apps.impose.models import ImpositionTemplate
+from apps.impose.jobspec import (
+    JobSpecError,
+    job_spec_from_job,
+    resolve_profile_geometry,
+)
+from apps.impose.models import Product
+from apps.impose.options import (
+    cutter_sheet_dims,
+    derive_option_groups,
+    resolve_product_job_spec,
+)
 from apps.jobs.models import PrintJob
 from apps.routing.models import PrinterProfile
 from apps.routing.profile_resolution import resolve_profile_stock
@@ -115,14 +128,19 @@ def _golden_mismatches(geometry, expected: dict) -> list[str]:
 
 
 def _load_golden() -> dict:
+    """Golden entries indexed by cutter-profile name (template names can differ)."""
     if not GOLDEN_PATH.is_file():
         return {}
     payload = json.loads(GOLDEN_PATH.read_text())
-    return {entry["name"]: entry for entry in payload.get("templates", [])}
+    indexed = {}
+    for entry in payload.get("templates", []):
+        profile_name = (entry.get("cutter_profile") or {}).get("name") or entry["name"]
+        indexed[profile_name] = entry
+    return indexed
 
 
 class Command(BaseCommand):
-    help = "Read-only Stage 2b print-engine parity and retirement audit."
+    help = "Read-only Option A print-engine parity and retirement audit."
 
     def add_arguments(self, parser):
         parser.add_argument("--json", action="store_true", dest="as_json")
@@ -133,7 +151,13 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        report = {"templates": [], "stocks": {}, "profiles": [], "estimates": {}}
+        report = {
+            "cutter_profiles": [],
+            "products": [],
+            "stocks": {},
+            "profiles": [],
+            "estimates": {},
+        }
         drift: list[str] = []
 
         fiery_properties = None
@@ -158,57 +182,28 @@ class Command(BaseCommand):
         )
         stock_by_key = {row.key: row for row in stock_rows}
 
-        templates = ImpositionTemplate.objects.select_related(
-            "cutter_profile__sheet_size",
-            "cutter_profile__cut_size",
-            "printer_profile__paper_stock__sheet_size",
-            "paper_stock__sheet_size",
+        # Every CutterProfile with press sheet dimensions must resolve press
+        # geometry; golden-shaped profiles are compared against the captured
+        # ground truth. Profiles without any sheet dimensions are inert (they
+        # derive no product options and cannot be imposed) and are skipped,
+        # matching the pre-retirement audit which only saw paired templates.
+        profiles = CutterProfile.objects.select_related(
+            "sheet_size", "cut_size"
         ).order_by("id")
-        for template in templates:
+        skipped_no_dims = 0
+        for profile in profiles:
             entry = {
-                "id": template.pk,
-                "name": template.name,
-                "cutter_profile": template.cutter_profile.name
-                if template.cutter_profile_id
-                else None,
-                "printer_profile": template.printer_profile.name
-                if template.printer_profile_id
-                else None,
-                "paper_stock": template.paper_stock.key
-                if template.paper_stock_id
-                else None,
+                "id": profile.pk,
+                "name": profile.name,
+                "active": profile.active,
             }
-            if template.cutter_profile_id is None:
-                drift.append(
-                    f"template {template.pk} {template.name!r} has no cutter_profile"
-                )
-            profile = template.cutter_profile if template.cutter_profile_id else None
-            if profile is not None:
-                for label, stock in (
-                    ("paper_stock", template.paper_stock),
-                    (
-                        "printer_profile stock",
-                        template.printer_profile.paper_stock
-                        if template.printer_profile_id
-                        else None,
-                    ),
-                ):
-                    if stock is not None and not profile.sheet_matches_paper_stock(
-                        stock
-                    ):
-                        message = (
-                            f"template {template.pk} {template.name!r} cutter sheet "
-                            f"does not match {label} {stock.key!r}"
-                        )
-                        entry.setdefault("pairing_errors", []).append(message)
-                        drift.append(message)
+            if cutter_sheet_dims(profile) is None:
+                entry["skipped"] = "no press sheet dimensions"
+                skipped_no_dims += 1
+                report["cutter_profiles"].append(entry)
+                continue
             try:
-                spec = resolve_job_spec(
-                    template,
-                    fiery_properties=fiery_properties,
-                    validate_fiery=fiery_properties is not None,
-                )
-                geometry = spec.geometry
+                geometry, warnings = resolve_profile_geometry(profile)
                 entry.update(
                     {
                         "sheet": [geometry.sheet_width, geometry.sheet_height],
@@ -225,30 +220,67 @@ class Command(BaseCommand):
                             round(geometry.margin_bottom, 4),
                         ],
                         "duplo_code": geometry.duplo_code,
-                        "resolved_paper_stock": spec.media.paper_stock_key,
-                        "pcmid": spec.media.pcmid,
-                        "print_source": spec.print.source,
-                        "warnings": list(spec.warnings),
+                        "warnings": list(warnings),
                     }
                 )
-                golden_entry = golden.get(template.name)
+                golden_entry = golden.get(profile.name)
                 if golden_entry is not None:
-                    seen_golden.add(template.name)
+                    seen_golden.add(profile.name)
                     mismatches = _golden_mismatches(
                         geometry, golden_entry.get("resolved_geometry", {})
                     )
                     entry["golden_mismatches"] = mismatches
                     if mismatches:
                         drift.append(
-                            f"template {template.pk} {template.name!r}: "
+                            f"cutter profile {profile.pk} {profile.name!r}: "
                             + "; ".join(mismatches)
                         )
                 elif golden:
                     entry["golden_mismatches"] = []
             except JobSpecError as exc:
                 entry["error"] = str(exc)
-                drift.append(f"template {template.pk} {template.name!r}: {exc}")
-            report["templates"].append(entry)
+                drift.append(f"cutter profile {profile.pk} {profile.name!r}: {exc}")
+            report["cutter_profiles"].append(entry)
+
+        # Every Product must derive its sellable options, and each derived
+        # option (cutter profile x paper stock) must resolve a JobSpec.
+        products = Product.objects.order_by("id")
+        option_count = 0
+        option_errors = []
+        for product in products:
+            entry = {
+                "id": product.pk,
+                "name": product.name,
+                "active": product.is_active,
+            }
+            try:
+                groups = derive_option_groups(product, include_inactive=True)
+            except Exception as exc:  # noqa: BLE001 - audit reports every failure
+                entry["error"] = str(exc)
+                drift.append(f"product {product.pk} {product.name!r}: {exc}")
+                report["products"].append(entry)
+                continue
+            entry["option_groups"] = len(groups)
+            entry["options"] = sum(len(group.options) for group in groups)
+            option_count += entry["options"]
+            for group in groups:
+                for option in group.options:
+                    try:
+                        resolve_product_job_spec(
+                            product,
+                            group.cutter_profile,
+                            stock_by_key.get(option.paper_stock_key),
+                            fiery_properties=fiery_properties,
+                            validate_fiery=fiery_properties is not None,
+                        )
+                    except JobSpecError as exc:
+                        option_errors.append(
+                            f"product {product.pk} {product.name!r} option "
+                            f"{option.label!r}: {exc}"
+                        )
+            report["products"].append(entry)
+        if option_errors:
+            drift.extend(option_errors)
 
         # PaperStock local pricing vs the frozen approved rate sheet.
         rate_sheet = load_rate_sheet()
@@ -342,13 +374,16 @@ class Command(BaseCommand):
                     entry["exception"] = expected_note
             report["profiles"].append(entry)
         report["counts"] = {
-            "templates": len(report["templates"]),
+            "cutter_profiles": len(report["cutter_profiles"]),
+            "profiles_without_sheet_dims": skipped_no_dims,
+            "products": len(report["products"]),
+            "derived_options": option_count,
             "stocks": len(stock_rows),
             "printer_profiles": len(profile_rows),
             "needs_review_profiles": sum(
                 1 for p in report["profiles"] if p["needs_review"]
             ),
-            "golden_templates_checked": len(seen_golden),
+            "golden_profiles_checked": len(seen_golden),
         }
 
         # Estimate lines must resolve to PaperStock rows and reprice cleanly.
@@ -400,20 +435,22 @@ class Command(BaseCommand):
         if unresolved or reprice_mismatches:
             drift.append("Saved Estimate lines have unresolved stocks or price drift")
 
-        # Every job with a template must resolve a JobSpec (the send contract).
+        # Every job with a product option must resolve a JobSpec (send contract).
         jobs = list(
             PrintJob.objects.select_related(
-                "imposition_template__cutter_profile__sheet_size",
-                "imposition_template__cutter_profile__cut_size",
-                "imposition_template__printer_profile__paper_stock",
-                "printer_profile",
+                "product",
+                "cutter_profile__sheet_size",
+                "cutter_profile__cut_size",
                 "paper_stock",
+                "printer_profile",
             )
         )
         job_errors = []
         job_specs_resolved = 0
+        jobs_without_option = 0
         for job in jobs:
-            if not job.imposition_template_id:
+            if not job.has_imposition_source:
+                jobs_without_option += 1
                 continue
             try:
                 job_spec_from_job(job, use_snapshot=False, validate_fiery=False)
@@ -422,7 +459,8 @@ class Command(BaseCommand):
                 job_errors.append(f"job {job.pk}: {exc}")
         report["jobs"] = {
             "count": len(jobs),
-            "template_jobs_resolved": job_specs_resolved,
+            "option_jobs_resolved": job_specs_resolved,
+            "jobs_without_option": jobs_without_option,
             "errors": job_errors,
         }
         if job_errors:
@@ -436,13 +474,15 @@ class Command(BaseCommand):
         else:
             counts = report["counts"]
             self.stdout.write(
-                f"Print engine parity: {counts['templates']} templates, "
-                f"{counts['stocks']} stocks, {counts['printer_profiles']} printer profiles, "
-                f"{counts['golden_templates_checked']} golden template(s) checked"
+                f"Print engine parity: {counts['cutter_profiles']} cutter profiles, "
+                f"{counts['products']} products ({counts['derived_options']} derived "
+                f"options), {counts['stocks']} stocks, "
+                f"{counts['printer_profiles']} printer profiles, "
+                f"{counts['golden_profiles_checked']} golden profile(s) checked"
             )
             self.stdout.write(
                 f"  Geometry drift: "
-                f"{sum(1 for t in report['templates'] if t.get('golden_mismatches') or t.get('error'))}"
+                f"{sum(1 for p in report['cutter_profiles'] if p.get('golden_mismatches') or p.get('error'))}"
             )
             self.stdout.write(
                 f"  PaperStock rate-sheet mismatches: "
@@ -458,8 +498,9 @@ class Command(BaseCommand):
                 f"{len(unresolved)} unresolved"
             )
             self.stdout.write(
-                f"  Jobs: {report['jobs']['template_jobs_resolved']} template job(s) "
-                f"resolve JobSpec, {len(job_errors)} error(s)"
+                f"  Jobs: {report['jobs']['option_jobs_resolved']} option job(s) "
+                f"resolve JobSpec, {report['jobs']['jobs_without_option']} without "
+                f"an option, {len(job_errors)} error(s)"
             )
             for item in drift:
                 self.stdout.write(f"DRIFT: {item}")

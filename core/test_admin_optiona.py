@@ -7,7 +7,7 @@ from django.urls import reverse
 
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
-from apps.impose.models import ImpositionTemplate, Product, ProductCategory, Size
+from apps.impose.models import Product, ProductCategory, Size
 from apps.routing.models import PrinterProfile
 
 pytestmark = pytest.mark.django_db
@@ -22,7 +22,9 @@ def _staff(client, django_user_model, username="optiona-admin"):
 
 
 def test_retired_models_are_unregistered():
-    for model in (ImpositionTemplate, Size, PrinterProfile):
+    # ImpositionTemplate no longer exists as a model (dropped in lane G);
+    # Size and PrinterProfile remain until their own drop migrations.
+    for model in (Size, PrinterProfile):
         assert model not in admin.site._registry
     for model in (Product, ProductCategory, PaperStock, CutterProfile):
         assert model in admin.site._registry

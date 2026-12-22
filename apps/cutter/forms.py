@@ -1,8 +1,6 @@
 """Admin form for geometry-only CutterProfile.
 
-Geometry is stored in points but staff enter inches. ``pair_template`` is an
-admin-only convenience that pairs the saved profile into a template in the
-same save.
+Geometry is stored in points but staff enter inches.
 """
 
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -10,7 +8,6 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from django import forms
 
 from apps.impose.forms import InchesDecimalField, SizeSelect, points_to_inches_text
-from apps.impose.models import ImpositionTemplate
 
 from .models import CutterProfile
 
@@ -72,12 +69,6 @@ class CutterProfileAdminForm(forms.ModelForm):
     barcode_y = InchesDecimalField(label="Barcode Y (in from bottom)")
     barcode_width = InchesDecimalField(label="Barcode width (in)")
     barcode_height = InchesDecimalField(label="Barcode height (in)")
-    pair_template = forms.ModelChoiceField(
-        queryset=ImpositionTemplate.objects.order_by("name"),
-        required=False,
-        label="Pair into template",
-        help_text=("Optional: pair this cutter profile into a template when you save."),
-    )
 
     class Meta:
         model = CutterProfile
@@ -200,63 +191,4 @@ class CutterProfileAdminForm(forms.ModelForm):
         if cleaned.get("duplo_settings") is None:
             cleaned["duplo_settings"] = {}
 
-        if not self.errors:
-            self._validate_paired_template_sheets(cleaned)
         return cleaned
-
-    @staticmethod
-    def _sheet_matches_stock(sheet, stock):
-        if sheet is None or stock is None or stock.sheet_size_id is None:
-            return False
-        stock_sheet = stock.sheet_size
-        if sheet.pk is not None and sheet.pk == stock_sheet.pk:
-            return True
-        return sheet.width == stock_sheet.width and sheet.height == stock_sheet.height
-
-    def _validate_paired_template_sheets(self, cleaned):
-        """Refuse geometry edits that invalidate an existing template pairing."""
-        templates = []
-        if self.instance.pk is not None and "sheet_size" in self.changed_data:
-            templates.extend(
-                ImpositionTemplate.objects.filter(
-                    cutter_profile_id=self.instance.pk
-                ).select_related(
-                    "paper_stock__sheet_size",
-                    "printer_profile__paper_stock__sheet_size",
-                )
-            )
-        pair_template = cleaned.get("pair_template")
-        if pair_template is not None and all(
-            template.pk != pair_template.pk for template in templates
-        ):
-            templates.append(pair_template)
-        if not templates:
-            return
-
-        sheet = cleaned.get("sheet_size")
-        errors = []
-        for template in templates:
-            stocks = []
-            if template.paper_stock_id and template.paper_stock:
-                stocks.append(("paper_stock", template.paper_stock))
-            if (
-                template.printer_profile_id
-                and template.printer_profile
-                and template.printer_profile.paper_stock_id
-                and template.printer_profile.paper_stock
-            ):
-                stocks.append(("printer_profile", template.printer_profile.paper_stock))
-            for role, stock in stocks:
-                if self._sheet_matches_stock(sheet, stock):
-                    continue
-                profile_sheet = sheet.label if sheet is not None else "unknown"
-                stock_sheet = (
-                    stock.sheet_size.label if stock.sheet_size_id else "unknown"
-                )
-                errors.append(
-                    f"Template '{template.name}' {role} sheet size "
-                    f"({stock_sheet}) does not match cutter profile sheet size "
-                    f"({profile_sheet})."
-                )
-        if errors:
-            raise forms.ValidationError(errors)

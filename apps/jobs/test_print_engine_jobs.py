@@ -6,7 +6,7 @@ from django.urls import reverse
 
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
-from apps.impose.models import ImpositionTemplate, Size
+from apps.impose.models import Product, Size
 from apps.jobs.models import PrintJob
 from apps.routing.models import PrinterProfile
 
@@ -34,7 +34,8 @@ def _size(width, height, name="Size"):
     return size
 
 
-def _template_with_pairing(name="Engine Job Template", default_stock=None):
+def _option_with_pairing(name="Engine Job Option"):
+    """Product + cutter profile + mapped printer + stock (one derived option)."""
     stock = PaperStock.objects.get(key="13x19-60-omnilux")
     stock.fiery_pcmid = "999"
     stock.fiery_media_type = "Plain"
@@ -60,22 +61,16 @@ def _template_with_pairing(name="Engine Job Template", default_stock=None):
         paper_stock=stock,
         copies=1,
     )
-    template = ImpositionTemplate.objects.create(
+    product = Product.objects.create(
         name=name,
-        cutter_profile=cutter,
-        printer_profile=printer,
-        paper_stock=default_stock,
+        final_width=Decimal("432"),
+        final_height=Decimal("288"),
     )
-    return template, cutter, printer, stock
+    return product, cutter, printer, stock
 
 
-def test_upload_defaults_to_template_stock_and_writes_job_spec(
-    client, user, monkeypatch
-):
-    template, cutter, printer, stock = _template_with_pairing(
-        "Default Stock Template",
-        default_stock=PaperStock.objects.get(key="13x19-60-omnilux"),
-    )
+def test_upload_defaults_to_option_stock_and_writes_job_spec(client, user, monkeypatch):
+    product, cutter, printer, stock = _option_with_pairing("Default Stock Option")
     monkeypatch.setattr("apps.jobs.views.process_job_task.delay", lambda *a, **kw: None)
     client.force_login(user)
     pdf = SimpleUploadedFile(
@@ -83,7 +78,11 @@ def test_upload_defaults_to_template_stock_and_writes_job_spec(
     )
     response = client.post(
         reverse("jobs:upload"),
-        {"file": pdf, "template_id": str(template.pk)},
+        {
+            "file": pdf,
+            "product_id": str(product.pk),
+            "option": f"{cutter.pk}:{stock.pk}",
+        },
     )
     assert response.status_code == 302
     job = PrintJob.objects.get()
@@ -96,12 +95,10 @@ def test_upload_defaults_to_template_stock_and_writes_job_spec(
     assert job.job_spec["geometry"]["rows"] == 4
 
 
-def test_upload_accepts_matching_paper_stock_override_and_rejects_mismatch(
+def test_upload_accepts_matching_stock_option_and_rejects_mismatch(
     client, user, monkeypatch
 ):
-    template, _cutter, _printer, _default_stock = _template_with_pairing(
-        "Override Stock Template"
-    )
+    product, cutter, _printer, _stock = _option_with_pairing("Override Stock Option")
     override = PaperStock.objects.get(key="13x19-130-finch-cover")
     wrong = PaperStock.objects.get(key="8.5x11-60-omnilux")
     monkeypatch.setattr("apps.jobs.views.process_job_task.delay", lambda *a, **kw: None)
@@ -114,13 +111,12 @@ def test_upload_accepts_matching_paper_stock_override_and_rejects_mismatch(
         reverse("jobs:upload"),
         {
             "file": bad_pdf,
-            "template_id": str(template.pk),
-            "paper_stock_id": str(wrong.pk),
+            "product_id": str(product.pk),
+            "option": f"{cutter.pk}:{wrong.pk}",
         },
     )
     assert bad.status_code == 400
     assert not PrintJob.objects.exists()
-    assert "does not match cutter profile sheet" in bad.content.decode()
 
     good_pdf = SimpleUploadedFile(
         "good.pdf", _minimal_pdf_bytes(), content_type="application/pdf"
@@ -129,8 +125,8 @@ def test_upload_accepts_matching_paper_stock_override_and_rejects_mismatch(
         reverse("jobs:upload"),
         {
             "file": good_pdf,
-            "template_id": str(template.pk),
-            "paper_stock_id": str(override.pk),
+            "product_id": str(product.pk),
+            "option": f"{cutter.pk}:{override.pk}",
         },
     )
     assert good.status_code == 302
@@ -139,17 +135,18 @@ def test_upload_accepts_matching_paper_stock_override_and_rejects_mismatch(
     assert job.job_spec["media"]["paper_stock_key"] == override.key
 
 
-def test_api_upload_with_template_and_paper_stock_override(
+def test_api_upload_with_option_and_paper_stock_override(
     client, api_auth_headers, monkeypatch
 ):
-    template, _cutter, _printer, _stock = _template_with_pairing("API Stock Template")
+    product, cutter, _printer, _stock = _option_with_pairing("API Stock Option")
     override = PaperStock.objects.get(key="13x19-80-blazer-text")
     monkeypatch.setattr("apps.jobs.tasks.process_job_task.delay", lambda *a, **kw: None)
     pdf = SimpleUploadedFile(
         "api.pdf", _minimal_pdf_bytes(), content_type="application/pdf"
     )
     response = client.post(
-        f"/api/jobs/upload?template_id={template.pk}&paper_stock_id={override.pk}",
+        f"/api/jobs/upload?product_id={product.pk}"
+        f"&cutter_profile_id={cutter.pk}&paper_stock_id={override.pk}",
         {"file": pdf, "name": "api.pdf"},
         **api_auth_headers,
     )
@@ -157,14 +154,15 @@ def test_api_upload_with_template_and_paper_stock_override(
     job = PrintJob.objects.get(pk=response.json()["id"])
     assert job.paper_stock_id == override.pk
     assert job.job_spec["media"]["paper_stock_key"] == override.key
-    assert job.imposition_template_id == template.pk
+    assert job.product_id == product.pk
 
     wrong = PaperStock.objects.get(key="8.5x11-60-omnilux")
     bad_pdf = SimpleUploadedFile(
         "badapi.pdf", _minimal_pdf_bytes(), content_type="application/pdf"
     )
     bad = client.post(
-        f"/api/jobs/upload?template_id={template.pk}&paper_stock_id={wrong.pk}",
+        f"/api/jobs/upload?product_id={product.pk}"
+        f"&cutter_profile_id={cutter.pk}&paper_stock_id={wrong.pk}",
         {"file": bad_pdf, "name": "badapi.pdf"},
         **api_auth_headers,
     )
@@ -172,13 +170,15 @@ def test_api_upload_with_template_and_paper_stock_override(
 
 
 def test_job_detail_lists_matching_stocks_and_applies_override(client, user):
-    template, _cutter, _printer, stock = _template_with_pairing("Detail Stock Template")
+    product, cutter, _printer, stock = _option_with_pairing("Detail Stock Option")
     override = PaperStock.objects.get(key="13x19-130-finch-cover")
     job = PrintJob.objects.create(
         name="detail.pdf",
         owner=user,
-        imposition_template=template,
+        product=product,
+        cutter_profile=cutter,
         paper_stock=stock,
+        uses_product_option=True,
     )
     client.force_login(user)
     body = client.get(reverse("jobs:detail", kwargs={"pk": job.pk})).content.decode()
@@ -207,20 +207,26 @@ def test_job_detail_lists_matching_stocks_and_applies_override(client, user):
     assert job.job_spec["media"]["paper_stock_key"] == override.key
 
 
-def test_job_detail_offers_send_for_profile_only_job(client, user):
-    template, _cutter, _printer, stock = _template_with_pairing("Profile Only Send")
+def test_job_detail_offers_send_for_option_job(client, user):
+    product, cutter, _printer, stock = _option_with_pairing("Option Send")
     job = PrintJob.objects.create(
-        name="profileonly.pdf",
+        name="optiononly.pdf",
         owner=user,
-        imposition_template=template,
+        product=product,
+        cutter_profile=cutter,
         paper_stock=stock,
+        uses_product_option=True,
         status=PrintJob.Status.IMPOSED,
     )
     job.imposed_file.save(
-        "profileonly_imposed.pdf",
+        "optiononly_imposed.pdf",
         SimpleUploadedFile("x.pdf", _minimal_pdf_bytes()),
         save=True,
     )
+    from apps.jobs.services import resolve_and_persist_job_spec
+
+    resolve_and_persist_job_spec(job)
+    job.refresh_from_db()
     client.force_login(user)
     body = client.get(reverse("jobs:detail", kwargs={"pk": job.pk})).content.decode()
     assert "Send to Printer" in body

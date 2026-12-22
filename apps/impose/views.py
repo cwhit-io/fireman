@@ -7,12 +7,6 @@ from reportlab.lib.colors import HexColor, white
 from reportlab.pdfgen import canvas as rl_canvas
 
 from .models import Product, Size
-from .serialization import (
-    EXPORT_VERSION as _SERIALIZATION_EXPORT_VERSION,
-)
-from .serialization import template_to_dict
-
-EXPORT_VERSION = _SERIALIZATION_EXPORT_VERSION
 
 # Icon shown for a product category, matched by keyword against the category
 # name (case-insensitive, first match wins). Anything unmatched gets "default".
@@ -170,12 +164,7 @@ def print_product_template_pdf(request, pk, orientation):
     )
 
 
-# ── JSON export / import helpers (backwards-compatible wrappers) ─────────────
-
-
-def _template_to_dict(tmpl) -> dict:
-    """Serialise one template to a plain dict (dimensions in inches)."""
-    return template_to_dict(tmpl)
+# ── Layout preview SVG builder ───────────────────────────────────────────────
 
 
 def _build_preview_svg(data: dict) -> str:

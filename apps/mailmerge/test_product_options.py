@@ -18,17 +18,13 @@ from pypdf import PageObject, PdfReader, PdfWriter
 
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
-from apps.impose.models import ImpositionTemplate, Product, ProductCategory, Size
+from apps.impose.models import Product, ProductCategory, Size
 from apps.mailmerge.models import MailMergeJob
 from apps.mailmerge.options import (
     job_layout_source,
     mailmerge_option_rows,
     resolve_mailmerge_job_spec,
     resolve_option_choice,
-)
-from apps.mailmerge.product_backfill import (
-    backfill_all_mailmerge_jobs,
-    backfill_mailmerge_job_product_fields,
 )
 from apps.mailmerge.tasks import process_mail_merge_task
 from apps.routing.models import PrinterProfile
@@ -94,17 +90,6 @@ def mm_setup(db):
         "product": product,
         "stock": stock,
     }
-
-
-def _legacy_template(mm_setup, **fields):
-    """A legacy ImpositionTemplate paired with the fixture's cutter profile."""
-    return ImpositionTemplate.objects.create(
-        name="MM 4x6 Template",
-        product_category=mm_setup["category"],
-        cutter_profile=mm_setup["profile"],
-        allow_mailmerge=True,
-        **fields,
-    )
 
 
 def _staff(client, django_user_model):
@@ -534,47 +519,3 @@ class TestModelProperties:
         ).content.decode()
         assert "Product option" in body
         assert mm_setup["profile"].name in body
-
-
-class TestLegacyJobBackfill:
-    """The migration backfill pairs legacy template jobs with product fields."""
-
-    def test_backfill_fills_product_cutter_and_stock(self, mm_setup):
-        template = _legacy_template(mm_setup, paper_stock=mm_setup["stock"])
-        job = MailMergeJob.objects.create(name="Legacy", impose_template=template)
-        changed = backfill_mailmerge_job_product_fields(job)
-        assert set(changed) == {"cutter_profile", "product", "paper_stock"}
-        job.refresh_from_db()
-        assert job.cutter_profile_id == mm_setup["profile"].pk
-        assert job.product_id == mm_setup["product"].pk
-        assert job.paper_stock_id == mm_setup["stock"].pk
-
-    def test_backfill_is_idempotent(self, mm_setup):
-        template = _legacy_template(mm_setup, paper_stock=mm_setup["stock"])
-        job = MailMergeJob.objects.create(name="Legacy", impose_template=template)
-        backfill_mailmerge_job_product_fields(job)
-        assert backfill_mailmerge_job_product_fields(job) == []
-
-    def test_backfill_skips_jobs_without_template(self, mm_setup):
-        job = MailMergeJob.objects.create(name="Bare")
-        assert backfill_mailmerge_job_product_fields(job) == []
-
-    def test_backfill_skips_mismatched_stock(self, mm_setup):
-        # Template default stock on a different sheet than the cutter: the
-        # stock stays NULL so re-resolution cannot break.
-        other = PaperStock.objects.get(key="8.5x11-60-omnilux")
-        template = _legacy_template(mm_setup, paper_stock=other)
-        job = MailMergeJob.objects.create(name="Legacy", impose_template=template)
-        changed = backfill_mailmerge_job_product_fields(job)
-        assert "paper_stock" not in changed
-        job.refresh_from_db()
-        assert job.paper_stock_id is None
-        assert job.product_id == mm_setup["product"].pk
-
-    def test_backfill_all_counts(self, mm_setup):
-        template = _legacy_template(mm_setup, paper_stock=mm_setup["stock"])
-        MailMergeJob.objects.create(name="Legacy", impose_template=template)
-        MailMergeJob.objects.create(name="Bare")
-        counts = backfill_all_mailmerge_jobs(MailMergeJob)
-        assert counts["jobs"] == 1
-        assert counts["updated"] == 1

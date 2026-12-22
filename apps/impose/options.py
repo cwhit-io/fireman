@@ -1,4 +1,4 @@
-"""Derived product options for the Option A refactor (Stage 1, additive).
+"""Derived product options for the Option A print structure.
 
 A Product is one row per final (cut) size. Its sellable options are the
 active CutterProfiles whose cut dimensions equal the product's final size,
@@ -9,10 +9,8 @@ profile's sheet size::
       └── cutter profile (cut W×H == product final, sheet S)
             └── paper stock (sheet == S)
 
-Old Size/ImpositionTemplate pairings stay authoritative until the cutover
-lane; nothing here changes existing runtime behavior. Dimension readers
-prefer the Stage 1 denormalized columns and fall back to the Size FKs, so
-rows created after the backfill migration still resolve.
+Dimension readers prefer the denormalized columns and fall back to the Size
+FKs, so rows created after the backfill migration still resolve.
 """
 
 from __future__ import annotations

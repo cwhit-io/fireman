@@ -3,8 +3,7 @@ from decimal import Decimal
 import pytest
 from django.urls import reverse
 
-from apps.cutter.models import CutterProfile
-from apps.impose.models import ImpositionTemplate, Size
+from apps.impose.models import Product, Size
 from apps.impose.views import _category_icon
 
 
@@ -38,48 +37,36 @@ def test_preview_box_keeps_proportions_within_36px():
 
 
 @pytest.mark.django_db
-def test_template_preview_box_uses_the_cut_size_shape():
-    cut, _ = Size.objects.get_or_create(
-        width=Decimal("252"), height=Decimal("144"), defaults={"name": "Card"}
+def test_product_preview_box_uses_the_final_size_shape():
+    product = Product.objects.create(
+        name="Card",
+        final_width=Decimal("252"),
+        final_height=Decimal("144"),
     )
-    sheet, _ = Size.objects.get_or_create(
-        width=Decimal("936"), height=Decimal("1368"), defaults={"name": "Sheet"}
-    )
-    profile = CutterProfile.objects.create(
-        name="Preview Profile", sheet_size=sheet, cut_size=cut, columns=1, rows=1
-    )
-    template = ImpositionTemplate.objects.create(
-        name="Preview Template", cutter_profile=profile
-    )
-    assert template.preview_box == (36, 21)
+    assert product.preview_box == (36, 21)
 
 
 @pytest.mark.django_db
-def test_template_preview_box_uses_cut_dimensions_without_a_named_size():
-    sheet, _ = Size.objects.get_or_create(
-        width=Decimal("936"), height=Decimal("1368"), defaults={"name": "Sheet"}
+def test_product_preview_box_portrait_shape():
+    product, _ = Product.objects.get_or_create(
+        final_width=Decimal("396"),
+        final_height=Decimal("612"),
+        defaults={"name": "Cut"},
     )
-    cut, _ = Size.objects.get_or_create(
-        width=Decimal("396"), height=Decimal("612"), defaults={"name": "Cut"}
-    )
-    profile = CutterProfile.objects.create(
-        name="Preview Profile 2", sheet_size=sheet, cut_size=cut, columns=1, rows=1
-    )
-    template = ImpositionTemplate.objects.create(
-        name="Preview Template 2", cutter_profile=profile
-    )
-    assert template.preview_box == (23, 36)
+    assert product.preview_box == (23, 36)
 
 
 @pytest.mark.django_db
 def test_public_template_pdf_download_works_for_size(client):
     """Legacy Size-keyed PDF URL keeps working for existing bookmarks."""
-    size = Size.objects.create(
-        name="4x6 Postcard",
+    size, _ = Size.objects.get_or_create(
         width=Decimal("288"),
         height=Decimal("432"),
-        size_type=Size.SizeType.CUT,
-        is_published=True,
+        defaults={
+            "name": "4x6 Postcard",
+            "size_type": Size.SizeType.CUT,
+            "is_published": True,
+        },
     )
     response = client.get(
         reverse(

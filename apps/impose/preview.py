@@ -1,10 +1,8 @@
-"""Server-side layout preview and geometry metrics for the template admin."""
+"""Server-side layout preview and geometry metrics for the cutter admin."""
 
 from decimal import Decimal
 
 from django.utils.html import escape
-
-from .forms import points_to_inches_text
 
 _DEFAULT_BARCODE_WIDTH = 1.25
 _DEFAULT_BARCODE_HEIGHT = 0.35
@@ -65,24 +63,6 @@ def _placeholder_svg(message):
         '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="60">'
         f'<text x="10" y="34" fill="#9ca3af" font-size="12">{escape(message)}</text>'
         "</svg>"
-    )
-
-
-def _resolve_cutter_profile(raw):
-    if raw is None or raw == "":
-        return None
-    from apps.cutter.models import CutterProfile
-
-    if isinstance(raw, CutterProfile):
-        return raw
-    try:
-        pk = int(str(raw).strip())
-    except (TypeError, ValueError):
-        return None
-    return (
-        CutterProfile.objects.select_related("sheet_size", "cut_size")
-        .filter(pk=pk)
-        .first()
     )
 
 
@@ -255,99 +235,3 @@ def lines_from_duplo_layout(layout: dict | None, *, keys=("creases",)) -> list[d
                 }
             )
     return specs
-
-
-def build_template_preview_payload(values) -> dict:
-    """Preview a template from its selected CutterProfile."""
-    profile = _resolve_cutter_profile(values.get("cutter_profile"))
-    if profile is None:
-        return {
-            "svg": _placeholder_svg("Choose a cutter profile to preview."),
-            "metrics": {
-                "cut": "—",
-                "sheet": "—",
-                "cell": "—",
-                "grid": "—",
-                "margins": "—",
-                "utilization": "—",
-                "fits": True,
-            },
-            "warnings": [],
-        }
-
-    def _in(points):
-        if points is None:
-            return ""
-        return points_to_inches_text(points) or ""
-
-    lines: list[dict] = []
-    try:
-        from apps.cutter.duplo_geometry import validate_duplo_profile
-
-        validation = validate_duplo_profile(profile)
-        if validation.layout is not None:
-            lines = lines_from_duplo_layout(validation.layout.to_dict())
-    except Exception:
-        # Line derivation must never break the preview; cells still render.
-        lines = []
-
-    payload = build_preview_payload(
-        {
-            "cut_width": _in(profile.cut_size.width) if profile.cut_size_id else "",
-            "cut_height": _in(profile.cut_size.height) if profile.cut_size_id else "",
-            "sheet_width": _in(profile.sheet_size.width)
-            if profile.sheet_size_id
-            else "",
-            "sheet_height": _in(profile.sheet_size.height)
-            if profile.sheet_size_id
-            else "",
-            "bleed": _in(profile.bleed),
-            "columns": str(profile.columns),
-            "rows": str(profile.rows),
-            "margin_top": _in(profile.margin_top),
-            "margin_right": _in(profile.margin_right),
-            "margin_bottom": _in(profile.margin_bottom),
-            "margin_left": _in(profile.margin_left),
-            "barcode_x": _in(profile.barcode_x),
-            "barcode_y": _in(profile.barcode_y),
-            "barcode_width": _in(profile.barcode_width),
-            "barcode_height": _in(profile.barcode_height),
-            "print_barcode": "1" if profile.print_barcode else "0",
-        },
-        lines=lines,
-    )
-    # Flag gutter overflow too (shared SVG preview draws cells without gutters).
-    cut_w = profile.effective_cut_width
-    cut_h = profile.effective_cut_height
-    sheet_dims = profile.effective_sheet_dims
-    if cut_w is not None and cut_h is not None and sheet_dims:
-        cell_w = float(cut_w) + 2 * float(profile.bleed or 0)
-        cell_h = float(cut_h) + 2 * float(profile.bleed or 0)
-        grid_w = profile.columns * cell_w + max(0, profile.columns - 1) * float(
-            profile.gutter_horizontal or 0
-        )
-        grid_h = profile.rows * cell_h + max(0, profile.rows - 1) * float(
-            profile.gutter_vertical or 0
-        )
-        if grid_w > float(sheet_dims[0]) + 1e-6 or grid_h > float(sheet_dims[1]) + 1e-6:
-            message = (
-                f"Grid with gutters is {grid_w / 72:g} × {grid_h / 72:g} in; "
-                f"sheet is {float(sheet_dims[0]) / 72:g} × "
-                f"{float(sheet_dims[1]) / 72:g} in."
-            )
-            if message not in payload["warnings"]:
-                payload["warnings"].append(message)
-            payload["metrics"]["fits"] = False
-    return payload
-
-
-def preview_payload_from_form(form) -> dict:
-    """Build preview data from a bound or unbound template admin form."""
-    if form.is_bound:
-        return build_template_preview_payload(form.data)
-    initial = dict(form.initial or {})
-    if not initial.get("cutter_profile") and getattr(
-        form.instance, "cutter_profile_id", None
-    ):
-        initial["cutter_profile"] = form.instance.cutter_profile_id
-    return build_template_preview_payload(initial)

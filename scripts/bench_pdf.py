@@ -29,12 +29,14 @@ from PIL import Image  # noqa: E402
 from reportlab.lib.utils import ImageReader  # noqa: E402
 from reportlab.pdfgen import canvas as rl_canvas  # noqa: E402
 
-from apps.impose.models import ImpositionTemplate  # noqa: E402
+from apps.cutter.models import CutterProfile  # noqa: E402
+from apps.impose.models import Size  # noqa: E402
 from apps.impose.services import (  # noqa: E402
     impose_double_sided_nup,
     impose_from_template,
     impose_nup,
     impose_step_repeat,
+    profile_imposition_target,
 )
 from apps.jobs.preflight import run_preflight  # noqa: E402
 from apps.mailmerge.services import (  # noqa: E402
@@ -116,12 +118,10 @@ def main() -> None:
     img_2 = make_image_pdf(2)
     img_10 = make_image_pdf(10)
 
-    tmpl_8up_bc = ImpositionTemplate(
+    bench_profile = CutterProfile(
         name="bench-8up",
-        sheet_width=936,
-        sheet_height=1368,
-        cut_width=288,
-        cut_height=432,
+        sheet_size=Size(name="bench-sheet", width=936, height=1368),
+        cut_size=Size(name="bench-cut", width=288, height=432),
         bleed=9,
         columns=2,
         rows=2,
@@ -131,6 +131,7 @@ def main() -> None:
         barcode_height=25.2,
         print_barcode=True,
     )
+    tmpl_8up_bc = profile_imposition_target(bench_profile, name="bench-8up")
 
     def _nup(pdf_bytes, cols=2, rows=2):
         out = io.BytesIO()

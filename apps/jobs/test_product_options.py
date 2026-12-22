@@ -2,9 +2,10 @@
 
 Covers the derived-option upload flow (web + API), job processing through
 ``resolve_product_job_spec``, impose/barcode from the CutterProfile, send
-resolution, legacy template compatibility, the backfill helper, and
-resume-from-snapshot behaviour. All data is created inside the isolated test
-database; no customer data is used.
+resolution, and resume-from-snapshot behaviour. All data is created inside
+the isolated test database; no customer data is used. Legacy template
+compatibility was retired in lane G; the jobs/0015-0016 backfills are
+verified by rehearsal on a dev-1 data copy.
 """
 
 from decimal import Decimal
@@ -14,11 +15,10 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 
 from apps.estimates.models import PaperStock
-from apps.impose.models import ImpositionTemplate
 from apps.jobs.models import PrintJob
 from apps.routing.models import PrinterProfile
 
-from .tests import _make_minimal_pdf, _make_product_with_option, _make_template
+from .tests import _make_minimal_pdf, _make_product_with_option
 
 pytestmark = pytest.mark.django_db
 
@@ -64,10 +64,6 @@ class TestProductUploadView:
         product, profile, stock = _make_product_with_option(
             "Option Job", final_w=432, final_h=648, columns=2, rows=2
         )
-        # Production keeps templates 1:1 with cutter profiles (template_sync).
-        bridge = ImpositionTemplate.objects.create(
-            name="Option Job Template", cutter_profile=profile
-        )
         response = client.post(
             reverse("jobs:upload"),
             {
@@ -92,9 +88,6 @@ class TestProductUploadView:
         assert spec["geometry"]["sheet_width"] == 936.0
         assert spec["geometry"]["cut_width"] == 432.0
         assert spec["media"]["paper_stock_id"] == stock.pk
-        # Transition bridge: the paired template keeps legacy paths working.
-        assert job.imposition_template_id == bridge.pk
-        assert job.imposition_template.cutter_profile_id == profile.pk
 
     def test_upload_rejects_option_of_another_product(self, client, user, monkeypatch):
         monkeypatch.setattr(
@@ -137,26 +130,6 @@ class TestProductUploadView:
         client.force_login(user)
         response = client.post(reverse("jobs:upload"), {"file": _pdf()})
         assert response.status_code == 400
-
-    def test_legacy_template_post_still_works(self, client, user, monkeypatch):
-        """Transition: template_id posts keep creating legacy jobs."""
-        monkeypatch.setattr(
-            "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
-        )
-        client.force_login(user)
-        tmpl = _make_template(
-            name="Legacy Still Works", sheet_w=936, sheet_h=1368, columns=1, rows=1
-        )
-        response = client.post(
-            reverse("jobs:upload"), {"file": _pdf(), "template_id": str(tmpl.pk)}
-        )
-        assert response.status_code == 302
-        job = PrintJob.objects.get()
-        assert job.imposition_template_id == tmpl.pk
-        assert job.uses_product_option is False
-        # Display/curation reference fields are backfilled without switching
-        # the job onto the product resolution path.
-        assert job.cutter_profile_id == tmpl.cutter_profile_id
 
 
 # ---------------------------------------------------------------------------
@@ -224,25 +197,6 @@ class TestProductApiUpload:
         assert response.status_code == 400
         assert not PrintJob.objects.exists()
 
-    def test_api_legacy_template_upload_still_works(
-        self, client, api_auth_headers, monkeypatch
-    ):
-        monkeypatch.setattr(
-            "apps.jobs.tasks.process_job_task.delay", lambda *a, **kw: None
-        )
-        tmpl = _make_template(
-            name="Api Legacy", sheet_w=936, sheet_h=1368, columns=1, rows=1
-        )
-        response = client.post(
-            f"/api/jobs/upload?template_id={tmpl.pk}",
-            {"file": _pdf("api.pdf"), "name": "api.pdf"},
-            **api_auth_headers,
-        )
-        assert response.status_code == 200
-        job = PrintJob.objects.get(pk=response.json()["id"])
-        assert job.imposition_template_id == tmpl.pk
-        assert job.uses_product_option is False
-
 
 # ---------------------------------------------------------------------------
 # Resolution + processing
@@ -269,17 +223,6 @@ class TestProductJobResolution:
         assert spec.geometry.cut_width == 432.0
         assert spec.geometry.columns == 2
         assert spec.media.paper_stock_id == stock.pk
-
-    def test_resolve_job_spec_for_job_legacy_path_unchanged(self):
-        from apps.jobs.services import resolve_job_spec_for_job
-
-        tmpl = _make_template(
-            name="Resolve Legacy", sheet_w=936, sheet_h=1368, columns=3, rows=1
-        )
-        job = PrintJob.objects.create(name="legacy.pdf", imposition_template=tmpl)
-        spec = resolve_job_spec_for_job(job)
-        assert spec.template_id == tmpl.pk
-        assert spec.geometry.columns == 3
 
     def test_print_settings_follow_mapped_printer_profile(self):
         from apps.jobs.services import resolve_job_spec_for_job
@@ -367,37 +310,6 @@ class TestProductJobResolution:
         # Barcode stamped from the CutterProfile geometry.
         content = page.get_contents().get_data()
         assert b"57.600 0 0 18.000 14.184 14.184 cm" in content
-
-    def test_process_job_task_product_job_without_bridge_template(
-        self, client, user, monkeypatch
-    ):
-        """Product jobs still impose when no legacy template is paired."""
-        monkeypatch.setattr(
-            "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
-        )
-        client.force_login(user)
-        product, profile, stock = _make_product_with_option(
-            "No Bridge", final_w=432, final_h=648
-        )
-        response = client.post(
-            reverse("jobs:upload"),
-            {
-                "file": _pdf("nobridge.pdf"),
-                "product_id": str(product.pk),
-                "option": _option_value(profile, stock),
-            },
-        )
-        assert response.status_code == 302
-        job = PrintJob.objects.get()
-        job.imposition_template = None
-        job.save(update_fields=["imposition_template"])
-
-        from apps.jobs.tasks import process_job_task
-
-        process_job_task(str(job.pk))
-        job.refresh_from_db()
-        assert job.status == PrintJob.Status.IMPOSED
-        assert job.imposed_file
 
     def test_preflight_uses_product_cutter_profile_trim(self):
         from django.core.files.base import ContentFile
@@ -520,28 +432,6 @@ class TestProductJobViews:
         job.refresh_from_db()
         assert job.paper_stock_id == stock.pk
 
-    def test_apply_template_converts_product_job_to_legacy(
-        self, client, user, monkeypatch
-    ):
-        monkeypatch.setattr(
-            "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
-        )
-        job, product, profile, stock = self._make_product_job(user)
-        tmpl = _make_template(
-            name="Convert Target", sheet_w=936, sheet_h=1368, columns=1, rows=1
-        )
-        client.force_login(user)
-        response = client.post(
-            reverse("jobs:apply_template", kwargs={"pk": job.pk}),
-            {"template_id": str(tmpl.pk)},
-        )
-        assert response.status_code == 302
-        job.refresh_from_db()
-        assert job.imposition_template_id == tmpl.pk
-        assert job.uses_product_option is False
-        assert job.product_option_label == ""
-        assert job.job_spec["template_id"] == tmpl.pk
-
 
 # ---------------------------------------------------------------------------
 # Resend / send resolution
@@ -611,69 +501,3 @@ class TestProductJobResend:
         job.refresh_from_db()
         assert job.status == PrintJob.Status.SENT
         assert job.job_spec["geometry"]["cut_width"] == 432.0
-
-
-# ---------------------------------------------------------------------------
-# Backfill helper
-# ---------------------------------------------------------------------------
-
-
-class TestProductBackfill:
-    def test_backfill_fills_legacy_job_references(self):
-        from apps.jobs.product_backfill import backfill_job_product_fields
-
-        product, profile, stock = _make_product_with_option(
-            "Backfill Product", final_w=432, final_h=648
-        )
-        tmpl = ImpositionTemplate.objects.create(
-            name="Backfill Template", cutter_profile=profile
-        )
-        job = PrintJob.objects.create(name="old.pdf", imposition_template=tmpl)
-        changed = backfill_job_product_fields(job)
-        job.refresh_from_db()
-        assert set(changed) >= {"cutter_profile", "product"}
-        assert job.cutter_profile_id == profile.pk
-        assert job.product_id == product.pk
-        assert job.uses_product_option is False
-        # Idempotent: a second run changes nothing.
-        assert backfill_job_product_fields(job) == []
-
-    def test_backfill_never_touches_product_option_jobs(self):
-        from apps.jobs.product_backfill import backfill_job_product_fields
-
-        product, profile, stock = _make_product_with_option(
-            "Untouched Product", final_w=432, final_h=648
-        )
-        job = PrintJob.objects.create(
-            name="new.pdf",
-            product=product,
-            cutter_profile=profile,
-            paper_stock=stock,
-            uses_product_option=True,
-        )
-        assert backfill_job_product_fields(job) == []
-
-    def test_backfill_all_jobs_counts(self):
-        from apps.jobs.product_backfill import backfill_all_jobs
-
-        product, profile, stock = _make_product_with_option(
-            "Counted Product", final_w=432, final_h=648
-        )
-        tmpl = ImpositionTemplate.objects.create(
-            name="Counted Template", cutter_profile=profile
-        )
-        PrintJob.objects.create(name="old1.pdf", imposition_template=tmpl)
-        PrintJob.objects.create(name="old2.pdf", imposition_template=tmpl)
-        result = backfill_all_jobs(PrintJob)
-        assert result["jobs"] >= 2
-        assert result["updated"] >= 2
-        assert result["fields"].get("cutter_profile", 0) >= 2
-
-    def test_backfill_skips_jobs_without_template(self):
-        from apps.jobs.product_backfill import backfill_job_product_fields
-
-        job = PrintJob.objects.create(name="naked.pdf")
-        assert backfill_job_product_fields(job) == []
-        job.refresh_from_db()
-        assert job.product_id is None
-        assert job.cutter_profile_id is None
