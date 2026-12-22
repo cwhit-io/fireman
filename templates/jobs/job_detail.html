@@ -201,11 +201,7 @@
             <div>
               <p class="font-semibold text-sm mb-1">Paper Size</p>
               <p class="font-bold text-lg">
-                {% if job.imposition_template and job.imposition_template.sheet_size %}
-                  {{ job.imposition_template.sheet_size.label }}
-                {% elif job.imposition_template and job.imposition_template.sheet_width %}
-                  {{ job.imposition_template.sheet_size_label }}
-                {% else %}—{% endif %}
+                {% if job.imposition_template %}{{ job.imposition_template.sheet_size_label }}{% else %}—{% endif %}
               </p>
             </div>
           </div>
@@ -290,7 +286,7 @@
   {# ── PDF Preview ── #}
   {% if job.imposed_file %}
   <div class="card card-bordered shadow mb-6 overflow-hidden"
-       x-data="pdfPreview('{% url 'jobs:preview' job.pk %}?v={{ job.updated_at|date:'U' }}-{{ job.updated_at|date:'u' }}', {% if job.imposition_template and job.imposition_template.cut_width and job.imposition_template.cut_height %}{ cut_w_pt: {{ job.imposition_template.cut_width }}, cut_h_pt: {{ job.imposition_template.cut_height }}, bleed_pt: {{ job.imposition_template.bleed }}, columns: {{ job.imposition_template.columns }}, rows: {{ job.imposition_template.rows }} }{% else %}null{% endif %})"
+       x-data="pdfPreview('{% url 'jobs:preview' job.pk %}?v={{ job.updated_at|date:'U' }}-{{ job.updated_at|date:'u' }}', {% if preview_grid %}{ cut_w_pt: {{ preview_grid.cut_w_pt }}, cut_h_pt: {{ preview_grid.cut_h_pt }}, bleed_pt: {{ preview_grid.bleed_pt }}, columns: {{ preview_grid.columns }}, rows: {{ preview_grid.rows }} }{% else %}null{% endif %})"
        @preview-next.window="nextPage()"
        @preview-prev.window="prevPage()">
 
@@ -355,11 +351,7 @@
           <tr><th>Job ID</th><td class="font-mono text-sm">{{ job.pk }}</td></tr>
           <tr><th>Created</th><td>{{ job.created_at|date:"M j, Y H:i" }}</td></tr>
           <tr><th>Paper Size</th><td class="font-semibold">
-            {% if job.imposition_template and job.imposition_template.sheet_size %}
-              {{ job.imposition_template.sheet_size.label }}
-            {% elif job.imposition_template and job.imposition_template.sheet_width %}
-              {{ job.imposition_template.sheet_size_label }}
-            {% else %}—{% endif %}
+            {% if job.imposition_template %}{{ job.imposition_template.sheet_size_label }}{% else %}—{% endif %}
           </td></tr>
           <tr><th>Imposition</th><td>
             {% if job.pages_are_unique %}N-up (unique pages){% else %}Step-and-repeat{% endif %}
@@ -461,7 +453,7 @@
       </form>
       {% else %}
       <p class="text-sm text-base-content/60">
-        No templates available. <a href="{% url 'impose:create' %}" class="link">Create a template</a>.
+        No templates available. <a href="{% url 'admin:impose_impositiontemplate_add' %}" class="link">Create a template</a>.
       </p>
       {% endif %}
     </div>

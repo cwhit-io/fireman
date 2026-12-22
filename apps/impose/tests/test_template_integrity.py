@@ -4,6 +4,7 @@ from decimal import Decimal
 
 import pytest
 from django.apps import apps as django_apps
+from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 
@@ -104,7 +105,10 @@ def test_template_import_is_tolerant_of_missing_and_unknown_links():
 
     action, warning = import_template_entry(data, overwrite=False)
 
-    assert (action, warning) == ("created", None)
+    assert action == "created"
+    assert warning is not None
+    assert "Missing Cut Size" in warning
+    assert "Missing Preset" in warning
     template = ImpositionTemplate.objects.get(name="Legacy Template")
     assert template.cut_size_id is None
     assert template.sheet_size_id is None
@@ -326,6 +330,7 @@ def test_printsize_update_propagates_to_template_scalars():
         columns=1,
         rows=1,
     )
+    before = template.updated_at
     sheet.width = Decimal("744.000")
     sheet.height = Decimal("768.000")
     sheet.save()
@@ -333,6 +338,64 @@ def test_printsize_update_propagates_to_template_scalars():
     template.refresh_from_db()
     assert template.sheet_width == Decimal("744.000")
     assert template.sheet_height == Decimal("768.000")
+    assert template.updated_at > before
+
+
+def test_printsize_shrink_that_invalidates_template_is_refused():
+    cut = PrintSize.objects.create(
+        name="Shrink Cut",
+        width=Decimal("396.000"),
+        height=Decimal("612.000"),
+        size_type=PrintSize.SizeType.CUT,
+    )
+    sheet = PrintSize.objects.create(
+        name="Shrink Sheet",
+        width=Decimal("936.000"),
+        height=Decimal("1368.000"),
+        size_type=PrintSize.SizeType.SHEET,
+    )
+    template = ImpositionTemplate.objects.create(
+        name="Shrink Template",
+        cut_size=cut,
+        sheet_size=sheet,
+        columns=2,
+        rows=2,
+    )
+    sheet.width = Decimal("500.000")
+    with pytest.raises(ValidationError) as excinfo:
+        sheet.save()
+    assert "Shrink Sheet" in str(excinfo.value)
+    assert "Shrink Template" in str(excinfo.value)
+
+    sheet.refresh_from_db()
+    template.refresh_from_db()
+    assert sheet.width == Decimal("936.000")
+    assert template.sheet_width == Decimal("936.000")
+    template.full_clean()
+
+
+def test_printsize_valid_resize_syncs_multiple_templates_via_save():
+    sheet = PrintSize.objects.create(
+        name="Multi Sheet",
+        width=Decimal("936.000"),
+        height=Decimal("1368.000"),
+        size_type=PrintSize.SizeType.SHEET,
+    )
+    first = ImpositionTemplate.objects.create(
+        name="Multi First", sheet_size=sheet, columns=2, rows=2
+    )
+    second = ImpositionTemplate.objects.create(
+        name="Multi Second", sheet_size=sheet, columns=1, rows=1
+    )
+    before = {t.pk: t.updated_at for t in (first, second)}
+    sheet.width = Decimal("1008.000")
+    sheet.height = Decimal("1440.000")
+    sheet.save()
+    for template in (first, second):
+        template.refresh_from_db()
+        assert template.sheet_width == Decimal("1008.000")
+        assert template.sheet_height == Decimal("1440.000")
+        assert template.updated_at > before[template.pk]
 
 
 def test_effective_margins_read_fk_geometry_over_stale_scalars():
@@ -499,3 +562,187 @@ def test_migration_skips_ambiguous_dimension_matches():
 def test_legacy_template_routes_still_redirect(client, url_name, args):
     response = client.get(reverse(url_name, args=args))
     assert response.status_code == 302
+
+
+def test_template_import_coerces_numeric_string_columns_and_rows():
+    data = {
+        "name": "String Counts",
+        "sheet_width": 10.0,
+        "sheet_height": 10.0,
+        "cut_width": 2.0,
+        "cut_height": 2.0,
+        "columns": "2",
+        "rows": " 3 ",
+    }
+
+    action, warning = import_template_entry(data, overwrite=False)
+
+    assert action == "created"
+    assert warning is None
+    template = ImpositionTemplate.objects.get(name="String Counts")
+    assert template.columns == 2
+    assert template.rows == 3
+
+
+@pytest.mark.parametrize(
+    "columns,rows",
+    [("abc", 1), (1, "abc"), ("2.5", 1), (True, 1), ([], 1)],
+)
+def test_template_import_rejects_non_integer_counts(columns, rows):
+    data = {
+        "name": "Bad Counts",
+        "sheet_width": 10.0,
+        "sheet_height": 10.0,
+        "columns": columns,
+        "rows": rows,
+    }
+
+    action, warning = import_template_entry(data, overwrite=False)
+
+    assert action == "error"
+    assert warning is not None
+    assert "Bad Counts" in warning
+    assert not ImpositionTemplate.objects.filter(name="Bad Counts").exists()
+
+
+def test_admin_changelist_import_skips_bad_entry_and_keeps_going(
+    client, django_user_model
+):
+    upload = SimpleUploadedFile(
+        "templates.json",
+        json.dumps(
+            {
+                "version": 1,
+                "templates": [
+                    {
+                        "name": "Bad Columns",
+                        "sheet_width": 10.0,
+                        "sheet_height": 10.0,
+                        "columns": "abc",
+                        "rows": 1,
+                    },
+                    {
+                        "name": "Good After Bad",
+                        "sheet_width": 10.0,
+                        "sheet_height": 10.0,
+                        "cut_width": 2.0,
+                        "cut_height": 2.0,
+                        "columns": "2",
+                        "rows": 2,
+                    },
+                ],
+            }
+        ).encode(),
+        content_type="application/json",
+    )
+    staff = django_user_model.objects.create_superuser(
+        "template-admin-bad", "template-admin-bad@example.com", "pw-test-123"
+    )
+    client.force_login(staff)
+
+    response = client.post(
+        reverse("admin:impose_impositiontemplate_changelist"),
+        {"import_json": "1", "import_file": upload},
+        follow=True,
+    )
+
+    assert response.status_code == 200
+    assert not ImpositionTemplate.objects.filter(name="Bad Columns").exists()
+    good = ImpositionTemplate.objects.get(name="Good After Bad")
+    assert good.columns == 2
+    assert good.rows == 2
+
+
+def test_admin_changelist_import_catches_unexpected_entry_exception(
+    client, django_user_model, monkeypatch
+):
+    original = impose_admin.import_template_entry
+    calls = {"count": 0}
+
+    def flaky(entry, overwrite):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise RuntimeError("unexpected boom")
+        return original(entry, overwrite)
+
+    monkeypatch.setattr(impose_admin, "import_template_entry", flaky)
+    upload = SimpleUploadedFile(
+        "templates.json",
+        json.dumps(
+            {
+                "templates": [
+                    {"name": "Explodes"},
+                    {
+                        "name": "Survives",
+                        "sheet_width": 10.0,
+                        "sheet_height": 10.0,
+                        "columns": 1,
+                        "rows": 1,
+                    },
+                ]
+            }
+        ).encode(),
+        content_type="application/json",
+    )
+    staff = django_user_model.objects.create_superuser(
+        "template-admin-boom", "template-admin-boom@example.com", "pw-test-123"
+    )
+    client.force_login(staff)
+
+    response = client.post(
+        reverse("admin:impose_impositiontemplate_changelist"),
+        {"import_json": "1", "import_file": upload},
+        follow=True,
+    )
+
+    assert response.status_code == 200
+    assert not ImpositionTemplate.objects.filter(name="Explodes").exists()
+    assert ImpositionTemplate.objects.filter(name="Survives").exists()
+
+
+def test_template_import_overwrite_preserves_unresolved_links_and_warns():
+    template, category, cut, sheet, preset, cutter = _linked_template()
+    data = {
+        "name": template.name,
+        "notes": "Overwrite with missing refs",
+        "cut_size": cut.name,
+        "sheet_size": sheet.name,
+        "routing_preset": "Missing Preset",
+        "cutter_program": "Missing Cutter",
+        "columns": 2,
+        "rows": 2,
+    }
+
+    action, warning = import_template_entry(data, overwrite=True)
+
+    assert action == "updated"
+    assert warning is not None
+    assert "Missing Preset" in warning
+    assert "Missing Cutter" in warning
+    assert "preserved" in warning
+    template.refresh_from_db()
+    assert template.notes == "Overwrite with missing refs"
+    assert template.routing_preset_id == preset.pk
+    assert template.cutter_program_id == cutter.pk
+    assert template.cut_size_id == cut.pk
+    assert template.sheet_size_id == sheet.pk
+    assert template.product_category_id == category.pk
+
+
+def test_template_import_overwrite_warns_on_unresolved_reference_without_existing():
+    template, category, cut, sheet, preset, cutter = _linked_template()
+    data = {
+        "name": template.name,
+        "product_category": "No Such Category",
+        "columns": 2,
+        "rows": 2,
+    }
+
+    action, warning = import_template_entry(data, overwrite=True)
+
+    assert action == "updated"
+    assert warning is not None
+    assert "No Such Category" in warning
+    assert "preserved" in warning
+    template.refresh_from_db()
+    assert template.product_category_id == category.pk

@@ -14,9 +14,7 @@
       <span class="size-name block font-semibold leading-snug break-words">
         {% if tmpl.notes %}{{ tmpl.notes }}{% elif tmpl.cut_size %}{{ tmpl.cut_size.name }}{% else %}{{ tmpl.name }}{% endif %}
       </span>
-      {% if tmpl.cut_size %}
-        <span class="block text-sm text-base-content/60 tabular-nums">{{ tmpl.cut_size.label }}</span>
-      {% elif tmpl.cut_width and tmpl.cut_height %}
+      {% if tmpl.effective_cut_dims %}
         <span class="block text-sm text-base-content/60 tabular-nums">{{ tmpl.cut_size_label }}</span>
       {% endif %}
     </span>

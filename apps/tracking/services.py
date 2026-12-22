@@ -178,9 +178,89 @@ def _entry_timestamp(entry: dict) -> datetime | None:
     return _parse_fiery_dt(value)
 
 
+# Fields needed to build a PrintLog. Requesting only these via `key[]` keeps
+# the queue listing small (live rows otherwise carry 256 fields / ~15 KB each).
+_TRACKING_JOB_FIELDS = (
+    "id",
+    "title",
+    "state",
+    "status",
+    "username",
+    "userName",
+    "timestamp done printing",
+    "timestamp joblog",
+    "creation time",
+    "jobCompleteTime",
+    "jobSubmitTime",
+    "copies printed",
+    "copiesPrinted",
+    "num copies",
+    "copies",
+    "num color pages",
+    "colorPages",
+    "num bw pages",
+    "bwPages",
+    "total color pages printed",
+    "total bw pages printed",
+    "total pages printed",
+    "colorMode",
+    "EFColorMode",
+    "EFDuplex",
+    "duplex printed",
+    "isDuplex",
+    "media size",
+    "mediaSize",
+    "media type",
+    "mediaType",
+    "InputSlot",
+    "input slot",
+    "printed tray",
+)
+
+
+def _skip_reason(entry: dict) -> str | None:
+    """Return why a Fiery row must not be accounted as printed, or None.
+
+    The queue listing includes canceled/errored rows with ``status=done
+    printing``. Only ``state=completed`` rows with actual printed copy/page
+    counters are importable; freeform masters and other states are skipped.
+    """
+    fiery_id = str(entry.get("id") or "")
+    state = str(entry.get("state") or "").strip().lower()
+    if state and state != "completed":
+        return f"Job {fiery_id!r} state is {state!r}, not completed"
+
+    copies_printed = _as_int(_first_value(entry, "copies printed", "copiesPrinted"))
+    if copies_printed is not None and copies_printed <= 0:
+        return f"No copies printed for job {fiery_id!r}"
+
+    total_color = _as_int(_first_value(entry, "total color pages printed"))
+    total_bw = _as_int(_first_value(entry, "total bw pages printed"))
+    total_pages = _as_int(_first_value(entry, "total pages printed"))
+    totals = [
+        value for value in (total_color, total_bw, total_pages) if value is not None
+    ]
+    if totals:
+        if max(totals) <= 0:
+            return f"No pages printed for job {fiery_id!r}"
+    else:
+        color_pages = _as_int(_first_value(entry, "num color pages", "colorPages"))
+        bw_pages = _as_int(_first_value(entry, "num bw pages", "bwPages"))
+        if max(color_pages or 0, bw_pages or 0) <= 0:
+            return f"No pages printed for job {fiery_id!r}"
+
+    num_copies = _as_int(_first_value(entry, "num copies", "copies"))
+    if copies_printed is None and num_copies is not None and num_copies <= 0:
+        return f"No copies printed for job {fiery_id!r}"
+    return None
+
+
 def _build_print_log(entry: dict, rate: CostRate | None) -> tuple[PrintLog | None, str]:
     """Build an unsaved PrintLog from a raw Fiery job dict, or return (None, reason)."""
     fiery_id = str(entry.get("id") or "")
+    skip_reason = _skip_reason(entry)
+    if skip_reason:
+        return (None, skip_reason)
     printed_at = _entry_timestamp(entry)
     if printed_at is None:
         return (None, f"No timestamp for job {fiery_id!r}")
@@ -189,10 +269,14 @@ def _build_print_log(entry: dict, rate: CostRate | None) -> tuple[PrintLog | Non
         str(_first_value(entry, "username", "userName") or "unknown").strip()
         or "unknown"
     )
-    copies = max(
-        _as_int(_first_value(entry, "num copies", "copies printed", "copies")) or 1,
-        1,
+    # `copies printed` is the actual output count; `num copies` is only the
+    # requested count and overstates partial/canceled jobs.
+    copies = _as_int(
+        _first_value(entry, "copies printed", "copiesPrinted", "num copies", "copies")
     )
+    if copies is None:
+        copies = 1
+    copies = max(copies, 1)
     color_pages = _as_int(_first_value(entry, "num color pages", "colorPages"))
     bw_pages = _as_int(_first_value(entry, "num bw pages", "bwPages"))
     if color_pages is None:
@@ -260,6 +344,10 @@ def _import_job(entry: dict, rate: CostRate | None) -> tuple[str, str]:
     if fiery_id and PrintLog.objects.filter(fiery_job_id=fiery_id).exists():
         return ("skipped", "already imported")
 
+    skip_reason = _skip_reason(entry)
+    if skip_reason:
+        return ("skipped", skip_reason)
+
     log, reason = _build_print_log(entry, rate)
     if log is None:
         return ("error", reason)
@@ -270,34 +358,34 @@ def _import_job(entry: dict, rate: CostRate | None) -> tuple[str, str]:
 
 def sync_fiery_logs(limit: int = 500) -> dict:
     """
-    Pull the latest *limit* completed jobs from the Fiery and import new ones.
+    Pull completed jobs from the Fiery and import new ones.
+
+    Already-imported and non-importable rows are filtered out *before* the
+    per-run *limit* is applied, so older unseen jobs cannot be starved by an
+    ever-growing window of newer rows. Only fields needed for accounting are
+    requested from the Fiery.
     Returns a summary dict: {"created": N, "skipped": N, "errors": N}.
     """
-
     rate = CostRate.objects.filter(active=True).order_by("-updated_at").first()
     summary = {"created": 0, "skipped": 0, "errors": 0}
 
+    params = {"status": "done printing", "key[]": list(_TRACKING_JOB_FIELDS)}
     try:
-        jobs = get_pooled_fiery_client().list_jobs(params={"status": "done printing"})
+        jobs = get_pooled_fiery_client().list_jobs(params=params)
         if not isinstance(jobs, list):
             return {"error": "Unexpected Fiery jobs response"}
     except FieryApiError:
         return {"error": "Could not fetch Fiery jobs"}
 
-    if limit and len(jobs) > limit:
-        oldest = datetime.min.replace(tzinfo=UTC)
-
-        def _sort_key(entry):
-            if not isinstance(entry, dict):
-                return oldest
-            return _entry_timestamp(entry) or oldest
-
-        jobs = sorted(jobs, key=_sort_key, reverse=True)[:limit]
+    valid_entries: list[dict] = []
+    for entry in jobs:
+        if not isinstance(entry, dict):
+            summary["errors"] += 1
+            continue
+        valid_entries.append(entry)
 
     candidate_ids = {
-        str(entry.get("id") or "")
-        for entry in jobs
-        if isinstance(entry, dict) and entry.get("id")
+        str(entry.get("id") or "") for entry in valid_entries if entry.get("id")
     }
     seen_ids: set[str] = (
         set(
@@ -309,15 +397,24 @@ def sync_fiery_logs(limit: int = 500) -> dict:
         else set()
     )
 
+    oldest = datetime.min.replace(tzinfo=UTC)
+    ordered_entries = sorted(
+        valid_entries,
+        key=lambda entry: _entry_timestamp(entry) or oldest,
+        reverse=True,
+    )
+
     to_create: list[PrintLog] = []
-    for entry in jobs:
-        if not isinstance(entry, dict):
-            summary["errors"] += 1
-            continue
+    for entry in ordered_entries:
         fiery_id = str(entry.get("id") or "")
         if fiery_id and fiery_id in seen_ids:
             summary["skipped"] += 1
             continue
+        if _skip_reason(entry):
+            summary["skipped"] += 1
+            continue
+        if limit and len(to_create) >= limit:
+            break
         log, _ = _build_print_log(entry, rate)
         if log is None:
             summary["errors"] += 1
