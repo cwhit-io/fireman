@@ -70,15 +70,9 @@
               <div class="min-w-0 flex-1">
                 <a href="{% url 'jobs:detail' job.pk %}" class="link link-hover text-base font-semibold block truncate">{{ job.name|default:job.pk }}</a>
                 <p class="text-xs text-base-content/60 mt-0.5 whitespace-nowrap">{{ job.page_count|default:"—" }} pgs · {{ job.page_size_label }}</p>
-                {% if job.imposition_template or job.has_cutter %}
+                {% if job.has_imposition_source or job.has_cutter %}
                 <p class="text-xs text-base-content/70 mt-1 whitespace-nowrap">
-                  {% if job.cutter_duplo_code and job.imposition_template %}
-                  #{{ job.cutter_duplo_code }}  |  {{ job.imposition_template.name }}
-                  {% elif job.imposition_template %}
-                  {{ job.imposition_template.name }}
-                  {% else %}
-                  #{{ job.cutter_duplo_code }}
-                  {% endif %}
+                  {% include "jobs/_job_source.html" %}
                 </p>
                 {% endif %}
                 <p class="text-xs text-base-content/40 mt-1 leading-4">
@@ -118,7 +112,7 @@
             <tr>
               <th class="w-16"></th>
               <th class="text-left text-xs font-medium text-base-content/60 uppercase">Name</th>
-              <th class="text-left text-xs font-medium text-base-content/60 uppercase">Template</th>
+              <th class="text-left text-xs font-medium text-base-content/60 uppercase">Product / Template</th>
               <th class="text-left text-xs font-medium text-base-content/60 uppercase">Created</th>
               <th class="text-left text-xs font-medium text-base-content/60 uppercase">Status</th>
               <th class="text-left text-xs font-medium text-base-content/60 uppercase"></th>
@@ -135,15 +129,7 @@
                 <div class="text-xs text-base-content/60 mt-0.5 whitespace-nowrap">{{ job.page_count|default:"—" }} pgs · {{ job.page_size_label }}</div>
               </td>
               <td class="px-3 py-4 text-sm whitespace-nowrap">
-                {% if job.cutter_duplo_code and job.imposition_template %}
-                #{{ job.cutter_duplo_code }}  |  {{ job.imposition_template.name }}
-                {% elif job.imposition_template %}
-                {{ job.imposition_template.name }}
-                {% elif job.cutter_duplo_code %}
-                #{{ job.cutter_duplo_code }}
-                {% else %}
-                <span class="text-base-content/40 text-xs">—</span>
-                {% endif %}
+                {% include "jobs/_job_source.html" %}
               </td>
               <td class="px-3 py-4 text-sm text-base-content/60 whitespace-nowrap leading-tight">
               <div>{{ job.created_at|date:"M j, Y" }}</div>
@@ -195,15 +181,9 @@
           <div class="min-w-0 flex-1">
             <a href="{% url 'jobs:detail' job.pk %}" class="link link-hover text-base font-semibold block truncate">{{ job.name|default:job.pk }}</a>
             <p class="text-xs text-base-content/60 mt-0.5 whitespace-nowrap">{{ job.page_count|default:"—" }} pgs · {{ job.page_size_label }}</p>
-            {% if job.imposition_template or job.has_cutter %}
+            {% if job.has_imposition_source or job.has_cutter %}
             <p class="text-xs text-base-content/70 mt-1 whitespace-nowrap">
-              {% if job.cutter_duplo_code and job.imposition_template %}
-              #{{ job.cutter_duplo_code }}  |  {{ job.imposition_template.name }}
-              {% elif job.imposition_template %}
-              {{ job.imposition_template.name }}
-              {% else %}
-              #{{ job.cutter_duplo_code }}
-              {% endif %}
+              {% include "jobs/_job_source.html" %}
             </p>
             {% endif %}
             <p class="text-xs text-base-content/40 mt-1 leading-4">
@@ -247,7 +227,7 @@
         <tr>
           <th class="w-16"></th>
           <th class="text-left text-xs font-medium text-base-content/60 uppercase">Name</th>
-          <th class="text-left text-xs font-medium text-base-content/60 uppercase">Template</th>
+          <th class="text-left text-xs font-medium text-base-content/60 uppercase">Product / Template</th>
           <th class="text-left text-xs font-medium text-base-content/60 uppercase">Created</th>
           <th class="text-left text-xs font-medium text-base-content/60 uppercase">Status</th>
           <th class="text-left text-xs font-medium text-base-content/60 uppercase"></th>
@@ -264,15 +244,7 @@
             <div class="text-xs text-base-content/60 mt-0.5 whitespace-nowrap">{{ job.page_count|default:"—" }} pgs · {{ job.page_size_label }}</div>
           </td>
           <td class="px-3 py-4 text-sm whitespace-nowrap">
-            {% if job.cutter_duplo_code and job.imposition_template %}
-            #{{ job.cutter_duplo_code }}  |  {{ job.imposition_template.name }}
-            {% elif job.imposition_template %}
-            {{ job.imposition_template.name }}
-            {% elif job.cutter_duplo_code %}
-            #{{ job.cutter_duplo_code }}
-            {% else %}
-            <span class="text-base-content/40 text-xs">—</span>
-            {% endif %}
+            {% include "jobs/_job_source.html" %}
           </td>
           <td class="px-3 py-4 text-sm text-base-content/60 whitespace-nowrap leading-tight">
               <div>{{ job.created_at|date:"M j, Y" }}</div>

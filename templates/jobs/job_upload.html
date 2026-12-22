@@ -277,36 +277,65 @@
         </div>
 
         <div class="mt-5">
-          <p class="text-sm font-medium text-base-content mb-2">Size <span class="text-error">*</span></p>
-          <div id="upload-sizes" class="size-rows">
-            {% include "jobs/_upload_size_cards.html" %}
+          <p class="text-sm font-medium text-base-content mb-2">Product <span class="text-error">*</span></p>
+          <div id="upload-products" class="size-rows">
+            {% for item in product_items %}
+            <label class="size-row"
+                   data-category="{{ item.product.category_id|default:'' }}"
+                   x-show="categoryId === '' || categoryId === '{{ item.product.category_id|default:'' }}'">
+              <input type="radio" name="product_id" value="{{ item.product.pk }}" required
+                     class="sr-only"
+                     x-model="productId"
+                     :disabled="categoryId !== '' && categoryId !== '{{ item.product.category_id|default:'' }}'"
+                     {% if selected_product == item.product.pk|stringformat:'s' %}checked{% endif %}>
+              <span class="tpl-shape" aria-hidden="true" title="Shape at actual proportions">
+                <i style="width: {{ item.product.preview_box.0 }}px; height: {{ item.product.preview_box.1 }}px;"></i>
+              </span>
+              <span class="min-w-0">
+                <span class="size-name block font-semibold leading-snug break-words">{{ item.product.name }}</span>
+                <span class="block text-sm text-base-content/60 tabular-nums">{{ item.product.label }}</span>
+                {% if not item.groups %}
+                <span class="block text-xs text-warning">No options available yet</span>
+                {% endif %}
+              </span>
+            </label>
+            {% empty %}
+            <p class="px-1 py-4 text-sm text-base-content/60">No products available.</p>
+            {% endfor %}
           </div>
           <p class="mt-2 text-xs text-error" x-show="sizeError" x-cloak x-text="sizeError"></p>
         </div>
 
-        <div class="mt-5" x-show="templateId">
-          <p class="text-sm font-medium text-base-content mb-2">Paper stock</p>
-          <div class="paper-stock-grid" id="paper-stock-options">
-            <label class="paper-stock-option" data-paper-stock-default>
-              <input type="radio" name="paper_stock_id" value="" checked>
-              <span>Template default</span>
-            </label>
-            {% for stock in paper_stocks %}
-            <label class="paper-stock-option"
-                   data-sheet-size-id="{{ stock.sheet_size_id|default:'' }}"
-                   data-sheet-width="{{ stock.sheet_width_pt|default:'' }}"
-                   data-sheet-height="{{ stock.sheet_height_pt|default:'' }}">
-              <input type="radio" name="paper_stock_id" value="{{ stock.pk }}"
-                     data-sheet-size-id="{{ stock.sheet_size_id|default:'' }}"
-                     data-sheet-width="{{ stock.sheet_width_pt|default:'' }}"
-                     data-sheet-height="{{ stock.sheet_height_pt|default:'' }}">
-              <span>{{ stock.name }} ({{ stock.sheet_size_label }})</span>
-            </label>
+        <div class="mt-5" x-show="productId" x-cloak>
+          <p class="text-sm font-medium text-base-content mb-2">Option <span class="text-error">*</span></p>
+          {% for item in product_items %}
+          <div x-show="productId === '{{ item.product.pk }}'" data-options-for="{{ item.product.pk }}">
+            {% for group in item.groups %}
+            <fieldset class="mb-3">
+              <legend class="text-xs font-semibold text-base-content/70 mb-1">
+                {{ group.cutter_profile.name }} — {{ group.crease_label }}, {{ group.sheet_label }} sheet
+              </legend>
+              <div class="paper-stock-grid">
+                {% for option in group.options %}
+                <label class="paper-stock-option" title="{{ option.label }}">
+                  <input type="radio" name="option"
+                         value="{{ option.key }}"
+                         data-product="{{ item.product.pk }}"
+                         {% if item.default_key == option.key %}data-default="1"{% endif %}
+                         {% if selected_option == option.key %}checked{% elif selected_product == item.product.pk|stringformat:'s' and item.default_key == option.key %}checked{% endif %}>
+                  <span>{{ option.paper_stock_name }}</span>
+                </label>
+                {% endfor %}
+              </div>
+            </fieldset>
+            {% empty %}
+            <p class="text-sm text-base-content/60">No options are available for this product yet.</p>
             {% endfor %}
           </div>
+          {% endfor %}
           <p class="mt-1 text-xs text-base-content/60">
-            Only stocks matching the selected cutter's sheet size are available. Leave on
-            template default to use the template/profile stock.
+            Each option pairs a crease/fold layout (cutter profile) with a paper stock
+            on a matching press sheet. The default option is preselected when unambiguous.
           </p>
         </div>
 
@@ -412,57 +441,50 @@ function uploadForm() {
     isImage: false,
     pageSizeLabel: '',
     categoryId: '{{ selected_category|default:""|escapejs }}',
-    templateId: '{{ selected_template|default:""|escapejs }}',
+    productId: '{{ selected_product|default:""|escapejs }}',
     sizeError: '',
 
     init() {
       this.$watch('categoryId', () => {
         this.$nextTick(() => {
-          const selected = this.$root.querySelector('input[name="template_id"]:checked');
+          const selected = this.$root.querySelector('input[name="product_id"]:checked');
           if (selected && selected.disabled) {
             selected.checked = false;
-            this.templateId = '';
+            this.productId = '';
           }
         });
       });
-      this.$watch('templateId', () => this.$nextTick(() => this._syncPaperStocks()));
-      this.$nextTick(() => this._syncPaperStocks());
+      this.$watch('productId', () => this.$nextTick(() => this._syncOptions()));
+      this.$nextTick(() => this._syncOptions());
     },
 
-    _syncPaperStocks() {
-      const wrap = this.$root.querySelector('#paper-stock-options');
-      if (!wrap) return;
-      const tmplRadio = this.$root.querySelector('input[name="template_id"]:checked');
-      const sheetId = tmplRadio ? (tmplRadio.dataset.sheetSizeId || '') : '';
-      const sheetW = tmplRadio ? (tmplRadio.dataset.sheetWidth || '') : '';
-      const sheetH = tmplRadio ? (tmplRadio.dataset.sheetHeight || '') : '';
-      const defaultStock = tmplRadio ? (tmplRadio.dataset.defaultPaperStock || '') : '';
-      const inputs = Array.from(wrap.querySelectorAll('input[name="paper_stock_id"]'));
-      let defaultInput = null;
-      inputs.forEach((input) => {
-        if (!input.value) {
-          input.disabled = false;
-          input.closest('label').hidden = false;
-          return;
-        }
-        const match = Boolean(sheetId && input.dataset.sheetSizeId === sheetId) ||
-          Boolean(sheetW && sheetH && input.dataset.sheetWidth === sheetW && input.dataset.sheetHeight === sheetH);
-        input.disabled = !match;
-        input.closest('label').hidden = !match;
-        if (match && input.value === defaultStock) defaultInput = input;
+    _syncOptions() {
+      const radios = Array.from(this.$root.querySelectorAll('input[name="option"]'));
+      const pid = String(this.productId || '');
+      radios.forEach((radio) => {
+        const mine = radio.dataset.product === pid;
+        radio.disabled = !mine;
+        if (!mine && radio.checked) radio.checked = false;
       });
-      const checked = inputs.find((input) => input.checked && !input.disabled);
-      if (!checked) {
-        const target = defaultInput || inputs.find((input) => !input.value);
+      const mine = radios.filter((radio) => radio.dataset.product === pid);
+      if (mine.length && !mine.some((radio) => radio.checked)) {
+        const target = mine.find((radio) => radio.dataset.default === '1') || mine[0];
         if (target) target.checked = true;
       }
     },
 
     onSubmit(event) {
-      if (!this.templateId) {
+      if (!this.productId) {
         event.preventDefault();
         this.submitting = false;
-        this.sizeError = 'Choose a size.';
+        this.sizeError = 'Choose a product.';
+        return;
+      }
+      const chosen = this.$root.querySelector('input[name="option"]:checked:not(:disabled)');
+      if (!chosen) {
+        event.preventDefault();
+        this.submitting = false;
+        this.sizeError = 'Choose an option.';
         return;
       }
       this.submitting = true;
@@ -581,7 +603,7 @@ function uploadForm() {
         this.hasPreview = false;
         this.showMultiPageOptions = true;
         this.pageCountLabel = '';
-        this.previewError = 'Preview unavailable for this file. You can still choose a size and submit.';
+        this.previewError = 'Preview unavailable for this file. You can still choose a product and option and submit.';
       }
     },
 
@@ -638,7 +660,7 @@ function uploadForm() {
         if (token !== _token) return;
         if (e && (e.name === 'RenderingCancelledException' || /cancel/i.test(e.message || ''))) return;
         this.hasPreview = false;
-        this.previewError = 'Preview unavailable for this file. You can still choose a size and submit.';
+        this.previewError = 'Preview unavailable for this file. You can still choose a product and option and submit.';
       } finally {
         if (task && _renderTask === task) _renderTask = null;
       }

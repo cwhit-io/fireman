@@ -48,6 +48,8 @@ def process_job_task(job_id: str) -> None:
             "imposition_template__printer_profile__paper_stock",
             "printer_profile",
             "paper_stock",
+            "product",
+            "cutter_profile",
         ).get(pk=job_id)
     except PrintJob.DoesNotExist:
         return
@@ -57,7 +59,7 @@ def process_job_task(job_id: str) -> None:
     job.save(update_fields=["status", "error_message"])
 
     # Run preflight inside the task when not already run (e.g. async upload / API).
-    if not job.preflight_status and job.imposition_template_id:
+    if not job.preflight_status and job.has_imposition_source:
         try:
             run_preflight_for_job(job)
         except Exception:
@@ -69,7 +71,7 @@ def process_job_task(job_id: str) -> None:
         return
 
     # ── Imposition (runs before thumbnail so preview is ready immediately) ─
-    if job.imposition_template_id:
+    if job.has_imposition_source:
         try:
             impose_job_to_storage(job)
             job.status = PrintJob.Status.IMPOSED
@@ -87,9 +89,9 @@ def process_job_task(job_id: str) -> None:
     except Exception:
         logger.exception("Thumbnail generation failed for job %s", job.pk)
 
-    # Without an imposition template, return to PENDING instead of staying
+    # Without an imposition source, return to PENDING instead of staying
     # stuck in PROCESSING (which would otherwise poll forever in the UI).
-    if not job.imposition_template_id:
+    if not job.has_imposition_source:
         job.status = PrintJob.Status.PENDING
         job.save(update_fields=["status", "updated_at"])
 
