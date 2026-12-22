@@ -1,14 +1,23 @@
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied
 from django.db.models import Count
-from django.http import HttpResponseRedirect, JsonResponse
-from django.shortcuts import get_object_or_404
+from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
+from django.shortcuts import get_object_or_404, render
 from django.urls import path, reverse
 from django.utils.html import format_html_join
 
 from apps.impose.forms import points_to_inches_text
 from apps.impose.models import ImpositionTemplate, Size
 
+from .duplo import (
+    DuploFormatError,
+    apply_duplo_job_to_profile,
+    duplo_filename,
+    duplo_job_to_profile_fields,
+    parse_duplo_file,
+    write_duplo_file,
+)
+from .duplo_geometry import DuploGeometryError
 from .forms import INCH_FIELDS, CutterProfileAdminForm
 from .models import CutterProfile
 from .preview import build_cutter_preview_payload, preview_payload_from_cutter_form
@@ -60,6 +69,11 @@ def duplicate_profile_selected(modeladmin, request, queryset):
     return HttpResponseRedirect(f"{add_url}?duplicate={source.pk}")
 
 
+@admin.action(description="Import a .Jm646 job file")
+def import_jm646_action(modeladmin, request, queryset):
+    return HttpResponseRedirect(reverse("admin:cutter_cutterprofile_import_jm646"))
+
+
 @admin.register(CutterProfile)
 class CutterProfileAdmin(admin.ModelAdmin):
     form = CutterProfileAdminForm
@@ -78,7 +92,7 @@ class CutterProfileAdmin(admin.ModelAdmin):
     search_fields = ["name", "duplo_code", "notes"]
     list_select_related = ["sheet_size", "cut_size"]
     ordering = ["name"]
-    actions = [duplicate_profile_selected]
+    actions = [duplicate_profile_selected, import_jm646_action]
     readonly_fields = ["paired_templates", "created_at", "updated_at"]
     fieldsets = [
         (
@@ -204,6 +218,21 @@ class CutterProfileAdmin(admin.ModelAdmin):
                 name="cutter_cutterprofile_layout_preview",
             ),
             path(
+                "import-jm646/",
+                self.admin_site.admin_view(self.import_jm646_view),
+                name="cutter_cutterprofile_import_jm646",
+            ),
+            path(
+                "<int:pk>/export-jm646/",
+                self.admin_site.admin_view(self.export_jm646_view),
+                name="cutter_cutterprofile_export_jm646",
+            ),
+            path(
+                "<int:pk>/import-jm646/",
+                self.admin_site.admin_view(self.import_jm646_view),
+                name="cutter_cutterprofile_import_jm646_profile",
+            ),
+            path(
                 "<int:pk>/duplicate/",
                 self.admin_site.admin_view(self.duplicate_view),
                 name="cutter_cutterprofile_duplicate",
@@ -225,6 +254,119 @@ class CutterProfileAdmin(admin.ModelAdmin):
         source = get_object_or_404(CutterProfile, pk=pk)
         add_url = reverse("admin:cutter_cutterprofile_add")
         return HttpResponseRedirect(f"{add_url}?duplicate={source.pk}")
+
+    def export_jm646_view(self, request, pk):
+        """Download a generated .Jm646 file (read-only, never sent to hardware)."""
+        if not self.has_view_permission(request):
+            raise PermissionDenied
+        profile = get_object_or_404(
+            CutterProfile.objects.select_related("sheet_size", "cut_size"), pk=pk
+        )
+        try:
+            payload = write_duplo_file(profile)
+        except DuploGeometryError as exc:
+            self.message_user(
+                request,
+                f"Cannot generate .Jm646 for {profile.name}: {exc}",
+                level=messages.ERROR,
+            )
+            return HttpResponseRedirect(
+                reverse("admin:cutter_cutterprofile_change", args=[profile.pk])
+            )
+        response = HttpResponse(payload, content_type="application/octet-stream")
+        response["Content-Disposition"] = (
+            f'attachment; filename="{duplo_filename(profile)}"'
+        )
+        response["X-Content-Type-Options"] = "nosniff"
+        self.message_user(
+            request,
+            "Generated .Jm646 download only. Open it in PC Controller and "
+            "validate on the DC-646 before relying on it on the press/cutter.",
+            level=messages.WARNING,
+        )
+        return response
+
+    def import_jm646_view(self, request, pk=None):
+        """Parse an existing .Jm646 and create/populate a CutterProfile.
+
+        Read-only parsing: no PC Controller or DC-646 network/serial action.
+        """
+        target = None
+        if pk is not None:
+            target = get_object_or_404(
+                CutterProfile.objects.select_related("sheet_size", "cut_size"), pk=pk
+            )
+            if not self.has_change_permission(request, target):
+                raise PermissionDenied
+        elif not self.has_add_permission(request):
+            raise PermissionDenied
+
+        context = {
+            **self.admin_site.each_context(request),
+            "opts": self.model._meta,
+            "title": (
+                f"Import .Jm646 into {target.name}"
+                if target is not None
+                else "Import .Jm646"
+            ),
+            "target_profile": target,
+            "errors": [],
+            "warnings": [],
+            "parsed": None,
+        }
+
+        if request.method == "POST":
+            upload = request.FILES.get("jm646_file")
+            if upload is None:
+                context["errors"] = ["Choose a .Jm646 file to import."]
+                return render(
+                    request,
+                    "admin/cutter/cutterprofile/import_jm646.html",
+                    context,
+                    status=400,
+                )
+            if upload.size > 1_000_000:
+                context["errors"] = ["File is too large for a .Jm646 single-job file."]
+                return render(
+                    request,
+                    "admin/cutter/cutterprofile/import_jm646.html",
+                    context,
+                    status=400,
+                )
+            try:
+                data = upload.read()
+                job = parse_duplo_file(data)
+                fields = duplo_job_to_profile_fields(job)
+                profile = apply_duplo_job_to_profile(job, profile=target)
+            except (DuploFormatError, DuploGeometryError) as exc:
+                context["errors"] = [str(exc)]
+                return render(
+                    request,
+                    "admin/cutter/cutterprofile/import_jm646.html",
+                    context,
+                    status=400,
+                )
+            context["parsed"] = job.to_dict()
+            context["warnings"] = fields.get("warnings", [])
+            action = "Updated" if target is not None else "Created"
+            self.message_user(
+                request,
+                f"{action} cutter profile '{profile.name}' from {upload.name}. "
+                "Parsed read-only; nothing was sent to the cutter. Validate any "
+                "exported .Jm646 on PC Controller/DC-646 hardware first.",
+                level=messages.SUCCESS,
+            )
+            for warning in context["warnings"]:
+                self.message_user(request, warning, level=messages.WARNING)
+            return HttpResponseRedirect(
+                reverse("admin:cutter_cutterprofile_change", args=[profile.pk])
+            )
+
+        return render(
+            request,
+            "admin/cutter/cutterprofile/import_jm646.html",
+            context,
+        )
 
     def _initial_from_profile(self, source):
         data = {
@@ -355,6 +497,7 @@ class CutterProfileAdmin(admin.ModelAdmin):
                 context["preview_svg"] = payload["svg"]
                 context["preview_metrics"] = payload["metrics"]
                 context["preview_warnings"] = payload["warnings"]
+                context["preview_duplo"] = payload.get("duplo")
         return response
 
     def save_model(self, request, obj, form, change):

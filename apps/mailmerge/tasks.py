@@ -161,7 +161,7 @@ def process_mail_merge_task(job_id: str) -> None:
                             gangup_tmp,
                             pages_are_unique=True,
                             is_double_sided=True,
-                            barcode_value=layout["duplo_code"] or None,
+                            barcode_value=layout.get("barcode_value"),
                             barcode_x=layout["barcode_x"],
                             barcode_y=layout["barcode_y"],
                             barcode_width=layout["barcode_width"],
