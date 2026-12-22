@@ -62,262 +62,30 @@ class Stock:
         return "cover" in self.name.lower()
 
 
-def _sheet(
-    key: str,
-    name: str,
-    size: str,
-    price_per_m: str | None,
-    cmp_item: str = "",
-    *,
-    core: bool = False,
-    tray: str = "",
-    carton: int | None = None,
-    note: str = "",
-    kind: str = "sheet",
-) -> Stock:
-    price = None if price_per_m is None else Decimal(price_per_m)
-    return Stock(
-        key=key,
-        name=name,
-        size=size,
-        kind=kind,
-        price_per_m=price,
-        cmp_item=cmp_item,
-        core=core,
-        tray=tray,
-        carton=carton,
-        note=note,
-    )
-
-
-def _eagle(color: str) -> Stock:
-    slug = color.lower().replace(" ", "-")
-    return _sheet(
-        f"8.5x11-20-eagle-{slug}",
-        f"8.5×11 20# Eagle Premium {color}",
-        "8.5x11",
-        "14.61",
-        note="Eagle Premium colors share this carton price.",
-    )
-
-
-_EAGLE_COLORS = (
-    "Canary",
-    "Gray",
-    "Salmon",
-    "Lavender",
-    "Ivory",
-    "Gold",
-    "Pink",
-    "Blue",
-    "Green",
-)
-
-
-STOCKS: tuple[Stock, ...] = (
-    _sheet(
-        "8.5x11-60-omnilux",
-        "8.5×11 60# White Omnilux Opaque Offset",
-        "8.5x11",
-        "17.98",
-        "1P232905",
-        core=True,
-        tray="2",
-        carton=5000,
-    ),
-    _sheet(
-        "11x17-60-omnilux",
-        "11×17 60# White Omnilux Opaque Offset",
-        "11x17",
-        "35.93",
-        "1P232906",
-        core=True,
-        tray="3",
-        carton=2500,
-    ),
-    _sheet(
-        "8.5x11-80-gloss",
-        "8.5×11 80# Premium Digital Gloss Text",
-        "8.5x11",
-        "28.78",
-        "0C391725",
-        core=True,
-        tray="1",
-        carton=5000,
-        note="Sterling.",
-    ),
-    _sheet(
-        "13x19-80-blazer-text",
-        "13×19 80# Blazer Digital Satin Text",
-        "13x19",
-        "73.27",
-        "0C279623",
-        core=True,
-        tray="5",
-        carton=1000,
-    ),
-    _sheet(
-        "13x19-60-omnilux",
-        "13×19 60# White Omnilux Opaque Offset",
-        "13x19",
-        "47.46",
-        "1P232908",
-        core=True,
-        tray="5",
-        carton=2000,
-        note="Pixelle, 96 bright, 90 GSM.",
-    ),
-    _sheet(
-        "13x19-100-blazer-cover",
-        "13×19 100# Blazer Digital Satin Cover",
-        "13x19",
-        "169.12",
-        "0C279496",
-        core=True,
-        tray="4",
-        carton=500,
-    ),
-    _sheet(
-        "env-a9-24-wove",
-        "A-9 24# White Wove envelope",
-        "envelope",
-        "84.65",
-        "6LEWW875M",
-        core=True,
-        tray="5",
-        carton=2000,
-        kind="envelope",
-    ),
-    _sheet(
-        "env-9-24-wove",
-        "#9 24# White Wove envelope",
-        "envelope",
-        "59.62",
-        "6LEWW475",
-        core=True,
-        tray="5",
-        carton=1000,
-        kind="envelope",
-    ),
-    _sheet(
-        "env-a6-70-lynx",
-        "A-6 70# White Lynx envelope",
-        "envelope",
-        "74.42",
-        "6LWELS650",
-        core=True,
-        tray="5",
-        carton=1000,
-        kind="envelope",
-    ),
-    _sheet(
-        "env-a6-24-wove",
-        "A-6 24# White Wove envelope",
-        "envelope",
-        "59.45",
-        "6LEWW650M",
-        kind="envelope",
-        note="Substitute for the 70# Lynx.",
-    ),
-    _sheet(
-        "env-10-60-lynx",
-        "#10 60# White Lynx envelope",
-        "envelope",
-        "64.31",
-        "6LWELS325",
-        kind="envelope",
-    ),
-    _sheet(
-        "env-10-window",
-        "#10 window envelope",
-        "envelope",
-        None,
-        kind="envelope",
-        note="No #10 window envelope in CMP sales history for 2022–2026.",
-    ),
-    _sheet(
-        "12x18-80-blazer-text",
-        "12×18 80# Blazer Digital Satin Text",
-        "12x18",
-        "62.80",
-        "0C279622",
-    ),
-    _sheet(
-        "13x19-100-blazer-text",
-        "13×19 100# Blazer Digital Satin Text",
-        "13x19",
-        "90.72",
-        "0C279627",
-    ),
-    _sheet(
-        "8.5x11-20-boise",
-        "8.5×11 20# Boise copy paper",
-        "8.5x11",
-        "15.17",
-        "3BECP-11",
-    ),
-    _sheet(
-        "12x18-80-blazer-cover",
-        "12×18 80# Blazer Digital Satin Cover",
-        "12x18",
-        "117.50",
-        "0C279631",
-        carton=500,
-        note="Was tray 3.",
-    ),
-    _sheet(
-        "8.5x11-65-omnilux-cover",
-        "8.5×11 65# White Omnilux Cover",
-        "8.5x11",
-        "37.01",
-        "1P232919",
-    ),
-    *tuple(_eagle(color) for color in _EAGLE_COLORS),
-    _sheet(
-        "8.5x11-astro-martian-green",
-        "8.5×11 60# Astrobrights Martian Green",
-        "8.5x11",
-        "32.05",
-    ),
-    _sheet(
-        "8.5x11-astro-solar-yellow",
-        "8.5×11 65# Astrobrights Solar Yellow Cover",
-        "8.5x11",
-        "63.44",
-    ),
-    _sheet(
-        "13x19-100-platinum-silk-cover",
-        "13×19 100# Platinum Digital Silk Cover",
-        "13x19",
-        "176.99",
-        "0L166314",
-    ),
-    _sheet(
-        "13x19-130-finch-cover",
-        "13×19 130# Finch Fine iD Cover",
-        "13x19",
-        "358.90",
-        "3F30331312",
-    ),
-)
-
-STOCKS_BY_KEY: dict[str, Stock] = {stock.key: stock for stock in STOCKS}
-if len(STOCKS_BY_KEY) != len(STOCKS):
-    raise RuntimeError("Duplicate print-stock keys")
-
-
 def stock_size_token(width_pt, height_pt) -> str:
-    """Return the legacy stock-size token (8.5x11, 13x19, …) for dimensions."""
+    """Return a stable stock-size token (8.5x11, 13x19, …) from dimensions.
+
+    Derived from the point dimensions rather than a hardcoded size table so
+    any press sheet size configured in the database works consistently.
+    """
     if width_pt is None or height_pt is None:
         return ""
-    w, h = round(float(width_pt)), round(float(height_pt))
-    mapping = {
-        (612, 792): "8.5x11",
-        (792, 1224): "11x17",
-        (864, 1296): "12x18",
-        (936, 1368): "13x19",
-    }
-    return mapping.get((w, h)) or mapping.get((h, w), "")
+    w_pt, h_pt = float(width_pt), float(height_pt)
+    if w_pt <= 0 or h_pt <= 0 or min(w_pt, h_pt) < 72:
+        return ""
+    small, large = sorted((w_pt, h_pt))
+    w_in = (Decimal(str(small)) / Decimal(72)).quantize(
+        Decimal("0.0001"), rounding=ROUND_HALF_UP
+    )
+    h_in = (Decimal(str(large)) / Decimal(72)).quantize(
+        Decimal("0.0001"), rounding=ROUND_HALF_UP
+    )
+    return f"{format(w_in.normalize(), 'f')}x{format(h_in.normalize(), 'f')}"
+
+
+def stock_size_label(token: str) -> str:
+    """Human-readable stock size label, e.g. '13x19' -> '13×19'."""
+    return (token or "").replace("x", "×")
 
 
 def stock_from_paper_stock(row) -> Stock:
@@ -1026,12 +794,6 @@ BOOKLET_SIZES: dict[str, BookletSize] = {
     "5x8": BookletSize("5×8", "8.5x11", False),
 }
 DEFAULT_BOOKLET_SIZE = "6x9"
-_STOCK_SIZE_NAMES = {
-    "13x19": "13×19",
-    "12x18": "12×18",
-    "11x17": "11×17",
-    "8.5x11": "8.5×11",
-}
 
 
 def _default_booklet_stock(stock_size: str, *, cover: bool) -> str | None:
@@ -1084,7 +846,7 @@ def _booklet_section(
     else:
         section.notes.append(
             f"{_plural(rounded, 'page')} make {_plural(per_book, 'sheet')} per "
-            f"booklet, {units} in all. Each {_STOCK_SIZE_NAMES[size.stock_size]} "
+            f"booklet, {units} in all. Each {stock_size_label(size.stock_size)} "
             f"sheet folds to 4 pages of {size.label}."
         )
     if spoil_note:
@@ -1125,7 +887,7 @@ def _price_booklet(spec: dict) -> PartQuote:
     if inside.key != "custom" and inside.size != size.stock_size:
         raise PricingError(
             f"{size.label} booklet pages print on "
-            f"{_STOCK_SIZE_NAMES[size.stock_size]} stock."
+            f"{stock_size_label(size.stock_size)} stock."
         )
 
     sections = [
@@ -1154,7 +916,7 @@ def _price_booklet(spec: dict) -> PartQuote:
         if cover.key != "custom" and cover.size != size.stock_size:
             raise PricingError(
                 f"The {size.label} booklet cover prints on "
-                f"{_STOCK_SIZE_NAMES[size.stock_size]} stock."
+                f"{stock_size_label(size.stock_size)} stock."
             )
         sections.append(
             _booklet_section(
@@ -1181,7 +943,7 @@ def _price_booklet(spec: dict) -> PartQuote:
         ]
     else:
         notes = [
-            f"Each {_STOCK_SIZE_NAMES[size.stock_size]} sheet folds to 4 booklet "
+            f"Each {stock_size_label(size.stock_size)} sheet folds to 4 booklet "
             f"pages, then trims to {size.label}. Both sides of the sheet print."
         ]
     if cover_pages == 0:
@@ -1247,18 +1009,6 @@ def price_estimate(specs: list[dict]) -> EstimateQuote:
     )
 
 
-# Press sheet sizes in points (1 in = 72 pt) and the stock size each one uses.
-_STOCK_SIZE_BY_POINTS = {
-    (612, 792): "8.5x11",
-    (792, 1224): "11x17",
-    (864, 1296): "12x18",
-    (936, 1368): "13x19",
-}
-
-
 def stock_size_for_sheet(width, height) -> str:
-    """The stock size ("8.5x11", "13x19"...) for a template's sheet, or "" if unknown."""
-    if width is None or height is None:
-        return ""
-    w, h = round(float(width)), round(float(height))
-    return _STOCK_SIZE_BY_POINTS.get((w, h)) or _STOCK_SIZE_BY_POINTS.get((h, w), "")
+    """The stock size token ("8.5x11", "13x19"...) for a template's sheet."""
+    return stock_size_token(width, height)

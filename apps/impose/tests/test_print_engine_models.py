@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError
 
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
-from apps.impose.models import ImpositionTemplate, PrintSize, Size
+from apps.impose.models import ImpositionTemplate, ProductCategory, Size
 from apps.routing.models import PrinterProfile
 
 pytestmark = pytest.mark.django_db
@@ -20,21 +20,38 @@ def _size(name, width, height):
     return size
 
 
-def test_size_unifies_dimensions_and_validates_uniqueness():
+def test_size_unifies_dimensions_and_carries_presentation_metadata():
+    category = ProductCategory.objects.create(name="Postcard")
     sheet = _size("13 × 19 in", "936", "1368")
     assert sheet.label == "13 × 19 in"
     assert sheet.width_in == 13.0
     assert sheet.height_in == 19.0
     assert sheet.preview_box == (25, 36)
 
-    ps = PrintSize.objects.create(
-        name="Mapped Sheet",
-        width=Decimal("936.000"),
-        height=Decimal("1368.000"),
-        size_type=PrintSize.SizeType.SHEET,
-        size=sheet,
+    sheet.size_type = Size.SizeType.SHEET
+    sheet.category = category
+    sheet.canva_template_url = "https://canva.example/template"
+    sheet.is_published = True
+    sheet.full_clean()
+    sheet.save()
+    sheet.refresh_from_db()
+    assert sheet.size_type == Size.SizeType.SHEET
+    assert sheet.category_id == category.pk
+    assert sheet.canva_template_url == "https://canva.example/template"
+    assert sheet.is_published is True
+
+
+def test_size_resize_validates_linked_cutter_profile_grid():
+    sheet = _size("13 × 19 in", "936", "1368")
+    cut = _size("4 × 6 in", "288", "432")
+    CutterProfile.objects.create(
+        name="Resize Guard", sheet_size=sheet, cut_size=cut, columns=3, rows=4
     )
-    assert ps.size_id == sheet.pk
+    sheet.width = Decimal("600")
+    sheet.height = Decimal("600")
+    with pytest.raises(ValidationError) as exc:
+        sheet.full_clean()
+    assert "Cannot resize Size" in str(exc.value)
 
 
 def test_cutter_profile_grid_must_fit_sheet_including_bleed_and_gutters():
@@ -181,10 +198,6 @@ def test_template_pairing_rejects_cutter_profile_paper_stock_sheet_mismatch():
 
     template = ImpositionTemplate(
         name="Mismatched Pairing",
-        sheet_width=Decimal("936"),
-        sheet_height=Decimal("1368"),
-        columns=1,
-        rows=1,
         cutter_profile=profile,
         paper_stock=other_stock,
     )
@@ -194,6 +207,19 @@ def test_template_pairing_rejects_cutter_profile_paper_stock_sheet_mismatch():
 
     template.paper_stock = matching_stock
     template.full_clean()
+
+    # A PrinterProfile whose stock mismatches the cutter sheet is also rejected.
+    other_printer = PrinterProfile.objects.create(
+        name="Other Sheet Printer", paper_stock=other_stock
+    )
+    bad = ImpositionTemplate(
+        name="Mismatched Printer Pairing",
+        cutter_profile=profile,
+        printer_profile=other_printer,
+    )
+    with pytest.raises(ValidationError) as exc:
+        bad.full_clean()
+    assert "printer_profile" in exc.value.message_dict
 
 
 def test_printer_profile_defaults_and_paper_stock_link():

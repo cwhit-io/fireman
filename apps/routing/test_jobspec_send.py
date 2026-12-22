@@ -1,4 +1,3 @@
-import importlib
 from decimal import Decimal
 from unittest import mock
 
@@ -18,15 +17,11 @@ from apps.routing.fiery_api import (
     FieryValidationError,
     map_job_spec_to_fiery_attributes,
 )
-from apps.routing.models import PrinterProfile, RoutingPreset
+from apps.routing.models import PrinterProfile
 from apps.routing.profile_resolution import resolve_profile_stock
 from apps.routing.properties import PROPERTIES_CACHE_KEY, cache_fiery_properties
 
 pytestmark = pytest.mark.django_db
-
-profile_migration = importlib.import_module(
-    "apps.routing.migrations.0007_resolve_printer_profiles"
-)
 
 
 def _mock_response(status_code=200, json_body=None):
@@ -98,13 +93,6 @@ def _build_spec(name="Spec Template", *, pcmid="123", with_profile=True):
         name=name,
         cutter_profile=cutter,
         printer_profile=printer,
-        sheet_width=Decimal("936"),
-        sheet_height=Decimal("1368"),
-        cut_width=Decimal("252"),
-        cut_height=Decimal("144"),
-        bleed=Decimal("9"),
-        columns=3,
-        rows=8,
     )
     return template, stock, printer
 
@@ -278,30 +266,16 @@ def test_cups_fallback_uses_profile_and_stock_identity(tmp_path, settings):
     assert call_args[2].fiery_options["EFPCMID"] == "123"
 
 
-@pytest.mark.parametrize("with_legacy_preset", [False, True])
-def test_send_job_task_writes_and_uses_job_spec_snapshot(
-    tmp_path, settings, with_legacy_preset
-):
+def test_send_job_task_writes_and_uses_job_spec_snapshot(tmp_path, settings):
     from apps.routing.tasks import send_job_task
 
     settings.FIERY_TRANSPORT = "api"
-    template, _stock, _printer = _build_spec(
-        f"Snapshot Send Template {with_legacy_preset}"
-    )
-    spec = resolve_job_spec(template)
-    preset = None
-    if with_legacy_preset:
-        preset = RoutingPreset.objects.create(
-            name=f"Legacy Snapshot Preset {with_legacy_preset}",
-            printer_queue="fiery_hold",
-        )
+    template, _stock, _printer = _build_spec("Snapshot Send Template")
     pdf = _sample_pdf(tmp_path, "snapshot.pdf")
     job = PrintJob.objects.create(
         name="snapshot.pdf",
         imposition_template=template,
         paper_stock=_stock,
-        routing_preset=preset,
-        job_spec=spec.to_dict(),
     )
     job.file.save("snapshot.pdf", ContentFile(pdf.read_bytes()), save=True)
     job.imposed_file.save(
@@ -388,50 +362,50 @@ def test_resolve_profile_stock_deterministic_decisions():
     assert debug["status"] == "unmatched"
 
 
-def test_resolve_profiles_migration_links_stock_and_template_default():
-    from django.apps import apps as django_apps
+def test_send_job_task_requires_resolvable_jobspec_and_profile():
+    from apps.routing.tasks import send_job_task
 
+    job = PrintJob.objects.create(name="no-template.pdf")
+    assert send_job_task(str(job.pk)) is None
+
+
+def test_profile_without_paper_stock_is_supported_with_warning():
+    stock = PaperStock.objects.get(key="13x19-60-omnilux")
+    sheet = stock.sheet_size
+    cut, _ = Size.objects.get_or_create(
+        width=Decimal("432.000"),
+        height=Decimal("648.000"),
+        defaults={"name": "Stockless Cut"},
+    )
     from apps.cutter.models import CutterProfile
 
-    preset = RoutingPreset.objects.create(
-        name="13x19 Cover live-shaped",
-        printer_queue="fiery_hold",
-        fiery_options={
-            "EFMediaType": "Plain",
-            "EFPrintSize": "13x19",
-            "EFMediaWeight": "301_350",
-        },
-    )
-    profile = PrinterProfile.objects.create(
-        name="13x19 Cover live-shaped Profile",
-        needs_review=True,
-        legacy_routing_preset=preset,
-    )
-    stock = PaperStock.objects.get(key="13x19-130-finch-cover")
     cutter = CutterProfile.objects.create(
-        name="13x19 Cover live-shaped Cutter",
-        sheet_size=stock.sheet_size,
-        cut_size=None,
+        name="Stockless Cutter",
+        sheet_size=sheet,
+        cut_size=cut,
         bleed=Decimal("9"),
         columns=2,
         rows=2,
     )
+    profile = PrinterProfile.objects.create(
+        name="13x19 Text Duplicate",
+        paper_stock=None,
+        needs_review=True,
+        fiery_options={
+            "EFMediaType": "CoatedMatteOffset",
+            "EFPrintSize": "13x19",
+            "EFMediaWeight": "177_216",
+        },
+    )
     template = ImpositionTemplate.objects.create(
-        name="13x19 Cover live-shaped Template",
+        name="Stockless Template",
         cutter_profile=cutter,
         printer_profile=profile,
-        paper_stock=None,
-        sheet_width=Decimal("936"),
-        sheet_height=Decimal("1368"),
-        cut_width=Decimal("432"),
-        cut_height=Decimal("648"),
-        columns=2,
-        rows=2,
     )
-    profile_migration.forwards(django_apps, None)
-    profile.refresh_from_db()
-    template.refresh_from_db()
-    assert profile.paper_stock_id == stock.pk
-    assert profile.needs_review is False
-    assert "13x19-130-finch-cover" in profile.notes
-    assert template.paper_stock_id == stock.pk
+    spec = resolve_job_spec(template, validate_fiery=False)
+    assert spec.media.paper_stock_id is None
+    assert spec.print.source == "printer_profile"
+    assert spec.print.has_target is True
+    assert spec.print.attributes["EFMediaType"] == "CoatedMatteOffset"
+    assert any("No paper stock resolved" in w for w in spec.warnings)
+    assert any("needs review" in w for w in spec.warnings)

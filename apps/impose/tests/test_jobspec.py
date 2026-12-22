@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 
-from apps.cutter.models import CutterProfile, CutterProgram
+from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
 from apps.impose.jobspec import (
     JOB_SPEC_VERSION,
@@ -12,7 +12,7 @@ from apps.impose.jobspec import (
     resolve_geometry,
     resolve_job_spec,
 )
-from apps.impose.models import ImpositionTemplate, PrintSize, Size
+from apps.impose.models import ImpositionTemplate, Size
 from apps.impose.services import get_template_effective_margins
 from apps.routing.models import PrinterProfile
 
@@ -331,13 +331,6 @@ def _make_template(
         cutter_profile=profile,
         printer_profile=printer_profile,
         paper_stock=stock,
-        sheet_width=Decimal(str(sheet[0])),
-        sheet_height=Decimal(str(sheet[1])),
-        cut_width=Decimal(str(cut[0])),
-        cut_height=Decimal(str(cut[1])),
-        bleed=Decimal(str(bleed)),
-        columns=columns,
-        rows=rows,
     )
     return template, profile
 
@@ -433,8 +426,7 @@ def test_resolver_carries_cutter_line_lists_and_profile_duplo():
     assert spec.geometry.perforation_lines == ({"y": 200},)
 
 
-def test_template_26_scalar_cut_size_works_through_cutter_profile_size_without_printsize():
-    print_size_count = PrintSize.objects.count()
+def test_template_26_cut_size_works_through_cutter_profile_size_without_printsize():
     sheet_size = _size("13x19", 936, 1368)
     cut_size = _size("6x9", 432, 648)
     profile = CutterProfile.objects.create(
@@ -453,18 +445,9 @@ def test_template_26_scalar_cut_size_works_through_cutter_profile_size_without_p
     template = ImpositionTemplate.objects.create(
         name="S13_6x9_4up_Half_Crease_Bleed",
         cutter_profile=profile,
-        sheet_size=None,
-        cut_size=None,
-        cut_width=Decimal("432"),
-        cut_height=Decimal("648"),
-        sheet_width=Decimal("936"),
-        sheet_height=Decimal("1368"),
-        bleed=Decimal("9"),
-        columns=2,
-        rows=2,
     )
-    assert template.cut_size_id is None
-    assert PrintSize.objects.count() == print_size_count
+    assert template.cut_size.pk == cut_size.pk
+    assert cut_size.name == "6x9"
     spec = resolve_job_spec(template)
     assert spec.geometry.cut_width == 432.0
     assert spec.geometry.cut_height == 648.0
@@ -502,44 +485,10 @@ def test_17_live_shaped_templates_resolved_geometry_matches_legacy(row):
         barcode_height=Decimal(str(row["barcode"][3])),
         print_barcode=row["print_barcode"],
     )
-    program = None
-    if row["duplo_code"]:
-        program = CutterProgram.objects.create(
-            name=f"Live Cutter {row['name']}",
-            duplo_code=row["duplo_code"],
-            barcode_x=Decimal(str(row["barcode"][0]))
-            if row["barcode"][0] is not None
-            else None,
-            barcode_y=Decimal(str(row["barcode"][1]))
-            if row["barcode"][1] is not None
-            else None,
-            barcode_width=Decimal(str(row["barcode"][2])),
-            barcode_height=Decimal(str(row["barcode"][3])),
-        )
     template = ImpositionTemplate.objects.create(
         name=row["name"],
         cutter_profile=profile,
-        cutter_program=program,
-        sheet_width=Decimal(str(row["sheet"][0])),
-        sheet_height=Decimal(str(row["sheet"][1])),
-        cut_width=Decimal(str(row["cut"][0])),
-        cut_height=Decimal(str(row["cut"][1])),
-        bleed=Decimal(str(row["bleed"])),
-        columns=row["columns"],
-        rows=row["rows"],
     )
-    # Restore the legacy scalar duplicates exactly as imported before sync.
-    ImpositionTemplate.objects.filter(pk=template.pk).update(
-        barcode_x=Decimal(str(row["template_barcode_scalar"][0]))
-        if row["template_barcode_scalar"][0] is not None
-        else None,
-        barcode_y=Decimal(str(row["template_barcode_scalar"][1]))
-        if row["template_barcode_scalar"][1] is not None
-        else None,
-        barcode_width=Decimal(str(row["template_barcode_scalar"][2])),
-        barcode_height=Decimal(str(row["template_barcode_scalar"][3])),
-    )
-    template.refresh_from_db()
 
     geometry, warnings = resolve_geometry(template)
     assert warnings == []

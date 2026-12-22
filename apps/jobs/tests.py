@@ -4,6 +4,49 @@ from django.urls import reverse
 
 pytestmark = pytest.mark.django_db
 
+_TEMPLATE_SEQ = {"n": 0}
+
+
+def _make_template(
+    name,
+    *,
+    sheet_w=936,
+    sheet_h=1368,
+    cut_w=None,
+    cut_h=None,
+    columns=1,
+    rows=1,
+    **extra,
+):
+    """Create a paired ImpositionTemplate for upload/job tests."""
+    from decimal import Decimal
+
+    from apps.cutter.models import CutterProfile
+    from apps.impose.models import ImpositionTemplate, Size
+
+    sheet, _ = Size.objects.get_or_create(
+        width=Decimal(str(sheet_w)),
+        height=Decimal(str(sheet_h)),
+        defaults={"name": f"Test Sheet {sheet_w}x{sheet_h}"},
+    )
+    cut = None
+    if cut_w is not None and cut_h is not None:
+        cut, _ = Size.objects.get_or_create(
+            width=Decimal(str(cut_w)),
+            height=Decimal(str(cut_h)),
+            defaults={"name": f"Test Cut {cut_w}x{cut_h}"},
+        )
+    _TEMPLATE_SEQ["n"] += 1
+    profile = CutterProfile.objects.create(
+        name=f"{name} Cutter {_TEMPLATE_SEQ['n']}",
+        sheet_size=sheet,
+        cut_size=cut,
+        bleed=Decimal("0"),
+        columns=columns,
+        rows=rows,
+    )
+    return ImpositionTemplate.objects.create(name=name, cutter_profile=profile, **extra)
+
 
 def _make_minimal_pdf() -> bytes:
     """Return a tiny but valid single-page PDF."""
@@ -61,15 +104,15 @@ class TestJobUploadView:
 
     def test_other_category_is_last(self, client, user):
         client.force_login(user)
-        from apps.impose.models import ImpositionTemplate, ProductCategory
+        from apps.impose.models import ProductCategory
 
         for name in ("Other", "Bookmark", "Postcard"):
             category = ProductCategory.objects.create(name=name)
-            ImpositionTemplate.objects.create(
+            _make_template(
                 name=f"{name} size",
                 product_category=category,
-                sheet_width=900,
-                sheet_height=1368,
+                sheet_w=900,
+                sheet_h=1368,
                 columns=1,
                 rows=1,
             )
@@ -79,27 +122,27 @@ class TestJobUploadView:
 
     def test_upload_choices_are_cards(self, client, user):
         client.force_login(user)
-        from apps.impose.models import ImpositionTemplate, ProductCategory
+        from apps.impose.models import ProductCategory
 
         postcards = ProductCategory.objects.create(name="Postcard")
         posters = ProductCategory.objects.create(name="Poster")
-        half = ImpositionTemplate.objects.create(
+        half = _make_template(
             name="Half Page",
             product_category=postcards,
             notes="Half Page",
-            sheet_width=900,
-            sheet_height=1368,
-            cut_width=396,
-            cut_height=612,
+            sheet_w=900,
+            sheet_h=1368,
+            cut_w=396,
+            cut_h=612,
             columns=2,
             rows=2,
         )
-        ImpositionTemplate.objects.create(
+        _make_template(
             name="Sign",
             product_category=posters,
             notes="Sign Holder",
-            sheet_width=900,
-            sheet_height=1368,
+            sheet_w=900,
+            sheet_h=1368,
             columns=1,
             rows=1,
         )
@@ -152,14 +195,9 @@ class TestJobUploadView:
         monkeypatch.setattr(
             "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
         )
-        from apps.impose.models import ImpositionTemplate
 
-        tmpl = ImpositionTemplate.objects.create(
-            name="Test Template",
-            sheet_width=900,
-            sheet_height=1368,
-            columns=1,
-            rows=1,
+        tmpl = _make_template(
+            name="Test Template", sheet_w=900, sheet_h=1368, columns=1, rows=1
         )
         pdf = SimpleUploadedFile(
             "sample.pdf", _make_minimal_pdf(), content_type="application/pdf"
@@ -176,15 +214,10 @@ class TestJobUploadView:
         monkeypatch.setattr(
             "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
         )
-        from apps.impose.models import ImpositionTemplate
         from apps.jobs.models import PrintJob
 
-        tmpl = ImpositionTemplate.objects.create(
-            name="Test Template 2",
-            sheet_width=900,
-            sheet_height=1368,
-            columns=1,
-            rows=1,
+        tmpl = _make_template(
+            name="Test Template 2", sheet_w=900, sheet_h=1368, columns=1, rows=1
         )
         pdf = SimpleUploadedFile(
             "flyer.pdf", _make_minimal_pdf(), content_type="application/pdf"
@@ -218,15 +251,10 @@ class TestJobUploadView:
         monkeypatch.setattr(
             "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
         )
-        from apps.impose.models import ImpositionTemplate
         from apps.jobs.models import PrintJob
 
-        tmpl = ImpositionTemplate.objects.create(
-            name="Center Tmpl",
-            sheet_width=900,
-            sheet_height=1368,
-            columns=1,
-            rows=1,
+        tmpl = _make_template(
+            name="Center Tmpl", sheet_w=900, sheet_h=1368, columns=1, rows=1
         )
         pdf = SimpleUploadedFile(
             "centered.pdf", _make_minimal_pdf(), content_type="application/pdf"
@@ -247,15 +275,10 @@ class TestJobUploadView:
         monkeypatch.setattr(
             "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
         )
-        from apps.impose.models import ImpositionTemplate
         from apps.jobs.models import PrintJob
 
-        tmpl = ImpositionTemplate.objects.create(
-            name="Bogus Mode Tmpl",
-            sheet_width=900,
-            sheet_height=1368,
-            columns=1,
-            rows=1,
+        tmpl = _make_template(
+            name="Bogus Mode Tmpl", sheet_w=900, sheet_h=1368, columns=1, rows=1
         )
         pdf = SimpleUploadedFile(
             "bogus.pdf", _make_minimal_pdf(), content_type="application/pdf"
@@ -274,15 +297,10 @@ class TestJobUploadView:
         monkeypatch.setattr(
             "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
         )
-        from apps.impose.models import ImpositionTemplate
         from apps.jobs.models import PrintJob
 
-        tmpl = ImpositionTemplate.objects.create(
-            name="No Mode Tmpl",
-            sheet_width=900,
-            sheet_height=1368,
-            columns=1,
-            rows=1,
+        tmpl = _make_template(
+            name="No Mode Tmpl", sheet_w=900, sheet_h=1368, columns=1, rows=1
         )
         pdf = SimpleUploadedFile(
             "nomode.pdf", _make_minimal_pdf(), content_type="application/pdf"
@@ -498,18 +516,17 @@ class TestPreflight:
         from django.core.files.base import ContentFile
         from pypdf import PageObject, PdfWriter
 
-        from apps.impose.models import ImpositionTemplate
         from apps.jobs.models import PrintJob
         from apps.jobs.services import run_preflight_for_job
 
-        tmpl = ImpositionTemplate.objects.create(
+        tmpl = _make_template(
             name="Preflight Test Tmpl",
-            sheet_width=900,
-            sheet_height=1368,
+            sheet_w=900,
+            sheet_h=1368,
             columns=1,
             rows=1,
-            cut_width=252,
-            cut_height=144,
+            cut_w=252,
+            cut_h=144,
         )
 
         # Build PDF at exact trim size (triggers R1)
@@ -565,18 +582,17 @@ class TestPreflight:
         from django.core.files.base import ContentFile
         from pypdf import PageObject, PdfWriter
 
-        from apps.impose.models import ImpositionTemplate
         from apps.jobs.models import PrintJob
         from apps.jobs.services import run_preflight_for_job
 
-        tmpl = ImpositionTemplate.objects.create(
+        tmpl = _make_template(
             name="R1 Center Tmpl",
-            sheet_width=900,
-            sheet_height=1368,
+            sheet_w=900,
+            sheet_h=1368,
             columns=1,
             rows=1,
-            cut_width=252,
-            cut_height=144,
+            cut_w=252,
+            cut_h=144,
         )
         buf = _io.BytesIO()
         w = PdfWriter()
@@ -832,14 +848,9 @@ class TestJobApplyTemplateView:
         monkeypatch.setattr(
             "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
         )
-        from apps.impose.models import ImpositionTemplate
 
-        tmpl = ImpositionTemplate.objects.create(
-            name="Apply Tmpl",
-            sheet_width=900,
-            sheet_height=1368,
-            columns=1,
-            rows=1,
+        tmpl = _make_template(
+            name="Apply Tmpl", sheet_w=900, sheet_h=1368, columns=1, rows=1
         )
         job = self._make_job(user)
         response = client.post(
@@ -859,14 +870,9 @@ class TestJobApplyTemplateView:
         monkeypatch.setattr(
             "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
         )
-        from apps.impose.models import ImpositionTemplate
 
-        tmpl = ImpositionTemplate.objects.create(
-            name="Keep Mode Tmpl",
-            sheet_width=900,
-            sheet_height=1368,
-            columns=1,
-            rows=1,
+        tmpl = _make_template(
+            name="Keep Mode Tmpl", sheet_w=900, sheet_h=1368, columns=1, rows=1
         )
         job = self._make_job(user)
         job.fit_mode = "center"
@@ -888,14 +894,9 @@ class TestJobApplyTemplateView:
         monkeypatch.setattr(
             "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
         )
-        from apps.impose.models import ImpositionTemplate
 
-        tmpl = ImpositionTemplate.objects.create(
-            name="Invalid Mode Tmpl",
-            sheet_width=900,
-            sheet_height=1368,
-            columns=1,
-            rows=1,
+        tmpl = _make_template(
+            name="Invalid Mode Tmpl", sheet_w=900, sheet_h=1368, columns=1, rows=1
         )
         job = self._make_job(user)
         job.fit_mode = "cover"
@@ -941,10 +942,10 @@ class TestIntakeService:
     def test_compute_fiery_name_with_preset(self):
         """With a routing preset the fiery name starts with the preset name."""
         from apps.jobs.models import PrintJob
-        from apps.routing.models import RoutingPreset
+        from apps.routing.models import PrinterProfile
 
-        preset = RoutingPreset.objects.create(name="CoatedStock", printer_queue="q1")
-        job = PrintJob.objects.create(name="flyer.pdf", routing_preset=preset)
+        profile = PrinterProfile.objects.create(name="CoatedStock", printer_queue="q1")
+        job = PrintJob.objects.create(name="flyer.pdf", printer_profile=profile)
         from apps.jobs.services import compute_fiery_name
 
         result = compute_fiery_name(job)
@@ -1071,16 +1072,11 @@ class TestProcessJobTaskBehavior:
         """A job with a template should reach IMPOSED status after task execution."""
         from django.core.files.base import ContentFile
 
-        from apps.impose.models import ImpositionTemplate
         from apps.jobs.models import PrintJob
         from apps.jobs.tasks import process_job_task
 
-        tmpl = ImpositionTemplate.objects.create(
-            name="2-up test",
-            sheet_width=1224,
-            sheet_height=792,
-            columns=2,
-            rows=1,
+        tmpl = _make_template(
+            name="2-up test", sheet_w=1224, sheet_h=792, columns=2, rows=1
         )
         job = PrintJob.objects.create(name="withtmpl.pdf", imposition_template=tmpl)
         job.file.save("withtmpl.pdf", ContentFile(self._make_pdf_bytes()), save=True)
@@ -1093,17 +1089,12 @@ class TestProcessJobTaskBehavior:
         """Imposition commits IMPOSED status before thumbnail generation runs."""
         from django.core.files.base import ContentFile
 
-        from apps.impose.models import ImpositionTemplate
         from apps.jobs import services as job_services
         from apps.jobs.models import PrintJob
         from apps.jobs.tasks import process_job_task
 
-        tmpl = ImpositionTemplate.objects.create(
-            name="Order check",
-            sheet_width=1224,
-            sheet_height=792,
-            columns=2,
-            rows=1,
+        tmpl = _make_template(
+            name="Order check", sheet_w=1224, sheet_h=792, columns=2, rows=1
         )
         job = PrintJob.objects.create(name="order.pdf", imposition_template=tmpl)
         job.file.save("order.pdf", ContentFile(self._make_pdf_bytes()), save=True)
@@ -1131,17 +1122,12 @@ class TestProcessJobTaskBehavior:
         """A thumbnail exception must never revert IMPOSED status to ERROR."""
         from django.core.files.base import ContentFile
 
-        from apps.impose.models import ImpositionTemplate
         from apps.jobs import services as job_services
         from apps.jobs.models import PrintJob
         from apps.jobs.tasks import process_job_task
 
-        tmpl = ImpositionTemplate.objects.create(
-            name="Thumb fail check",
-            sheet_width=1224,
-            sheet_height=792,
-            columns=2,
-            rows=1,
+        tmpl = _make_template(
+            name="Thumb fail check", sheet_w=1224, sheet_h=792, columns=2, rows=1
         )
         job = PrintJob.objects.create(name="thumbfail.pdf", imposition_template=tmpl)
         job.file.save("thumbfail.pdf", ContentFile(self._make_pdf_bytes()), save=True)
@@ -1405,10 +1391,9 @@ class TestJobDetailPreviewAndPolling:
             reverse("jobs:detail", kwargs={"pk": pending.pk})
         ).content.decode()
         assert 'hx-trigger="poll-job"' not in pending_html
-        from apps.impose.models import ImpositionTemplate
 
-        pending.imposition_template = ImpositionTemplate.objects.create(
-            name="Polling", sheet_width=612, sheet_height=792, columns=1, rows=1
+        pending.imposition_template = _make_template(
+            name="Polling", sheet_w=612, sheet_h=792, columns=1, rows=1
         )
         pending.save()
         pending_html = client.get(
@@ -1506,95 +1491,116 @@ class TestJobsApiUpload:
         response = client.post("/api/jobs/upload", {"file": pdf})
         assert response.status_code == 401
 
-    def test_upload_sets_routing_preset(self, client, api_auth_headers, monkeypatch):
+    def test_upload_sets_printer_profile_override(
+        self, client, api_auth_headers, monkeypatch
+    ):
         from apps.jobs.models import PrintJob
-        from apps.routing.models import RoutingPreset
+        from apps.routing.models import PrinterProfile
 
         monkeypatch.setattr(
             "apps.jobs.tasks.process_job_task.delay", lambda *a, **kw: None
         )
-        preset = RoutingPreset.objects.create(
-            name="API Preset", printer_queue="fiery_hold"
+        profile = PrinterProfile.objects.create(
+            name="API Profile", printer_queue="fiery_hold"
         )
         pdf = SimpleUploadedFile(
             "sample.pdf", _make_minimal_pdf(), content_type="application/pdf"
         )
         response = client.post(
-            f"/api/jobs/upload?routing_preset_id={preset.pk}",
+            f"/api/jobs/upload?printer_profile_id={profile.pk}",
             {"file": pdf, "name": "sample.pdf"},
             **api_auth_headers,
         )
         assert response.status_code == 200
         job = PrintJob.objects.get(pk=response.json()["id"])
-        assert job.routing_preset_id == preset.pk
+        assert job.printer_profile_id == profile.pk
+
+    def test_upload_with_template_resolves_job_spec(
+        self, client, api_auth_headers, monkeypatch
+    ):
+        from apps.jobs.models import PrintJob
+        from apps.routing.models import PrinterProfile
+
+        monkeypatch.setattr(
+            "apps.jobs.tasks.process_job_task.delay", lambda *a, **kw: None
+        )
+        profile = PrinterProfile.objects.create(
+            name="Template Upload Profile", printer_queue="fiery_hold"
+        )
+        template = _make_template(
+            "Upload API Tmpl",
+            sheet_w=936,
+            sheet_h=1368,
+            cut_w=252,
+            cut_h=144,
+            columns=3,
+            rows=8,
+            printer_profile=profile,
+        )
+        pdf = SimpleUploadedFile(
+            "sample.pdf", _make_minimal_pdf(), content_type="application/pdf"
+        )
+        response = client.post(
+            f"/api/jobs/upload?template_id={template.pk}",
+            {"file": pdf, "name": "sample.pdf"},
+            **api_auth_headers,
+        )
+        assert response.status_code == 200
+        job = PrintJob.objects.get(pk=response.json()["id"])
+        assert job.imposition_template_id == template.pk
+        assert job.job_spec["geometry"]["sheet_width"] == 936.0
+        assert job.job_spec["print"]["printer_profile_name"] == profile.name
 
 
 class TestEffectiveGeometryInJobUI:
-    def test_upload_size_card_uses_effective_cut_size_over_stale_scalars(
-        self, client, user
-    ):
+    def test_upload_size_card_uses_cutter_profile_cut_size(self, client, user):
         from decimal import Decimal
 
-        from apps.impose.models import ImpositionTemplate, PrintSize
+        from apps.cutter.models import CutterProfile
+        from apps.impose.models import ImpositionTemplate, Size
 
-        cut = PrintSize.objects.create(
-            name="Drift Cut",
-            width=Decimal("396.000"),
-            height=Decimal("612.000"),
-            size_type=PrintSize.SizeType.CUT,
+        sheet = Size.objects.get(width=Decimal("936.000"), height=Decimal("1368.000"))
+        cut, _ = Size.objects.get_or_create(
+            width=Decimal("396"), height=Decimal("612"), defaults={"name": "Drift Cut"}
         )
-        template = ImpositionTemplate.objects.create(
-            name="Drift Card",
-            notes="Drift Card",
+        profile = CutterProfile.objects.create(
+            name="Drift Cutter",
+            sheet_size=sheet,
             cut_size=cut,
-            sheet_width=936,
-            sheet_height=1368,
             columns=2,
             rows=1,
         )
-        ImpositionTemplate.objects.filter(pk=template.pk).update(
-            cut_width=Decimal("1.000"), cut_height=Decimal("1.000")
+        ImpositionTemplate.objects.create(
+            name="Drift Card", notes="Drift Card", cutter_profile=profile
         )
         client.force_login(user)
         body = client.get(reverse("jobs:upload")).content.decode()
-        assert "5.5" in body and "8.5 in" in body
+        assert "5.5 × 8.5 in" in body
         assert "0.0139" not in body
 
-    def test_job_detail_preview_and_paper_size_use_effective_fk_geometry(
-        self, client, user
-    ):
+    def test_job_detail_preview_and_paper_size_use_profile_geometry(self, client, user):
         from decimal import Decimal
 
         from django.core.files.base import ContentFile
 
-        from apps.impose.models import ImpositionTemplate, PrintSize
+        from apps.cutter.models import CutterProfile
+        from apps.impose.models import ImpositionTemplate, Size
         from apps.jobs.models import PrintJob
 
-        cut = PrintSize.objects.create(
-            name="Detail Cut",
-            width=Decimal("396.000"),
-            height=Decimal("612.000"),
-            size_type=PrintSize.SizeType.CUT,
+        cut, _ = Size.objects.get_or_create(
+            width=Decimal("396"), height=Decimal("612"), defaults={"name": "Detail Cut"}
         )
-        sheet = PrintSize.objects.create(
-            name="Detail Sheet",
-            width=Decimal("936.000"),
-            height=Decimal("1368.000"),
-            size_type=PrintSize.SizeType.SHEET,
-        )
-        template = ImpositionTemplate.objects.create(
-            name="Detail Template",
-            cut_size=cut,
+        sheet = Size.objects.get(width=Decimal("936.000"), height=Decimal("1368.000"))
+        profile = CutterProfile.objects.create(
+            name="Detail Cutter",
             sheet_size=sheet,
+            cut_size=cut,
             bleed=9,
             columns=2,
             rows=2,
         )
-        ImpositionTemplate.objects.filter(pk=template.pk).update(
-            cut_width=Decimal("1.000"),
-            cut_height=Decimal("1.000"),
-            sheet_width=Decimal("1.000"),
-            sheet_height=Decimal("1.000"),
+        template = ImpositionTemplate.objects.create(
+            name="Detail Template", cutter_profile=profile
         )
         job = PrintJob.objects.create(
             name="geometry.pdf",
@@ -1611,7 +1617,6 @@ class TestEffectiveGeometryInJobUI:
         ).content.decode()
         assert "cut_w_pt: 396.0, cut_h_pt: 612.0" in html
         assert "bleed_pt: 9.0, columns: 2, rows: 2" in html
-        assert "cut_w_pt: 1.000" not in html
         assert "13 × 19 in" in html
 
     def test_job_detail_create_template_link_points_to_admin_add(self, client, user):

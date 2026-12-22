@@ -7,9 +7,9 @@ v4 property constraints, and returns a frozen snapshot suitable for persisting
 on ``PrintJob.job_spec`` and replaying on resend/reprint.
 
 The resolver is pure: it only reads the objects it is given (plus optional
-paper stock override / extra property metadata) and never mutates the database.
-Legacy template scalar geometry and ``RoutingPreset`` rows remain fallbacks
-only when the paired new models are null.
+paper stock / printer profile overrides and extra property metadata) and never
+mutates the database. Geometry comes only from ``template.cutter_profile``;
+print/media settings come only from ``PrinterProfile`` + ``PaperStock``.
 """
 
 from __future__ import annotations
@@ -213,8 +213,6 @@ class PrintSpec:
     source: str = "none"
     printer_profile_id: int | None = None
     printer_profile_name: str = ""
-    legacy_routing_preset_id: int | None = None
-    legacy_routing_preset_name: str = ""
     copies: int = 1
     duplex: str = "auto"
     color_mode: str = "auto"
@@ -228,15 +226,13 @@ class PrintSpec:
 
     @property
     def has_target(self) -> bool:
-        return self.source in {"printer_profile", "legacy_routing_preset"}
+        return self.source == "printer_profile"
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "source": self.source,
             "printer_profile_id": self.printer_profile_id,
             "printer_profile_name": self.printer_profile_name,
-            "legacy_routing_preset_id": self.legacy_routing_preset_id,
-            "legacy_routing_preset_name": self.legacy_routing_preset_name,
             "copies": self.copies,
             "duplex": self.duplex,
             "color_mode": self.color_mode,
@@ -256,10 +252,6 @@ class PrintSpec:
             source=str(data.get("source") or "snapshot"),
             printer_profile_id=_opt_int(data.get("printer_profile_id")),
             printer_profile_name=str(data.get("printer_profile_name") or ""),
-            legacy_routing_preset_id=_opt_int(data.get("legacy_routing_preset_id")),
-            legacy_routing_preset_name=str(
-                data.get("legacy_routing_preset_name") or ""
-            ),
             copies=max(1, int(data.get("copies", 1) or 1)),
             duplex=str(data.get("duplex") or "auto"),
             color_mode=str(data.get("color_mode") or "auto"),
@@ -352,108 +344,64 @@ def _related(obj: Any, name: str) -> Any:
     return value
 
 
-def _legacy_dims(template: Any, size_attr: str, width_attr: str, height_attr: str):
-    size = _related(template, size_attr)
-    if size is not None:
-        width = _opt_float(getattr(size, "width", None))
-        height = _opt_float(getattr(size, "height", None))
-        if width is not None and height is not None:
-            return width, height
-    width = _opt_float(getattr(template, width_attr, None))
-    height = _opt_float(getattr(template, height_attr, None))
-    if width is not None and height is not None:
-        return width, height
-    return None
-
-
 def resolve_geometry(
     template: Any,
     *,
     validate_fit: bool = True,
     warn: bool = True,
 ) -> tuple[GeometrySpec, list[str]]:
-    """Resolve press geometry from the paired CutterProfile or legacy fields."""
+    """Resolve press geometry from the template's paired CutterProfile."""
     warnings: list[str] = []
     profile = _related(template, "cutter_profile")
-    if profile is not None:
-        source = "cutter_profile"
-        sheet_dims = _legacy_dims(profile, "sheet_size", "sheet_width", "sheet_height")
-        cut_dims = _legacy_dims(profile, "cut_size", "cut_width", "cut_height")
-        bleed = float(_opt_float(getattr(profile, "bleed", 0)) or 0.0)
-        margin_top = float(_opt_float(getattr(profile, "margin_top", 0)) or 0.0)
-        margin_right = float(_opt_float(getattr(profile, "margin_right", 0)) or 0.0)
-        margin_bottom = float(_opt_float(getattr(profile, "margin_bottom", 0)) or 0.0)
-        margin_left = float(_opt_float(getattr(profile, "margin_left", 0)) or 0.0)
-        gutter_h = float(_opt_float(getattr(profile, "gutter_horizontal", 0)) or 0.0)
-        gutter_v = float(_opt_float(getattr(profile, "gutter_vertical", 0)) or 0.0)
-        columns = int(getattr(profile, "columns", 1) or 1)
-        rows = int(getattr(profile, "rows", 1) or 1)
-        barcode_x = _opt_float(getattr(profile, "barcode_x", None))
-        barcode_y = _opt_float(getattr(profile, "barcode_y", None))
-        barcode_width = float(
-            _opt_float(getattr(profile, "barcode_width", None)) or 90.0
+    if profile is None:
+        ident = getattr(template, "name", None) or getattr(template, "pk", None)
+        raise JobSpecError(
+            f"Template {ident!r} has no paired CutterProfile; assign one in admin."
         )
-        barcode_height = float(
-            _opt_float(getattr(profile, "barcode_height", None)) or 25.2
-        )
-        print_barcode = bool(getattr(profile, "print_barcode", True))
-        duplo_code = str(getattr(profile, "duplo_code", "") or "")
-        crease_lines = tuple(getattr(profile, "crease_lines", None) or [])
-        slit_lines = tuple(getattr(profile, "slit_lines", None) or [])
-        perforation_lines = tuple(getattr(profile, "perforation_lines", None) or [])
-    else:
-        source = "legacy_template"
-        if warn:
-            ident = (
-                getattr(template, "name", None)
-                or getattr(template, "pk", None)
-                or template
-            )
-            logger.warning(
-                "Imposition template %r has no paired CutterProfile; falling back "
-                "to legacy template geometry fields.",
-                ident,
-            )
-            warnings.append(
-                f"Template {ident!r} has no paired CutterProfile; using legacy geometry."
-            )
-        sheet_dims = _legacy_dims(template, "sheet_size", "sheet_width", "sheet_height")
-        cut_dims = _legacy_dims(template, "cut_size", "cut_width", "cut_height")
-        bleed = float(_opt_float(getattr(template, "bleed", 0)) or 0.0)
-        margin_top = float(_opt_float(getattr(template, "margin_top", 0)) or 0.0)
-        margin_right = float(_opt_float(getattr(template, "margin_right", 0)) or 0.0)
-        margin_bottom = float(_opt_float(getattr(template, "margin_bottom", 0)) or 0.0)
-        margin_left = float(_opt_float(getattr(template, "margin_left", 0)) or 0.0)
-        gutter_h = 0.0
-        gutter_v = 0.0
-        columns = int(getattr(template, "columns", 1) or 1)
-        rows = int(getattr(template, "rows", 1) or 1)
-        program = _related(template, "cutter_program")
-        bw = _opt_float(getattr(template, "barcode_width", None)) or 90.0
-        bh = _opt_float(getattr(template, "barcode_height", None)) or 25.2
-        if program is not None:
-            duplo_code = str(getattr(program, "duplo_code", "") or "")
-            barcode_x = _opt_float(getattr(program, "barcode_x", None))
-            barcode_y = _opt_float(getattr(program, "barcode_y", None))
-            if barcode_x is None:
-                barcode_x = _opt_float(getattr(template, "barcode_x", None))
-            if barcode_y is None:
-                barcode_y = _opt_float(getattr(template, "barcode_y", None))
-            bw = _opt_float(getattr(program, "barcode_width", None)) or bw
-            bh = _opt_float(getattr(program, "barcode_height", None)) or bh
-        else:
-            duplo_code = ""
-            barcode_x = _opt_float(getattr(template, "barcode_x", None))
-            barcode_y = _opt_float(getattr(template, "barcode_y", None))
-        barcode_width = float(bw)
-        barcode_height = float(bh)
-        print_barcode = bool(getattr(template, "print_barcode", True))
-        crease_lines = ()
-        slit_lines = ()
-        perforation_lines = ()
 
-    if sheet_dims is None:
-        raise JobSpecError("Template has no press sheet dimensions.")
+    sheet = _related(profile, "sheet_size")
+    cut = _related(profile, "cut_size")
+    sheet_dims = (
+        (
+            _opt_float(getattr(sheet, "width", None)),
+            _opt_float(getattr(sheet, "height", None)),
+        )
+        if sheet is not None
+        else None
+    )
+    cut_dims = (
+        (
+            _opt_float(getattr(cut, "width", None)),
+            _opt_float(getattr(cut, "height", None)),
+        )
+        if cut is not None
+        else None
+    )
+    if sheet_dims is None or sheet_dims[0] is None or sheet_dims[1] is None:
+        raise JobSpecError("CutterProfile has no press sheet dimensions.")
+    if cut_dims is not None and (cut_dims[0] is None or cut_dims[1] is None):
+        cut_dims = None
+
+    bleed = float(_opt_float(getattr(profile, "bleed", 0)) or 0.0)
+    margin_top = float(_opt_float(getattr(profile, "margin_top", 0)) or 0.0)
+    margin_right = float(_opt_float(getattr(profile, "margin_right", 0)) or 0.0)
+    margin_bottom = float(_opt_float(getattr(profile, "margin_bottom", 0)) or 0.0)
+    margin_left = float(_opt_float(getattr(profile, "margin_left", 0)) or 0.0)
+    gutter_h = float(_opt_float(getattr(profile, "gutter_horizontal", 0)) or 0.0)
+    gutter_v = float(_opt_float(getattr(profile, "gutter_vertical", 0)) or 0.0)
+    columns = int(getattr(profile, "columns", 1) or 1)
+    rows = int(getattr(profile, "rows", 1) or 1)
+    barcode_x = _opt_float(getattr(profile, "barcode_x", None))
+    barcode_y = _opt_float(getattr(profile, "barcode_y", None))
+    barcode_width = float(_opt_float(getattr(profile, "barcode_width", None)) or 90.0)
+    barcode_height = float(_opt_float(getattr(profile, "barcode_height", None)) or 25.2)
+    print_barcode = bool(getattr(profile, "print_barcode", True))
+    duplo_code = str(getattr(profile, "duplo_code", "") or "")
+    crease_lines = tuple(getattr(profile, "crease_lines", None) or [])
+    slit_lines = tuple(getattr(profile, "slit_lines", None) or [])
+    perforation_lines = tuple(getattr(profile, "perforation_lines", None) or [])
+    source = "cutter_profile"
+
     sheet_w, sheet_h = float(sheet_dims[0]), float(sheet_dims[1])
     if sheet_w <= 0 or sheet_h <= 0:
         raise JobSpecError("Sheet dimensions must be greater than zero.")
@@ -482,40 +430,33 @@ def resolve_geometry(
             if validate_fit:
                 raise JobSpecError(message)
             warnings.append(message)
-        if source == "legacy_template":
-            # Legacy behaviour always centres the cut grid and ignores margins.
-            margin_left = max(0.0, (sheet_w - grid_w) / 2)
+        margins_zero = (
+            margin_top == 0
+            and margin_right == 0
+            and margin_bottom == 0
+            and margin_left == 0
+        )
+        if fits and margins_zero:
+            margin_left = (sheet_w - grid_w) / 2
             margin_right = margin_left
-            margin_top = max(0.0, (sheet_h - grid_h) / 2)
+            margin_top = (sheet_h - grid_h) / 2
             margin_bottom = margin_top
-        else:
-            margins_zero = (
-                margin_top == 0
-                and margin_right == 0
-                and margin_bottom == 0
-                and margin_left == 0
-            )
-            if fits and margins_zero:
+        elif fits:
+            available_w = margin_left + grid_w + margin_right
+            available_h = margin_top + grid_h + margin_bottom
+            if available_w > sheet_w + 1e-6 or available_h > sheet_h + 1e-6:
+                message = (
+                    "CutterProfile margins plus the grid exceed the sheet; "
+                    "centring the grid instead."
+                )
+                warnings.append(message)
+                logger.warning("%s", message)
                 margin_left = (sheet_w - grid_w) / 2
                 margin_right = margin_left
                 margin_top = (sheet_h - grid_h) / 2
                 margin_bottom = margin_top
-            elif fits:
-                available_w = margin_left + grid_w + margin_right
-                available_h = margin_top + grid_h + margin_bottom
-                if available_w > sheet_w + 1e-6 or available_h > sheet_h + 1e-6:
-                    message = (
-                        "CutterProfile margins plus the grid exceed the sheet; "
-                        "centring the grid instead."
-                    )
-                    warnings.append(message)
-                    logger.warning("%s", message)
-                    margin_left = (sheet_w - grid_w) / 2
-                    margin_right = margin_left
-                    margin_top = (sheet_h - grid_h) / 2
-                    margin_bottom = margin_top
-            else:
-                margin_left = margin_right = margin_top = margin_bottom = 0.0
+        else:
+            margin_left = margin_right = margin_top = margin_bottom = 0.0
     else:
         usable_w = sheet_w - margin_left - margin_right - max(0, columns - 1) * gutter_h
         usable_h = sheet_h - margin_top - margin_bottom - max(0, rows - 1) * gutter_v
@@ -615,50 +556,21 @@ def _media_from_stock(stock: Any) -> MediaSpec:
     )
 
 
-def _duplex_from_options(options: dict | None) -> str:
-    value = str((options or {}).get("EFDuplex", "") or "").strip()
-    if value == "TopTop":
-        return "duplex_long"
-    if value == "TopBottom":
-        return "duplex_short"
-    if value.lower() in {"false", "simplex", "one-sided"}:
-        return "simplex"
-    return "auto"
-
-
-def _color_mode_from_options(options: dict | None) -> str:
-    value = str((options or {}).get("EFColorMode", "") or "").strip().lower()
-    if value in {"grayscale", "gray", "bw", "black"}:
-        return "bw"
-    if value in {"cmyk", "rgb", "color"}:
-        return "color"
-    return "auto"
-
-
-def _hold_for_queue(queue: str | None) -> bool:
-    normalized = (queue or "").strip().lower()
-    return normalized in {"fiery", "hold", "fiery_hold"} or "hold" in normalized
-
-
 def _resolve_print(
     template: Any,
-    routing_preset_override: Any,
+    printer_profile_override: Any,
     warnings: list[str],
 ) -> PrintSpec:
-    profile = _related(template, "printer_profile")
-    legacy_preset = routing_preset_override or _related(template, "routing_preset")
-
-    if routing_preset_override is None and profile is not None:
+    profile = printer_profile_override or _related(template, "printer_profile")
+    if profile is not None:
+        if bool(getattr(profile, "needs_review", False)):
+            warnings.append(
+                f"PrinterProfile {getattr(profile, 'name', profile)!r} is marked needs review."
+            )
         return PrintSpec(
             source="printer_profile",
             printer_profile_id=_opt_int(getattr(profile, "pk", None)),
             printer_profile_name=str(getattr(profile, "name", "") or ""),
-            legacy_routing_preset_id=_opt_int(
-                getattr(profile, "legacy_routing_preset_id", None)
-            ),
-            legacy_routing_preset_name=str(
-                getattr(_related(profile, "legacy_routing_preset"), "name", "") or ""
-            ),
             copies=max(1, int(getattr(profile, "copies", 1) or 1)),
             duplex=str(getattr(profile, "duplex", "auto") or "auto"),
             color_mode=str(getattr(profile, "color_mode", "auto") or "auto"),
@@ -670,45 +582,7 @@ def _resolve_print(
             hold=bool(getattr(profile, "hold", False)),
         )
 
-    if legacy_preset is not None:
-        options = dict(getattr(legacy_preset, "fiery_options", None) or {})
-        queue = str(getattr(legacy_preset, "printer_queue", "") or "")
-        if routing_preset_override is not None:
-            warnings.append(
-                "Using explicitly supplied legacy RoutingPreset override; "
-                "PrinterProfile was bypassed."
-            )
-        elif profile is None:
-            ident = getattr(template, "name", None) or getattr(template, "pk", None)
-            logger.warning(
-                "Imposition template %r has no paired PrinterProfile; falling back "
-                "to legacy RoutingPreset %r.",
-                ident,
-                getattr(legacy_preset, "name", None),
-            )
-            warnings.append(
-                f"Template {ident!r} has no PrinterProfile; using legacy RoutingPreset."
-            )
-        return PrintSpec(
-            source="legacy_routing_preset",
-            printer_profile_id=None,
-            printer_profile_name="",
-            legacy_routing_preset_id=_opt_int(getattr(legacy_preset, "pk", None)),
-            legacy_routing_preset_name=str(getattr(legacy_preset, "name", "") or ""),
-            copies=max(1, int(getattr(legacy_preset, "copies", 1) or 1)),
-            duplex=_duplex_from_options(options),
-            color_mode=_color_mode_from_options(options),
-            finishing="",
-            fiery_options=options,
-            extra_lpr_options=str(
-                getattr(legacy_preset, "extra_lpr_options", "") or ""
-            ),
-            fiery_preset_id="",
-            printer_queue=queue,
-            hold=_hold_for_queue(queue),
-        )
-
-    warnings.append("No PrinterProfile or legacy RoutingPreset is paired.")
+    warnings.append("No PrinterProfile is paired.")
     return PrintSpec(source="none")
 
 
@@ -716,12 +590,12 @@ def resolve_job_spec(
     template: Any,
     paper_stock_override: Any = None,
     *,
-    routing_preset_override: Any = None,
+    printer_profile_override: Any = None,
     fiery_properties: Any = None,
     validate_fiery: bool = True,
     warn: bool = True,
 ) -> JobSpec:
-    """Resolve *template* (+ optional stock override) into an immutable JobSpec.
+    """Resolve *template* (+ optional stock/profile overrides) into a JobSpec.
 
     Validates CutterProfile grid fit, cutter/stock sheet-size agreement, and
     (when live v4 property metadata is supplied or cached) the mapped Fiery
@@ -756,7 +630,7 @@ def resolve_job_spec(
         )
 
     media = _media_from_stock(stock)
-    print_spec = _resolve_print(template, routing_preset_override, warnings)
+    print_spec = _resolve_print(template, printer_profile_override, warnings)
 
     spec = JobSpec(
         geometry=geometry,
@@ -807,6 +681,7 @@ def job_spec_from_job(
     *,
     use_snapshot: bool = True,
     fiery_properties: Any = None,
+    validate_fiery: bool = True,
     warn: bool = True,
 ) -> JobSpec:
     """Return the persisted snapshot, or resolve one from the job's template."""
@@ -822,23 +697,20 @@ def job_spec_from_job(
     if template is None:
         raise JobSpecError("Job has no imposition template.")
 
-    # An explicitly different legacy RoutingPreset on the job is treated as an
-    # intentional override of the template's paired PrinterProfile.
-    override_preset = None
-    job_preset = _related(job, "routing_preset")
-    job_preset_id = getattr(job, "routing_preset_id", None)
-    template_preset_id = getattr(template, "routing_preset_id", None)
+    # An explicit PrinterProfile on the job overrides the template pairing.
+    override_profile = _related(job, "printer_profile")
+    template_profile_id = getattr(template, "printer_profile_id", None)
     if (
-        job_preset is not None
-        and job_preset_id is not None
-        and job_preset_id != template_preset_id
+        override_profile is not None
+        and getattr(job, "printer_profile_id", None) == template_profile_id
     ):
-        override_preset = job_preset
+        override_profile = None
 
     return resolve_job_spec(
         template,
         paper_stock_override=_related(job, "paper_stock"),
-        routing_preset_override=override_preset,
+        printer_profile_override=override_profile,
         fiery_properties=fiery_properties,
+        validate_fiery=validate_fiery,
         warn=warn,
     )

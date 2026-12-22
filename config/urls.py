@@ -18,8 +18,8 @@ Including another URLconf
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
-from django.http import HttpResponse
-from django.urls import include, path
+from django.http import HttpResponse, HttpResponseRedirect
+from django.urls import include, path, re_path, reverse
 
 from config.api import api
 from core.views import (
@@ -31,7 +31,32 @@ from core.views import (
     upload_logo,
 )
 
+
+def _legacy_admin_redirect(request, target):
+    """Send retired CutterProgram/RoutingPreset/PrintSize admin URLs to the new screens."""
+    url = reverse(target)
+    query = request.META.get("QUERY_STRING")
+    if query:
+        url = f"{url}?{query}"
+    return HttpResponseRedirect(url)
+
+
 urlpatterns = [
+    re_path(
+        r"^admin/impose/printsize(?:/.*)?$",
+        _legacy_admin_redirect,
+        {"target": "admin:impose_size_changelist"},
+    ),
+    re_path(
+        r"^admin/cutter/cutterprogram(?:/.*)?$",
+        _legacy_admin_redirect,
+        {"target": "admin:cutter_cutterprofile_changelist"},
+    ),
+    re_path(
+        r"^admin/routing/routingpreset(?:/.*)?$",
+        _legacy_admin_redirect,
+        {"target": "admin:routing_printerprofile_changelist"},
+    ),
     path("admin/", admin.site.urls),
     path("api/", api.urls),
     path("ping/", lambda r: HttpResponse("pong"), name="ping"),

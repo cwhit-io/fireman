@@ -1,8 +1,8 @@
 """Admin form for geometry-only CutterProfile.
 
-Geometry is stored in points but staff enter inches, matching the
-ImpositionTemplate admin form. ``pair_template`` is an admin-only convenience
-that pairs the saved profile into a template in the same save.
+Geometry is stored in points but staff enter inches. ``pair_template`` is an
+admin-only convenience that pairs the saved profile into a template in the
+same save.
 """
 
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation

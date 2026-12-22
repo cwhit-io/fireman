@@ -296,7 +296,7 @@ _DUPLEX_TO_EF = {
 
 
 def build_cups_preset_from_spec(spec):
-    """Build a RoutingPreset-shaped adapter from a resolved JobSpec.
+    """Build a preset-shaped adapter (CUPS options) from a resolved JobSpec.
 
     The CUPS fallback uses the same profile print settings and PaperStock media
     identity: duplex/color/copies, Fiery options, extra lpr options, queue,
@@ -338,11 +338,7 @@ def build_cups_preset_from_spec(spec):
             if value and not value.upper().endswith("DEF"):
                 options[target] = value
 
-    name = (
-        print_spec.printer_profile_name
-        or print_spec.legacy_routing_preset_name
-        or "JobSpec"
-    )
+    name = print_spec.printer_profile_name or "JobSpec"
     return SimpleNamespace(
         name=name,
         printer_queue=print_spec.printer_queue or "fiery_hold",

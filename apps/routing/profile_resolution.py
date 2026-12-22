@@ -1,6 +1,6 @@
 """Deterministic PaperStock matching for needs_review PrinterProfiles.
 
-Uses only the legacy RoutingPreset's media options and the local PaperStock
+Uses Fiery media options (e.g. from a PrinterProfile or historical preset) and the local PaperStock
 rows (synced fiery_* catalog identity when present, otherwise local name +
 sheet dimensions).  It never invents a stock or touches pricing.  Profiles
 whose options match zero or multiple local stocks stay flagged for review.

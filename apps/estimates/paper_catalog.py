@@ -506,11 +506,12 @@ def build_match_report(stocks: list[PaperStock], catalog: list[dict]) -> dict:
 
 
 def _pricing_mismatches(stocks: list[PaperStock]) -> dict:
-    """Shadow-check local PaperStock pricing against pricing.STOCKS."""
-    from .pricing import STOCKS
+    """Shadow-check local PaperStock pricing against the frozen rate sheet."""
+    from .rate_sheet import load_rate_sheet
 
+    rate_sheet = load_rate_sheet()
     stock_rows = {stock.key: stock for stock in stocks}
-    pricing = {item.key: item for item in STOCKS}
+    pricing = {item["key"]: item for item in rate_sheet}
     mismatches: list[dict] = []
     for key, item in pricing.items():
         row = stock_rows.get(key)
@@ -518,22 +519,20 @@ def _pricing_mismatches(stocks: list[PaperStock]) -> dict:
             mismatches.append({"key": key, "problem": "missing PaperStock row"})
             continue
         fields: list[str] = []
-        if row.name != item.name:
+        if row.name != item["name"]:
             fields.append("name")
-        if row.kind != item.kind:
+        if row.kind != item["kind"]:
             fields.append("kind")
-        expected_price = (
-            Decimal(str(item.price_per_m)) if item.price_per_m is not None else None
-        )
+        expected_price = item["price_per_m"]
         if row.price_per_m != expected_price:
             fields.append("price_per_m")
-        if (row.cmp_item or "") != (item.cmp_item or ""):
+        if (row.cmp_item or "") != (item.get("cmp_item") or ""):
             fields.append("cmp_item")
-        if bool(row.core) != bool(item.core):
+        if bool(row.core) != bool(item.get("core")):
             fields.append("core")
-        if row.carton != item.carton:
+        if row.carton != item.get("carton"):
             fields.append("carton")
-        if (row.notes or "") != (item.note or ""):
+        if (row.notes or "") != (item.get("note") or ""):
             fields.append("notes")
         if fields:
             mismatches.append(

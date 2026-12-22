@@ -215,7 +215,7 @@ def fireman_upload(
     pdf_base64: str = "",
     name: str = "",
     product_type: str = "",
-    routing_preset_id: int = 0,
+    printer_profile_id: int = 0,
     file_url: str = "",
     duplex: DuplexArg = None,
     fit_mode: FitArg = None,
@@ -233,8 +233,8 @@ def fireman_upload(
     name: job name (defaults to the file name). Preserved for every source.
     product_type: business_card, postcard, rack_card, flyer, brochure,
       envelope, sticker, or other.
-    Optional routing_preset_id assigns job.routing_preset so a later
-    fireman_send can reach Fiery (send_job_task no-ops without a preset).
+    Optional printer_profile_id assigns a per-job PrinterProfile override; a
+    template with a paired PrinterProfile is still required for impose/send.
     Optional duplex / fit_mode set the job's double-sided and fit options
     (exact Fireman enums). If the live Fireman API does not accept them yet,
     the tool refuses before uploading rather than silently dropping them.
@@ -250,24 +250,24 @@ def fireman_upload(
             pdf_base64=pdf_base64 or None,
             file_url=file_url or None,
         )
-        preset_id = routing_preset_id if routing_preset_id else None
+        profile_id = printer_profile_id if printer_profile_id else None
         job = client.upload_pdf(
             filename=filename,
             content=content,
             name=name or filename,
             product_type=product_type,
-            routing_preset_id=preset_id,
+            printer_profile_id=profile_id,
             duplex=duplex,
             fit_mode=fit_mode,
         )
         notes = [
             "Job created and process_job_task queued. "
             + (
-                f"routing_preset_id={preset_id}."
-                if preset_id
+                f"printer_profile_id={profile_id}."
+                if profile_id
                 else (
-                    "No routing_preset assigned; pass routing_preset_id or "
-                    "set it on fireman_send, otherwise send_job_task no-ops."
+                    "No printer_profile assigned; the template's paired "
+                    "PrinterProfile is used at impose/send."
                 )
             )
         ]
@@ -352,33 +352,45 @@ def fireman_impose(
 
 
 @mcp.tool()
-def fireman_list_presets() -> dict[str, Any]:
-    """List active routing presets (GET /api/routing/presets).
+def fireman_list_printer_profiles() -> dict[str, Any]:
+    """List active printer profiles (GET /api/routing/printer-profiles).
 
-    Presets include fiery_options, extra_lpr_options, and printer_queue
-    (the CUPS queue; the Fiery API transport always submits to Hold).
-    Print path is Fiery/CUPS, not Brother email-to-print.
+    Each profile pairs print settings (copies, duplex, color_mode, finishing,
+    fiery_options, extra_lpr_options, fiery_preset_id, queue/Hold) with a
+    PaperStock (paper_stock_key) carrying the Fiery media identity. Print path
+    is Fiery/CUPS, not Brother email-to-print.
     """
     try:
-        presets = _client().list_presets()
-        count = len(presets) if isinstance(presets, list) else None
-        return {"ok": True, "count": count, "presets": presets}
+        profiles = _client().list_printer_profiles()
+        count = len(profiles) if isinstance(profiles, list) else None
+        return {"ok": True, "count": count, "printer_profiles": profiles}
     except Exception as exc:
         return error_payload(exc)
 
 
 @mcp.tool()
+def fireman_list_presets() -> dict[str, Any]:
+    """Deprecated alias for fireman_list_printer_profiles."""
+    result = fireman_list_printer_profiles()
+    if result.get("ok") and "printer_profiles" in result:
+        result = {**result, "presets": result["printer_profiles"]}
+    return result
+
+
+@mcp.tool()
 def fireman_send(
     job_id: str,
-    routing_preset_id: int = 0,
+    printer_profile_id: int = 0,
     duplex: DuplexArg = None,
 ) -> dict[str, Any]:
     """Queue a job to the Fiery via Fireman (POST /api/routing/{job_id}/send).
 
-    This only enqueues send_job_task. That task requires job.routing_preset
-    and uses job.imposed_file or job.file, then CUPS to the Fiery.
-    Pass routing_preset_id to set the preset on the job before queueing.
-    duplex overrides the preset's duplex for this send only (exact Fireman
+    This only enqueues send_job_task, which resolves the job's JobSpec from
+    its imposition template + paired PrinterProfile (and JobSpec snapshot) and
+    uses job.imposed_file or job.file to reach the Fiery. Pass
+    printer_profile_id to override the template's profile for this job before
+    queueing.
+    duplex overrides the profile's duplex for this send only (exact Fireman
     enum: simplex / duplex_long / duplex_short). If the live API does not
     accept it yet, the tool refuses and nothing is sent.
     Fit/scaling is baked in at imposition (fit_mode on fireman_impose /
@@ -390,16 +402,17 @@ def fireman_send(
     try:
         client = _client()
         client.require_params("post", SEND_PATH, _option_params(duplex, None))
-        preset_id = routing_preset_id if routing_preset_id else None
-        result = client.send_job(job_id, routing_preset_id=preset_id, duplex=duplex)
+        profile_id = printer_profile_id if printer_profile_id else None
+        result = client.send_job(job_id, printer_profile_id=profile_id, duplex=duplex)
         return {
             "ok": True,
             "queued": result,
             "options": {"duplex": duplex},
             "note": (
-                "send_job_task queued. If the job has no routing_preset, "
-                "Celery logs a warning and does not print. Check Fireman "
-                "job status / celery logs; do not assume paper came out."
+                "send_job_task queued. The job must have an imposition template "
+                "with a paired PrinterProfile or a per-job printer_profile; "
+                "otherwise Celery logs a warning and does not print. Check "
+                "Fireman job status / celery logs; do not assume paper came out."
             ),
         }
     except Exception as exc:
@@ -415,7 +428,7 @@ def fireman_upload_and_print(
     wait_seconds: float = 15.0,
     poll_interval: float = 0.5,
     impose_template_id: int = 0,
-    routing_preset_id: int = 0,
+    printer_profile_id: int = 0,
     file_url: str = "",
     duplex: DuplexArg = None,
     fit_mode: FitArg = None,
@@ -435,15 +448,16 @@ def fireman_upload_and_print(
 
     Steps:
       0. If file_url: fetch the PDF server-side (fails before any upload)
-      1. POST /api/jobs/upload (optional routing_preset_id, duplex, fit_mode)
+      1. POST /api/jobs/upload (optional printer_profile_id, duplex, fit_mode)
       2. Optionally POST /api/impose/{id}/impose if impose_template_id > 0
       3. Poll GET /api/jobs/{id} until status leaves pending/processing,
          or wait_seconds elapses
-      4. POST /api/routing/{id}/send (optional routing_preset_id, duplex)
+      4. POST /api/routing/{id}/send (optional printer_profile_id, duplex)
 
     Limitations:
-      - send_job_task no-ops without job.routing_preset. Pass
-        routing_preset_id on upload and/or send.
+      - send_job_task needs an imposition template whose paired PrinterProfile
+        resolves a JobSpec. Pass impose_template_id or use fireman_impose
+        before fireman_send; a per-job printer_profile_id can override it.
       - Without a template, process_job_task may leave status=processing.
       - Polling cannot wait for paper; send only queues Celery.
       - Print path is Fiery/CUPS (e.g. fiery_hold), not Brother email.
@@ -464,14 +478,15 @@ def fireman_upload_and_print(
             pdf_base64=pdf_base64 or None,
             file_url=file_url or None,
         )
-        preset_id = routing_preset_id if routing_preset_id else None
+        profile_id = printer_profile_id if printer_profile_id else None
         job = job_as_dict(
             client.upload_pdf(
                 filename=filename,
                 content=content,
                 name=name or filename,
                 product_type=product_type,
-                routing_preset_id=preset_id,
+                template_id=impose_template_id or None,
+                printer_profile_id=profile_id,
                 duplex=duplex,
                 fit_mode=fit_mode,
             )
@@ -498,10 +513,11 @@ def fireman_upload_and_print(
             )
 
         send_result = client.send_job(
-            job_id, routing_preset_id=preset_id, duplex=duplex
+            job_id, printer_profile_id=profile_id, duplex=duplex
         )
         notes.append(
-            "send_job_task queued. Without routing_preset the worker will "
+            "send_job_task queued. The job needs a template with a paired "
+            "PrinterProfile or a printer_profile override, or the worker will "
             "not print. First real print needs operator/CoS approval."
         )
         return {

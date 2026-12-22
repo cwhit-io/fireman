@@ -1,5 +1,5 @@
 """
-Custom admin form for RoutingPreset.
+Custom admin form for PrinterProfile.
 
 Replaces the raw fiery_options JSONField textarea with organised sections of
 <select> dropdowns, one per PPD key.  POST values are collected under the name
@@ -15,7 +15,7 @@ from django.utils.html import conditional_escape
 from django.utils.safestring import mark_safe
 
 from .fiery_options import FIERY_OPTION_SECTIONS
-from .models import PrinterProfile, RoutingPreset
+from .models import PrinterProfile
 
 # Sections that should be expanded (open) by default in the admin form.
 _DEFAULT_OPEN = {
@@ -133,30 +133,6 @@ class FieryOptionsFormField(forms.Field):
             except (json.JSONDecodeError, TypeError):
                 return {}
         return value or {}
-
-
-class RoutingPresetAdminForm(forms.ModelForm):
-    fiery_options = FieryOptionsFormField(
-        required=False,
-        label="Fiery Print Options",
-        help_text=(
-            "Options left at \u201c\u2014 printer default \u2014\u201d are not sent to the"
-            " printer. Only explicitly selected values are included in the"
-            " print command. These dropdowns are matched to the current"
-            " `fiery_hold` PPD capabilities where available."
-        ),
-    )
-
-    class Meta:
-        model = RoutingPreset
-        fields = [
-            "name",
-            "printer_queue",
-            "copies",
-            "fiery_options",
-            "extra_lpr_options",
-            "active",
-        ]
 
 
 class PrinterProfileAdminForm(forms.ModelForm):

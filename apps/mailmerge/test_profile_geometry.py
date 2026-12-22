@@ -44,12 +44,6 @@ def test_mail_merge_uses_cutter_profile_sheet_grid_and_margins():
         name="Mailmerge Profile Template",
         cutter_profile=profile,
         allow_mailmerge=True,
-        sheet_width=Decimal("100"),
-        sheet_height=Decimal("100"),
-        cut_width=Decimal("50"),
-        cut_height=Decimal("50"),
-        columns=1,
-        rows=1,
     )
     csv_bytes = (
         b"no,name,primary street,city-state-zip,imbno\n"

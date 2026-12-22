@@ -199,14 +199,16 @@ class FiremanClient:
         content: bytes,
         name: str = "",
         product_type: str = "",
-        routing_preset_id: int | None = None,
+        printer_profile_id: int | None = None,
+        template_id: int | None = None,
+        paper_stock_id: int | None = None,
         duplex: str | None = None,
         fit_mode: str | None = None,
     ) -> Any:
         """POST /api/jobs/upload.
 
         Fireman's Ninja signature takes ``file`` as multipart and every scalar
-        (name, product_type, routing_preset_id, ...) as a *query* parameter.
+        (name, product_type, printer_profile_id, ...) as a *query* parameter.
         Scalars sent as multipart form fields are silently ignored, which is
         why name/product_type used to be dropped (job named after the file).
         """
@@ -219,8 +221,12 @@ class FiremanClient:
             params["name"] = name
         if product_type:
             params["product_type"] = product_type
-        if routing_preset_id is not None:
-            params["routing_preset_id"] = routing_preset_id
+        if printer_profile_id is not None:
+            params["printer_profile_id"] = printer_profile_id
+        if template_id is not None:
+            params["template_id"] = template_id
+        if paper_stock_id is not None:
+            params["paper_stock_id"] = paper_stock_id
         if duplex:
             params["duplex"] = duplex
         if fit_mode:
@@ -290,18 +296,22 @@ class FiremanClient:
             }
         return out
 
+    def list_printer_profiles(self) -> Any:
+        return self.get("/api/routing/printer-profiles")
+
     def list_presets(self) -> Any:
-        return self.get("/api/routing/presets")
+        """Backward-compatible alias for :meth:`list_printer_profiles`."""
+        return self.list_printer_profiles()
 
     def send_job(
         self,
         job_id: str,
-        routing_preset_id: int | None = None,
+        printer_profile_id: int | None = None,
         duplex: str | None = None,
     ) -> Any:
         params: dict[str, Any] = {}
-        if routing_preset_id is not None:
-            params["routing_preset_id"] = routing_preset_id
+        if printer_profile_id is not None:
+            params["printer_profile_id"] = printer_profile_id
         if duplex:
             params["duplex"] = duplex
         return self.post(f"/api/routing/{job_id}/send", params=params or None)

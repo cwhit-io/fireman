@@ -22,36 +22,53 @@ _PRINTER_QUEUE_DESCRIPTION = (
 _FIERY_OPTIONS_DESCRIPTION = (
     "Fiery PPD options as key=value strings (for example "
     "{'EFMediaType': 'Plain', 'InputSlot': 'Tray1'}). See "
-    "GET /api/routing/presets/options for available keys and values."
+    "GET /api/routing/printer-profiles/options for available keys and values."
 )
 
 
-class RoutingPresetOut(Schema):
-    """Routing preset details returned by the API."""
+class PrinterProfileOut(Schema):
+    """Printer profile details returned by the API."""
 
     id: int
     name: str
+    paper_stock_id: int | None = None
+    paper_stock_key: str | None = None
+    paper_stock_name: str | None = None
     printer_queue: str = Field(description=_PRINTER_QUEUE_DESCRIPTION)
     copies: int
+    duplex: str = "auto"
+    color_mode: str = "auto"
+    finishing: str = ""
     fiery_options: dict[str, str] = Field(description=_FIERY_OPTIONS_DESCRIPTION)
     extra_lpr_options: str
+    fiery_preset_id: str = ""
+    hold: bool = True
     active: bool
+    needs_review: bool = False
+    notes: str = ""
 
-    class Config:
-        from_attributes = True
 
-
-class RoutingPresetIn(Schema):
-    """Fields required to create a routing preset."""
+class PrinterProfileIn(Schema):
+    """Fields required to create a printer profile."""
 
     name: str
-    printer_queue: str = Field(default="fiery", description=_PRINTER_QUEUE_DESCRIPTION)
+    paper_stock_key: str | None = None
+    printer_queue: str = Field(
+        default="fiery_hold", description=_PRINTER_QUEUE_DESCRIPTION
+    )
     copies: int = Field(default=1, ge=1)
+    duplex: str = "auto"
+    color_mode: str = "auto"
+    finishing: str = ""
     fiery_options: dict[str, str] = Field(
         default_factory=dict, description=_FIERY_OPTIONS_DESCRIPTION
     )
     extra_lpr_options: str = ""
+    fiery_preset_id: str = ""
+    hold: bool = True
     active: bool = True
+    needs_review: bool = False
+    notes: str = ""
 
 
 class FieryOptionChoiceOut(Schema):
@@ -70,38 +87,66 @@ class FieryOptionSectionOut(Schema):
     options: list[FieryOptionOut]
 
 
-class RoutingPresetOptionsOut(Schema):
-    """Option metadata for building RoutingPreset.fiery_options."""
+class PrinterProfileOptionsOut(Schema):
+    """Option metadata for building PrinterProfile.fiery_options."""
 
     sections: list[FieryOptionSectionOut]
     notes: list[str]
 
 
+def _profile_out(profile) -> dict:
+    stock = profile.paper_stock if profile.paper_stock_id else None
+    return {
+        "id": profile.pk,
+        "name": profile.name,
+        "paper_stock_id": profile.paper_stock_id,
+        "paper_stock_key": stock.key if stock else None,
+        "paper_stock_name": stock.name if stock else None,
+        "printer_queue": profile.printer_queue,
+        "copies": profile.copies,
+        "duplex": profile.duplex,
+        "color_mode": profile.color_mode,
+        "finishing": profile.finishing,
+        "fiery_options": profile.fiery_options or {},
+        "extra_lpr_options": profile.extra_lpr_options,
+        "fiery_preset_id": profile.fiery_preset_id,
+        "hold": profile.hold,
+        "active": profile.active,
+        "needs_review": profile.needs_review,
+        "notes": profile.notes,
+    }
+
+
 @router.get(
-    "/presets", response=list[RoutingPresetOut], summary="List active routing presets"
+    "/printer-profiles",
+    response=list[PrinterProfileOut],
+    summary="List active printer profiles",
 )
-def list_presets(request):
-    """Return all active routing presets.
+def list_printer_profiles(request):
+    """Return all active printer profiles."""
+    from apps.routing.models import PrinterProfile
 
-    ``printer_queue`` is the CUPS queue; the Fiery API transport always
-    submits to Hold.
-    """
-    from apps.routing.models import RoutingPreset
-
-    return list(RoutingPreset.objects.filter(active=True))
+    profiles = PrinterProfile.objects.filter(active=True).select_related("paper_stock")
+    return [_profile_out(profile) for profile in profiles]
 
 
 @router.get(
-    "/presets/options",
-    response=RoutingPresetOptionsOut,
-    summary="List Fiery option metadata for routing presets",
+    "/presets",
+    response=list[PrinterProfileOut],
+    summary="List active printer profiles (legacy alias)",
+    include_in_schema=False,
 )
-def preset_options(request):
-    """Return option keys, labels, and choices used in ``fiery_options``.
+def list_presets_alias(request):
+    return list_printer_profiles(request)
 
-    The Fiery API transport always submits to the Hold queue; ``printer_queue``
-    applies only to the CUPS transport.
-    """
+
+@router.get(
+    "/printer-profiles/options",
+    response=PrinterProfileOptionsOut,
+    summary="List Fiery option metadata for printer profiles",
+)
+def printer_profile_options(request):
+    """Return option keys, labels, and choices used in ``fiery_options``."""
     from .fiery_options import FIERY_OPTION_SECTIONS
 
     return {
@@ -129,43 +174,62 @@ def preset_options(request):
     }
 
 
-@router.post("/presets", response=RoutingPresetOut, summary="Create a routing preset")
-def create_preset(request, data: RoutingPresetIn):
-    """Create and persist a new routing preset.
+@router.get(
+    "/presets/options",
+    response=PrinterProfileOptionsOut,
+    summary="List Fiery option metadata for printer profiles (legacy alias)",
+    include_in_schema=False,
+)
+def preset_options_alias(request):
+    return printer_profile_options(request)
 
-    Use ``fiery_options`` for printer settings. ``printer_queue`` is stored for
-    the CUPS transport; the Fiery API transport always submits to Hold.
-    """
-    from apps.routing.models import RoutingPreset
 
-    return RoutingPreset.objects.create(**data.dict())
+@router.post(
+    "/printer-profiles",
+    response=PrinterProfileOut,
+    summary="Create a printer profile",
+)
+def create_printer_profile(request, data: PrinterProfileIn):
+    """Create and persist a new printer profile."""
+    from apps.estimates.models import PaperStock
+    from apps.routing.models import PrinterProfile
+
+    fields = data.dict()
+    stock_key = fields.pop("paper_stock_key", None)
+    if stock_key:
+        stock = PaperStock.objects.filter(key=stock_key).first()
+        if stock is None:
+            raise HttpError(400, f"Unknown paper stock key {stock_key!r}.")
+        fields["paper_stock"] = stock
+    profile = PrinterProfile.objects.create(**fields)
+    return _profile_out(profile)
 
 
 @router.post("/{job_id}/send", summary="Queue a job for sending to the printer")
 def send_job(
     request,
     job_id: str,
-    routing_preset_id: int | None = None,
+    printer_profile_id: int | None = None,
     duplex: DuplexMode | None = None,
 ):
     """Enqueue the send-to-printer task for *job_id*.
 
-    Optional routing_preset_id is saved on the job before queueing
-    send_job_task (which uses job.routing_preset).
+    Optional printer_profile_id sets a per-job PrinterProfile override before
+    queueing send_job_task (which resolves the job through its JobSpec).
 
     Optional duplex (simplex / duplex_long / duplex_short) overrides the
-    preset's duplex for this send only (EFDuplex for Fiery PPD presets,
-    sides= for plain CUPS presets).
+    profile's duplex for this send only.
     """
     from apps.jobs.models import PrintJob
-    from apps.routing.models import RoutingPreset
+    from apps.routing.models import PrinterProfile
     from apps.routing.tasks import send_job_task
 
-    if routing_preset_id is not None:
+    if printer_profile_id is not None:
         job = get_object_or_404(PrintJob, pk=job_id)
-        preset = get_object_or_404(RoutingPreset, pk=routing_preset_id)
-        job.routing_preset = preset
-        job.save(update_fields=["routing_preset"])
+        profile = get_object_or_404(PrinterProfile, pk=printer_profile_id)
+        job.printer_profile = profile
+        job.job_spec = {}
+        job.save(update_fields=["printer_profile", "job_spec"])
 
     if duplex is not None:
         send_job_task.delay(job_id, duplex_override=duplex)
@@ -174,7 +238,7 @@ def send_job(
     return {
         "queued": True,
         "job_id": job_id,
-        "routing_preset_id": routing_preset_id,
+        "printer_profile_id": printer_profile_id,
         "duplex": duplex,
     }
 

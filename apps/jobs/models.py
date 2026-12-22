@@ -123,19 +123,13 @@ class PrintJob(models.Model):
         on_delete=models.SET_NULL,
         related_name="jobs",
     )
-    cutter_program = models.ForeignKey(
-        "cutter.CutterProgram",
+    printer_profile = models.ForeignKey(
+        "routing.PrinterProfile",
         null=True,
         blank=True,
         on_delete=models.SET_NULL,
-        related_name="jobs",
-    )
-    routing_preset = models.ForeignKey(
-        "routing.RoutingPreset",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="jobs",
+        related_name="print_jobs",
+        help_text="Optional per-job PrinterProfile override; defaults to the template's profile.",
     )
     paper_stock = models.ForeignKey(
         "estimates.PaperStock",
@@ -226,8 +220,6 @@ class PrintJob(models.Model):
         profile = self.effective_cutter_profile
         if profile is not None:
             return str(profile.duplo_code or "")
-        if self.cutter_program_id and self.cutter_program is not None:
-            return str(self.cutter_program.duplo_code or "")
         return ""
 
     @property
@@ -238,18 +230,11 @@ class PrintJob(models.Model):
         profile = self.effective_cutter_profile
         if profile is not None:
             return bool(profile.print_barcode)
-        tmpl = self._effective_template()
-        if tmpl is not None:
-            return bool(tmpl.print_barcode)
         return True
 
     @property
     def has_cutter(self) -> bool:
-        if self.effective_cutter_profile is not None:
-            return True
-        if self.cutter_duplo_code:
-            return True
-        return bool(self.cutter_program_id)
+        return self.effective_cutter_profile is not None or bool(self.cutter_duplo_code)
 
     @property
     def printer_display_name(self) -> str:
@@ -258,30 +243,23 @@ class PrintJob(models.Model):
             name = str(print_block.get("printer_profile_name") or "").strip()
             if name:
                 return name
-            legacy = str(print_block.get("legacy_routing_preset_name") or "").strip()
-            if legacy:
-                return legacy
+        if self.printer_profile_id and self.printer_profile is not None:
+            return self.printer_profile.name
         tmpl = self._effective_template()
-        if tmpl is not None:
-            if tmpl.printer_profile_id and tmpl.printer_profile is not None:
-                return tmpl.printer_profile.name
-            if tmpl.routing_preset_id and tmpl.routing_preset is not None:
-                return tmpl.routing_preset.name
-        if self.routing_preset_id and self.routing_preset is not None:
-            return self.routing_preset.name
+        if (
+            tmpl is not None
+            and tmpl.printer_profile_id
+            and tmpl.printer_profile is not None
+        ):
+            return tmpl.printer_profile.name
         return ""
 
     @property
     def has_printer_target(self) -> bool:
         print_block = self._spec_print()
-        if print_block is not None and print_block.get("source") in {
-            "printer_profile",
-            "legacy_routing_preset",
-        }:
+        if print_block is not None and print_block.get("source") == "printer_profile":
             return True
-        if self.printer_display_name:
-            return True
-        return bool(self.routing_preset_id)
+        return bool(self.printer_display_name)
 
     @property
     def paper_stock_display(self) -> str:
