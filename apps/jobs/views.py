@@ -14,11 +14,14 @@ from django.utils import timezone
 from django.views import View
 from django.views.generic import DeleteView, DetailView, ListView
 
+from apps.estimates.models import PaperStock
 from apps.impose.image_utils import image_to_contentfile
+from apps.impose.jobspec import JobSpecError, job_spec_from_job, resolve_job_spec
 from apps.impose.models import ImpositionTemplate, ProductCategory
 
 from .models import PrintJob
 from .services import (
+    _routing_override_for_job,
     compute_fiery_name,
     validate_pdf_file,
 )
@@ -36,6 +39,10 @@ def _apply_job_search(qs, query: str):
         models.Q(name__icontains=query)
         | models.Q(notes__icontains=query)
         | models.Q(imposition_template__name__icontains=query)
+        | models.Q(imposition_template__cutter_profile__name__icontains=query)
+        | models.Q(imposition_template__cutter_profile__duplo_code__icontains=query)
+        | models.Q(paper_stock__name__icontains=query)
+        | models.Q(paper_stock__key__icontains=query)
         | models.Q(cutter_program__name__icontains=query)
         | models.Q(cutter_program__duplo_code__icontains=query)
     )
@@ -45,19 +52,45 @@ def _preview_grid_for_template(template) -> dict | None:
     """Effective geometry for the job-detail cut-line overlay (matches imposition)."""
     if template is None:
         return None
-    cut_dims = template.effective_cut_dims
-    if not cut_dims:
+    from apps.impose.jobspec import resolve_geometry
+
+    geometry, _warnings = resolve_geometry(template, validate_fit=False, warn=False)
+    if geometry.cut_width is None or geometry.cut_height is None:
         return None
-    sheet_dims = template.effective_sheet_dims
     return {
-        "cut_w_pt": float(cut_dims[0]),
-        "cut_h_pt": float(cut_dims[1]),
-        "sheet_w_pt": float(sheet_dims[0]) if sheet_dims else None,
-        "sheet_h_pt": float(sheet_dims[1]) if sheet_dims else None,
-        "bleed_pt": float(template.bleed or 0),
-        "columns": int(template.columns or 1),
-        "rows": int(template.rows or 1),
+        "cut_w_pt": float(geometry.cut_width),
+        "cut_h_pt": float(geometry.cut_height),
+        "sheet_w_pt": float(geometry.sheet_width),
+        "sheet_h_pt": float(geometry.sheet_height),
+        "bleed_pt": float(geometry.bleed),
+        "columns": int(geometry.columns),
+        "rows": int(geometry.rows),
     }
+
+
+def _template_sheet_size(template) -> tuple[float, float] | None:
+    if template is None:
+        return None
+    from apps.impose.jobspec import resolve_geometry
+
+    geometry, _warnings = resolve_geometry(template, validate_fit=False, warn=False)
+    return (geometry.sheet_width, geometry.sheet_height)
+
+
+def _matching_paper_stocks(template):
+    sheet = _template_sheet_size(template)
+    if sheet is None:
+        return PaperStock.objects.none()
+    width, height = sheet
+    qs = (
+        PaperStock.objects.filter(active=True, kind=PaperStock.Kind.SHEET)
+        .select_related("sheet_size")
+        .order_by("id")
+    )
+    return qs.filter(
+        models.Q(sheet_size__width=width, sheet_size__height=height)
+        | models.Q(sheet_size__width=height, sheet_size__height=width)
+    )
 
 
 class JobListView(LoginRequiredMixin, ListView):
@@ -76,7 +109,12 @@ class JobListView(LoginRequiredMixin, ListView):
             .filter(is_saved=False)
             .select_related(
                 "imposition_template__sheet_size",
+                "imposition_template__cutter_profile",
+                "imposition_template__printer_profile",
+                "imposition_template__routing_preset",
+                "paper_stock",
                 "cutter_program",
+                "routing_preset",
             )
             .defer(
                 "preflight_rules_triggered",
@@ -100,7 +138,12 @@ class JobListView(LoginRequiredMixin, ListView):
             )
         ctx["saved_jobs"] = _apply_job_search(
             saved_qs.select_related(
-                "imposition_template__sheet_size", "cutter_program", "routing_preset"
+                "imposition_template__sheet_size",
+                "imposition_template__cutter_profile",
+                "imposition_template__printer_profile",
+                "cutter_program",
+                "routing_preset",
+                "paper_stock",
             ).defer(
                 "preflight_rules_triggered",
                 "preflight_messages",
@@ -124,8 +167,13 @@ class JobDetailView(LoginRequiredMixin, DetailView):
             .get_queryset()
             .select_related(
                 "imposition_template__cutter_program",
+                "imposition_template__cutter_profile__sheet_size",
+                "imposition_template__cutter_profile__cut_size",
+                "imposition_template__printer_profile__paper_stock",
                 "imposition_template__cut_size",
                 "imposition_template__sheet_size",
+                "imposition_template__routing_preset",
+                "paper_stock",
                 "cutter_program",
                 "routing_preset",
             )
@@ -140,17 +188,35 @@ class JobDetailView(LoginRequiredMixin, DetailView):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx["templates"] = ImpositionTemplate.objects.select_related(
-            "product_category", "routing_preset"
+            "product_category",
+            "routing_preset",
+            "cutter_profile",
+            "printer_profile",
         ).order_by("name")
         job = self.object
         tmpl = job.imposition_template
         if tmpl:
-            per_sheet = (tmpl.columns or 1) * (tmpl.rows or 1)
+            grid = _preview_grid_for_template(tmpl)
+            per_sheet = (grid["columns"] * grid["rows"]) if grid else 1
             ctx["per_sheet"] = per_sheet
             if job.pages_are_unique and job.page_count and per_sheet:
                 sheets_needed = math.ceil(job.page_count / per_sheet)
                 ctx["sheets_needed"] = sheets_needed
                 ctx["sheets_remaining"] = max(sheets_needed - 1, 0)
+            ctx["paper_stocks"] = _matching_paper_stocks(tmpl)
+        else:
+            ctx["paper_stocks"] = PaperStock.objects.none()
+        spec = None
+        try:
+            spec = job_spec_from_job(job, use_snapshot=True)
+        except JobSpecError:
+            spec = None
+        ctx["job_spec"] = spec
+        ctx["current_paper_stock_id"] = (
+            job.paper_stock_id
+            or (spec.media.paper_stock_id if spec is not None else None)
+            or (tmpl.default_paper_stock_id if tmpl is not None else None)
+        )
         ctx["preview_grid"] = _preview_grid_for_template(tmpl)
         ctx["fiery_name"] = compute_fiery_name(job)
         return ctx
@@ -165,6 +231,10 @@ class JobUploadView(LoginRequiredMixin, View):
             "product_category",
             "routing_preset",
             "cutter_program",
+            "cutter_profile__sheet_size",
+            "cutter_profile__cut_size",
+            "printer_profile__paper_stock",
+            "paper_stock",
             "cut_size",
             "sheet_size",
         ).order_by("cut_width", "cut_height", "name")
@@ -181,12 +251,18 @@ class JobUploadView(LoginRequiredMixin, View):
             .order_by("sort_last", "name")
         )
         category_total = categories.count() + 1
+        paper_stocks = (
+            PaperStock.objects.filter(active=True, kind=PaperStock.Kind.SHEET)
+            .select_related("sheet_size")
+            .order_by("id")
+        )
         return {
             "templates": qs,
             "product_categories": categories,
             "category_columns": max(1, (category_total + 1) // 2),
             "selected_category": str(category_id) if category_id else "",
             "selected_template": str(selected_template or ""),
+            "paper_stocks": paper_stocks,
         }
 
     def get(self, request):
@@ -238,11 +314,36 @@ class JobUploadView(LoginRequiredMixin, View):
             return render(request, self.template_name, _error_ctx(), status=400)
         try:
             template = ImpositionTemplate.objects.select_related(
-                "cutter_program", "routing_preset"
+                "cutter_program",
+                "routing_preset",
+                "cutter_profile__sheet_size",
+                "cutter_profile__cut_size",
+                "printer_profile__paper_stock",
+                "paper_stock",
             ).get(pk=int(template_id))
         except (ImpositionTemplate.DoesNotExist, ValueError):
             messages.error(request, "Selected template not found.")
             return render(request, self.template_name, _error_ctx(), status=400)
+
+        paper_stock_override = None
+        paper_stock_id = request.POST.get("paper_stock_id", "").strip()
+        if paper_stock_id:
+            paper_stock_override = PaperStock.objects.filter(
+                pk=paper_stock_id, active=True
+            ).first()
+            if paper_stock_override is None:
+                messages.error(request, "Selected paper stock not found.")
+                return render(request, self.template_name, _error_ctx(), status=400)
+        try:
+            spec = resolve_job_spec(template, paper_stock_override=paper_stock_override)
+        except JobSpecError as exc:
+            messages.error(request, str(exc))
+            return render(request, self.template_name, _error_ctx(), status=400)
+        resolved_stock = None
+        if spec.media.paper_stock_id:
+            resolved_stock = PaperStock.objects.filter(
+                pk=spec.media.paper_stock_id
+            ).first()
 
         # Validate directly from the upload handle; only buffer bytes on repair.
         ok, repaired_bytes, pdf_warnings, meta = validate_pdf_file(file)
@@ -269,6 +370,8 @@ class JobUploadView(LoginRequiredMixin, View):
             imposition_template=template,
             cutter_program=template.cutter_program,
             routing_preset=template.routing_preset,
+            paper_stock=resolved_stock,
+            job_spec=spec.to_dict(),
             owner=request.user if request.user.is_authenticated else None,
         )
         # Save clean uploads directly without copying into a bytes buffer.
@@ -327,7 +430,12 @@ class JobApplyTemplateView(LoginRequiredMixin, View):
 
         try:
             template = ImpositionTemplate.objects.select_related(
-                "cutter_program", "routing_preset"
+                "cutter_program",
+                "routing_preset",
+                "cutter_profile__sheet_size",
+                "cutter_profile__cut_size",
+                "printer_profile__paper_stock",
+                "paper_stock",
             ).get(pk=int(template_id))
         except (ImpositionTemplate.DoesNotExist, ValueError):
             messages.error(request, "Template not found.")
@@ -339,6 +447,29 @@ class JobApplyTemplateView(LoginRequiredMixin, View):
         fit_mode = request.POST.get("fit_mode", "")
         if fit_mode in PrintJob.FitMode.values:
             job.fit_mode = fit_mode
+        stock_override = job.paper_stock
+        try:
+            spec = resolve_job_spec(
+                template,
+                paper_stock_override=stock_override,
+                routing_preset_override=_routing_override_for_job(job, template),
+            )
+        except JobSpecError:
+            # A prior paper-stock override may not fit the new cutter geometry.
+            job.paper_stock = None
+            try:
+                spec = resolve_job_spec(
+                    template,
+                    routing_preset_override=_routing_override_for_job(job, template),
+                )
+            except JobSpecError as exc:
+                messages.error(request, str(exc))
+                return redirect("jobs:detail", pk=pk)
+        if spec.media.paper_stock_id:
+            job.paper_stock = PaperStock.objects.filter(
+                pk=spec.media.paper_stock_id
+            ).first()
+        job.job_spec = spec.to_dict()
         job.status = PrintJob.Status.PENDING
         job.preflight_status = ""
         job.preflight_rules_triggered = []
@@ -352,6 +483,8 @@ class JobApplyTemplateView(LoginRequiredMixin, View):
                 "cutter_program",
                 "routing_preset",
                 "fit_mode",
+                "paper_stock",
+                "job_spec",
                 "status",
                 "preflight_status",
                 "preflight_rules_triggered",
@@ -359,6 +492,7 @@ class JobApplyTemplateView(LoginRequiredMixin, View):
                 "preflight_images",
                 "preflight_notes",
                 "preflight_acknowledged",
+                "updated_at",
             ]
         )
         # Preflight + imposition run inside process_job_task.
@@ -590,8 +724,52 @@ class JobDownloadView(LoginRequiredMixin, View):
         return response
 
 
+class JobApplyPaperStockView(LoginRequiredMixin, View):
+    """Select/override the job's paper stock (must match cutter sheet size)."""
+
+    def post(self, request, pk):
+        if request.user.is_staff:
+            job = get_object_or_404(PrintJob, pk=pk)
+        else:
+            job = get_object_or_404(PrintJob, pk=pk, owner=request.user)
+        if not job.imposition_template_id:
+            messages.error(request, "Assign an imposition template first.")
+            return redirect("jobs:detail", pk=pk)
+
+        raw_id = request.POST.get("paper_stock_id", "").strip()
+        selected = None
+        if raw_id:
+            selected = PaperStock.objects.filter(pk=raw_id, active=True).first()
+            if selected is None:
+                messages.error(request, "Selected paper stock not found.")
+                return redirect("jobs:detail", pk=pk)
+
+        template = job.imposition_template
+        try:
+            spec = resolve_job_spec(
+                template,
+                paper_stock_override=selected,
+                routing_preset_override=_routing_override_for_job(job, template),
+            )
+        except JobSpecError as exc:
+            messages.error(request, str(exc))
+            return redirect("jobs:detail", pk=pk)
+
+        if spec.media.paper_stock_id:
+            job.paper_stock = PaperStock.objects.filter(
+                pk=spec.media.paper_stock_id
+            ).first()
+        else:
+            job.paper_stock = None
+        job.job_spec = spec.to_dict()
+        job.save(update_fields=["paper_stock", "job_spec", "updated_at"])
+        label = job.paper_stock.name if job.paper_stock_id else "template default"
+        messages.success(request, f"Paper stock set to {label}.")
+        return redirect("jobs:detail", pk=pk)
+
+
 class JobResendView(LoginRequiredMixin, View):
-    """Re-send an already-processed job to the printer."""
+    """Re-send an already-processed job to the printer using its JobSpec snapshot."""
 
     def post(self, request, pk):
         import os
@@ -606,7 +784,19 @@ class JobResendView(LoginRequiredMixin, View):
         if not job.imposed_file:
             messages.error(request, "No imposed file available to send.")
             return redirect("jobs:detail", pk=pk)
-        if not job.routing_preset:
+
+        spec = None
+        has_snapshot = isinstance(job.job_spec, dict) and bool(
+            job.job_spec.get("geometry")
+        )
+        if job.imposition_template_id or has_snapshot:
+            try:
+                spec = job_spec_from_job(job, use_snapshot=True)
+            except JobSpecError as exc:
+                messages.error(request, f"Could not resolve job specification: {exc}")
+                return redirect("jobs:detail", pk=pk)
+        use_spec = bool(spec is not None and spec.print.has_target)
+        if not use_spec and not job.routing_preset:
             messages.error(request, "No printer preset is assigned to this job.")
             return redirect("jobs:detail", pk=pk)
 
@@ -633,17 +823,20 @@ class JobResendView(LoginRequiredMixin, View):
                 send_path = tmp_path
 
             sheet_size_pt = None
-            if job.imposition_template_id:
-                tmpl = job.imposition_template
-                dims = tmpl.effective_sheet_dims if tmpl else None
-                if dims:
-                    sheet_size_pt = (float(dims[0]), float(dims[1]))
+            if use_spec:
+                sheet_size_pt = spec.sheet_size_pt
+            elif job.imposition_template_id:
+                sheet_size_pt = _template_sheet_size(job.imposition_template)
 
+            save_fields = ["status", "fiery_job_id", "printer_job_id"]
+            if use_spec and job.job_spec != spec.to_dict():
+                job.job_spec = spec.to_dict()
+                save_fields.append("job_spec")
             job_title = compute_fiery_name(job)
             job.fiery_job_id = ""
             job.printer_job_id = None
             job.status = PrintJob.Status.ROUTING
-            job.save(update_fields=["status", "fiery_job_id", "printer_job_id"])
+            job.save(update_fields=save_fields)
             result = send_to_fiery(
                 send_path,
                 job.routing_preset,
@@ -652,6 +845,7 @@ class JobResendView(LoginRequiredMixin, View):
                 print_user=f"Ember - {request.user.username}",
                 sheet_size_pt=sheet_size_pt,
                 via="lpr",
+                job_spec=spec if use_spec else None,
             )
             job.status = PrintJob.Status.SENT
             job.sent_at = timezone.now()
@@ -716,7 +910,8 @@ def calc_sheets(request, pk):
         finished_qty = 1
 
     tmpl = job.imposition_template
-    per_sheet = (tmpl.columns or 1) * (tmpl.rows or 1) if tmpl else 1
+    grid = _preview_grid_for_template(tmpl)
+    per_sheet = grid["columns"] * grid["rows"] if grid else 1
     sheets_needed = math.ceil(finished_qty / per_sheet) if per_sheet else 1
 
     ctx = {
@@ -726,7 +921,7 @@ def calc_sheets(request, pk):
         "per_sheet": per_sheet,
         "sheets_remaining": max(sheets_needed - 1, 0),
         "templates": ImpositionTemplate.objects.select_related(
-            "product_category", "routing_preset"
+            "product_category", "routing_preset", "cutter_profile", "printer_profile"
         ).order_by("name"),
         "preview_grid": _preview_grid_for_template(tmpl),
         "fiery_name": compute_fiery_name(job),

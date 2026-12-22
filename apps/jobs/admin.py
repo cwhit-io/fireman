@@ -106,6 +106,7 @@ class PrintJobAdmin(admin.ModelAdmin):
         "imposed_file_path_with_copy",
         "original_file_preview",
         "imposed_file_preview",
+        "job_spec",
         "created_at",
         "updated_at",
     ]

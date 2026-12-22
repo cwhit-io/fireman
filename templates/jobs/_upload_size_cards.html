@@ -5,6 +5,10 @@
     <input type="radio" name="template_id" value="{{ tmpl.pk }}" required
            class="sr-only"
            x-model="templateId"
+           data-sheet-size-id="{% if tmpl.cutter_profile and tmpl.cutter_profile.sheet_size_id %}{{ tmpl.cutter_profile.sheet_size_id }}{% elif tmpl.sheet_size_id %}{{ tmpl.sheet_size_id }}{% endif %}"
+           data-sheet-width="{{ tmpl.effective_sheet_width|default:'' }}"
+           data-sheet-height="{{ tmpl.effective_sheet_height|default:'' }}"
+           data-default-paper-stock="{{ tmpl.default_paper_stock_id|default:'' }}"
            :disabled="categoryId !== '' && categoryId !== '{{ tmpl.product_category_id|default:'' }}'"
            {% if selected_template == tmpl.pk|stringformat:'s' %}checked{% endif %}>
     <span class="tpl-shape" aria-hidden="true" title="Shape at actual proportions">

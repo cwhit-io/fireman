@@ -59,6 +59,17 @@ FIERY_VERIFY_SSL=False
 3. **Secret hygiene:** `FieryClient` never includes passwords, API keys (`accessrights`), or session cookies in logs, `__repr__`, or `FieryApiError` messages.
 4. **Streaming uploads:** `submit_pdf_to_hold()` streams the PDF directly from an open disk file handle rather than loading the entire PDF into RAM.
 
+## Paper Catalog (`pcmid`) and Server Preset (`preset`) Parameters
+
+Fiery API v5 documents `pcmid` and `preset` as job submission parameters
+(`POST /live/api/v5/jobs`) and PUT parameters (`PUT /live/api/v5/jobs/{id}`).
+`FieryClient.submit_pdf_to_hold()` sends them as top-level multipart fields,
+and `FieryClient.update_job_attributes()` sends them as PUT query parameters.
+JobSpec-based sends derive `pcmid` from the linked `PaperStock.fiery_pcmid` and
+`preset` from `PrinterProfile.fiery_preset_id`; the Hold-only guardrails remain
+unconditional. For CUPS fallback the equivalent preset adapter maps media
+identity to the Fiery PPD keys, including `EFPCMID`.
+
 ## Preset Mapping & Unmapped-Option Warnings
 
 `map_preset_to_fiery_attributes(preset, pdf_path=..., sheet_size_pt=..., copies=...)` converts an Ember `RoutingPreset` into Fiery API attributes:

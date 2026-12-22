@@ -325,6 +325,12 @@ def _map_single_option(
             warnings.append(f"Unmapped ColorModel option ignored: {raw_entry!r}")
         return
 
+    # Fiery API Paper Catalog identity is a top-level pcmid parameter; keep it
+    # in the attributes map and let the transport split it to the wire field.
+    if key_lower in {"pcmid", "efpcmid"}:
+        attributes["pcmid"] = val
+        return
+
     # Direct known Fiery PPD key.
     if key in KNOWN_FIERY_PPD_KEYS:
         attributes[key] = val
@@ -399,6 +405,139 @@ def map_preset_to_fiery_attributes(
         _map_single_option(key, val, raw_entry, attributes, warnings)
 
     # 4. Derive PageSize from sheet_size_pt / PDF mediabox if not explicitly set
+    if "PageSize" not in attributes and (sheet_size_pt is not None or pdf_path):
+        page_size = _page_size_ppd_name(
+            str(pdf_path) if pdf_path else "",
+            sheet_size_pt=sheet_size_pt,
+        )
+        if page_size:
+            attributes["PageSize"] = page_size
+
+    return attributes, warnings
+
+
+def _is_default_pseudo_value(value: Any) -> bool:
+    """Return True for legacy Fiery PPD ``*DEF`` pseudo values (printer default).
+
+    ``EFMediaColorDEF`` and friends are CUPS PPD placeholder values rather than
+    live Fiery v4 property values.  Treat them as "omit, use printer default"
+    when building new-model attributes so v4 validation stays honest.
+    """
+    text = str(value if value is not None else "").strip().upper()
+    return bool(text) and (
+        text.endswith("DEF") or text in {"EFMEDIATYPEDEF", "EFMEDIACOLORDEF"}
+    )
+
+
+def map_job_spec_to_fiery_attributes(
+    spec: Any,
+    pdf_path: str | None = None,
+    sheet_size_pt: tuple[float, float] | None = None,
+    copies: int | None = None,
+    duplex_override: str | None = None,
+) -> tuple[dict[str, str], list[str]]:
+    """Map an immutable JobSpec to Fiery API attributes.
+
+    Print settings come from ``spec.print`` (PrinterProfile settings and raw
+    Fiery options); media identity comes from ``spec.media`` (PaperStock
+    ``pcmid`` plus catalog media attributes) and overrides legacy media options
+    when present.  Returns ``(attributes, warnings)``; ``pcmid`` is included in
+    ``attributes`` and the transport lifts it to the top-level ``pcmid`` field
+    documented by the Fiery API.
+    """
+    from apps.routing.services import _page_size_ppd_name
+
+    attributes: dict[str, str] = {"EFScaleToFit": "OFF"}
+    warnings: list[str] = []
+    print_spec = getattr(spec, "print", spec)
+    media_spec = getattr(spec, "media", None)
+
+    effective_copies = copies
+    if effective_copies is None:
+        effective_copies = getattr(print_spec, "copies", 1)
+    try:
+        effective_copies_int = int(effective_copies)
+    except (TypeError, ValueError) as exc:
+        raise FieryValidationError(
+            f"Invalid copies value: {effective_copies!r}"
+        ) from exc
+    if effective_copies_int < 1:
+        raise FieryValidationError("copies must be at least 1.")
+    attributes["num copies"] = str(effective_copies_int)
+
+    fiery_options = getattr(print_spec, "fiery_options", None) or {}
+    extra_lpr_options = getattr(print_spec, "extra_lpr_options", None) or ""
+
+    # 1. Profile Fiery PPD options
+    for key, value in fiery_options.items():
+        if value is None or str(value).strip() == "":
+            continue
+        if _is_default_pseudo_value(value):
+            continue
+        _map_single_option(str(key), str(value), f"{key}={value}", attributes, warnings)
+
+    # 2. Profile structured print settings (authoritative over raw options)
+    duplex = str(getattr(print_spec, "duplex", "auto") or "auto").strip().lower()
+    if duplex and duplex != "auto":
+        ef_duplex = _DUPLEX_OVERRIDE_TO_EF.get(duplex)
+        if ef_duplex is not None:
+            attributes["EFDuplex"] = ef_duplex
+        else:
+            warnings.append(f"Unmapped duplex setting ignored: {duplex!r}")
+
+    color_mode = (
+        str(getattr(print_spec, "color_mode", "auto") or "auto").strip().lower()
+    )
+    if color_mode == "color":
+        attributes["EFColorMode"] = "CMYK"
+    elif color_mode in {"bw", "black", "grayscale", "gray"}:
+        attributes["EFColorMode"] = "Grayscale"
+    elif color_mode and color_mode != "auto":
+        warnings.append(f"Unmapped color_mode setting ignored: {color_mode!r}")
+
+    # 3. Media identity from the resolved PaperStock (pcmid + catalog attrs)
+    if media_spec is not None:
+        pcmid = str(getattr(media_spec, "pcmid", "") or "").strip()
+        if pcmid:
+            attributes["pcmid"] = pcmid
+        for source_attr, target_key in (
+            ("media_type", "EFMediaType"),
+            ("media_weight", "EFMediaWeight"),
+            ("media_color", "EFMediaColor"),
+            ("print_size", "EFPrintSize"),
+        ):
+            value = str(getattr(media_spec, source_attr, "") or "").strip()
+            if value and not _is_default_pseudo_value(value):
+                attributes[target_key] = value
+
+    finishing = str(getattr(print_spec, "finishing", "") or "").strip()
+    if finishing:
+        attributes.setdefault("Notes1", finishing[:500])
+
+    if not bool(getattr(print_spec, "hold", False)):
+        warnings.append(
+            "PrinterProfile hold is false; the Fiery API transport is Hold-only "
+            "and will still submit to the Hold queue."
+        )
+
+    # 4. Per-job duplex override (applied after profile settings)
+    if duplex_override:
+        ef_duplex = _DUPLEX_OVERRIDE_TO_EF.get(duplex_override)
+        if ef_duplex is not None:
+            attributes["EFDuplex"] = ef_duplex
+        else:
+            warnings.append(f"Unmapped duplex_override ignored: {duplex_override!r}")
+
+    # 5. Free-text extra_lpr_options
+    for key, val, raw_entry in _parse_extra_lpr_options(extra_lpr_options):
+        if val is None:
+            warnings.append(f"Unmapped extra_lpr_options entry ignored: {raw_entry!r}")
+            continue
+        if _is_default_pseudo_value(val):
+            continue
+        _map_single_option(key, val, raw_entry, attributes, warnings)
+
+    # 6. Derive PageSize from geometry/PDF mediabox if not explicitly set
     if "PageSize" not in attributes and (sheet_size_pt is not None or pdf_path):
         page_size = _page_size_ppd_name(
             str(pdf_path) if pdf_path else "",
@@ -720,6 +859,9 @@ class FieryClient:
         *,
         title: str,
         preset: Any = None,
+        attributes: dict[str, Any] | None = None,
+        pcmid: str | None = None,
+        preset_id: str | None = None,
         sheet_size_pt: tuple[float, float] | None = None,
         copies: int | None = None,
         duplex_override: str | None = None,
@@ -730,15 +872,47 @@ class FieryClient:
         Unconditionally sets ``attributes[action]=hold``, ``attributes[queue]=hold``,
         and ``attributes[job action]=hold``. Rejects any attempt in
         *extra_attributes* to pass ``print`` / ``direct`` or bypass Hold.
+
+        ``attributes`` may be supplied directly (e.g. from a mapped JobSpec);
+        otherwise *preset* is mapped as before.  ``pcmid`` (Paper Catalog id)
+        and ``preset_id`` (Fiery server preset id) are sent as the top-level
+        multipart fields documented by the Fiery API.
         """
         path = Path(pdf_path)
         if not path.is_file():
             raise FileNotFoundError(f"PDF file not found: {path}")
 
-        attributes: dict[str, str] = {}
+        mapped_attrs: dict[str, str] = {}
         warnings: list[str] = []
+        pcmid_value = str(pcmid).strip() if pcmid is not None else ""
+        preset_value = str(preset_id).strip() if preset_id is not None else ""
 
-        if preset is not None:
+        if attributes is not None:
+            if not isinstance(attributes, dict):
+                raise FieryValidationError("attributes must be a dict.")
+            for raw_key, raw_val in attributes.items():
+                key = _unwrap_attr_key(str(raw_key))
+                if not key:
+                    raise FieryValidationError(
+                        "attributes keys must be non-empty strings."
+                    )
+                if raw_val is None:
+                    continue
+                if _is_hold_override(key, raw_val):
+                    raise FieryValidationError(
+                        f"submit_pdf_to_hold is Hold-only; disallowed attribute {key}={raw_val!r}."
+                    )
+                norm = _normalize_attr_key(key)
+                if norm in _HOLD_QUEUE_KEYS:
+                    continue
+                if norm == "pcmid":
+                    pcmid_value = pcmid_value or str(raw_val).strip()
+                    continue
+                if norm == "preset":
+                    preset_value = preset_value or str(raw_val).strip()
+                    continue
+                mapped_attrs[key] = str(raw_val)
+        elif preset is not None:
             mapped, map_warnings = map_preset_to_fiery_attributes(
                 preset,
                 pdf_path=str(path),
@@ -746,7 +920,7 @@ class FieryClient:
                 copies=copies,
                 duplex_override=duplex_override,
             )
-            attributes.update(mapped)
+            mapped_attrs.update(mapped)
             warnings.extend(map_warnings)
         else:
             effective_copies = 1 if copies is None else copies
@@ -758,11 +932,11 @@ class FieryClient:
                 ) from exc
             if effective_copies_int < 1:
                 raise FieryValidationError("copies must be at least 1.")
-            attributes["num copies"] = str(effective_copies_int)
+            mapped_attrs["num copies"] = str(effective_copies_int)
             if duplex_override:
                 ef_duplex = _DUPLEX_OVERRIDE_TO_EF.get(duplex_override)
                 if ef_duplex is not None:
-                    attributes["EFDuplex"] = ef_duplex
+                    mapped_attrs["EFDuplex"] = ef_duplex
                 else:
                     warnings.append(
                         f"Unmapped duplex_override ignored: {duplex_override!r}"
@@ -772,7 +946,13 @@ class FieryClient:
 
                 page_size = _page_size_ppd_name(str(path), sheet_size_pt=sheet_size_pt)
                 if page_size:
-                    attributes["PageSize"] = page_size
+                    mapped_attrs["PageSize"] = page_size
+
+        # Lift pcmid/preset pseudo-attributes to the documented top-level fields.
+        if "pcmid" in mapped_attrs:
+            pcmid_value = pcmid_value or str(mapped_attrs.pop("pcmid")).strip()
+        if "preset" in mapped_attrs:
+            preset_value = preset_value or str(mapped_attrs.pop("preset")).strip()
 
         if extra_attributes is not None:
             if not isinstance(extra_attributes, dict):
@@ -787,13 +967,24 @@ class FieryClient:
                     raise FieryValidationError(
                         f"submit_pdf_to_hold is Hold-only; disallowed attribute {key}={raw_val!r}."
                     )
-                if _normalize_attr_key(key) in _HOLD_QUEUE_KEYS:
+                norm = _normalize_attr_key(key)
+                if norm in _HOLD_QUEUE_KEYS:
                     continue
-                attributes[key] = str(raw_val)
+                if norm == "pcmid":
+                    pcmid_value = str(raw_val).strip()
+                    continue
+                if norm == "preset":
+                    preset_value = str(raw_val).strip()
+                    continue
+                mapped_attrs[key] = str(raw_val)
 
         form_data: dict[str, str] = {
-            f"attributes[{k}]": str(v) for k, v in attributes.items()
+            f"attributes[{k}]": str(v) for k, v in mapped_attrs.items()
         }
+        if pcmid_value:
+            form_data["pcmid"] = pcmid_value
+        if preset_value:
+            form_data["preset"] = preset_value
         # Unconditionally enforce Hold in the wire payload.
         form_data["attributes[action]"] = "hold"
         form_data["attributes[queue]"] = "hold"
@@ -854,13 +1045,27 @@ class FieryClient:
         return payload if isinstance(payload, dict) else {"data": payload}
 
     def update_job_attributes(
-        self, job_id: str, attributes: dict[str, Any]
+        self,
+        job_id: str,
+        attributes: dict[str, Any],
+        *,
+        pcmid: str | None = None,
+        preset_id: str | None = None,
     ) -> dict[str, Any]:
-        """Update job attributes via ``PUT /live/api/v5/jobs/{id}`` JSON ``{"attributes": ...}``."""
+        """Update job attributes via ``PUT /live/api/v5/jobs/{id}``.
+
+        ``attributes`` are sent as JSON ``{"attributes": ...}`` (verified live).
+        ``pcmid`` and ``preset_id`` are sent as the query parameters documented
+        by the Fiery API; callers may also pass them inside *attributes*.
+        """
         clean_id = validate_job_id(job_id)
         if not isinstance(attributes, dict) or not attributes:
-            raise FieryValidationError("attributes must be a non-empty dictionary.")
+            if not pcmid and not preset_id:
+                raise FieryValidationError("attributes must be a non-empty dictionary.")
+            attributes = {}
         cleaned: dict[str, Any] = {}
+        pcmid_value = str(pcmid).strip() if pcmid is not None else ""
+        preset_value = str(preset_id).strip() if preset_id is not None else ""
         for k, v in attributes.items():
             key = _unwrap_attr_key(str(k))
             if not key:
@@ -871,12 +1076,29 @@ class FieryClient:
                 raise FieryValidationError(
                     f"update_job_attributes is Hold-only; disallowed attribute {key}={v!r}."
                 )
+            norm = _normalize_attr_key(key)
+            if norm == "pcmid":
+                pcmid_value = pcmid_value or str(v).strip()
+                continue
+            if norm == "preset":
+                preset_value = preset_value or str(v).strip()
+                continue
             cleaned[key] = v
+        if not cleaned and not pcmid_value and not preset_value:
+            raise FieryValidationError("attributes must be a non-empty dictionary.")
 
+        kwargs: dict[str, Any] = {"json": {"attributes": cleaned}}
+        params: dict[str, str] = {}
+        if pcmid_value:
+            params["pcmid"] = pcmid_value
+        if preset_value:
+            params["preset"] = preset_value
+        if params:
+            kwargs["params"] = params
         payload = self._request(
             "PUT",
             f"/live/api/v5/jobs/{clean_id}",
-            json={"attributes": cleaned},
+            **kwargs,
         )
         return payload if isinstance(payload, dict) else {"data": payload}
 

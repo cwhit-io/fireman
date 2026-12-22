@@ -694,14 +694,20 @@ def _build_cell_transforms(
     margin_top: float,
     margin_bottom: float,
     bleed: float,
+    gutter_horizontal: float = 0.0,
+    gutter_vertical: float = 0.0,
 ) -> list[tuple[float, float, float, float, float, float, bool, float]]:
     """Precompute ``(addr_x, addr_y, bc_x, bc_y, tray_x, tray_y, rotated, scale)`` per cell."""
     from apps.impose.services import compute_artwork_placement, infer_trim_from_mediabox
 
     del font_size, effective_barcode_font_size  # kept for signature compatibility
     tray_independent = tray_x is not None and tray_y is not None
-    cell_w = (sheet_w - margin_left - margin_right) / cols
-    cell_h = (sheet_h - margin_top - margin_bottom) / rows
+    cell_w = (
+        sheet_w - margin_left - margin_right - max(0, cols - 1) * gutter_horizontal
+    ) / cols
+    cell_h = (
+        sheet_h - margin_top - margin_bottom - max(0, rows - 1) * gutter_vertical
+    ) / rows
     cell_trim_w = cell_w - 2 * bleed
     cell_trim_h = cell_h - 2 * bleed
     _bx = barcode_x if barcode_x is not None else addr_x
@@ -716,8 +722,10 @@ def _build_cell_transforms(
     for idx in range(cols * rows):
         col = idx % cols
         row = idx // cols
-        cell_trim_left = margin_left + col * cell_w + bleed
-        cell_trim_bottom = sheet_h - margin_top - (row + 1) * cell_h + bleed
+        cell_trim_left = margin_left + col * (cell_w + gutter_horizontal) + bleed
+        cell_trim_bottom = (
+            sheet_h - margin_top - (row + 1) * cell_h - row * gutter_vertical + bleed
+        )
 
         if bleed > 0:
             placement = compute_artwork_placement(
@@ -865,6 +873,8 @@ def build_address_steprepeat(
     margin_top: float = 0.0,
     margin_bottom: float = 0.0,
     bleed: float = 0.0,
+    gutter_horizontal: float = 0.0,
+    gutter_vertical: float = 0.0,
 ) -> int:
     r"""Produce a step-and-repeat PDF containing only address blocks (no artwork).
 
@@ -918,6 +928,8 @@ def build_address_steprepeat(
         margin_top=margin_top,
         margin_bottom=margin_bottom,
         bleed=bleed,
+        gutter_horizontal=gutter_horizontal,
+        gutter_vertical=gutter_vertical,
     )
 
     barcode_font_ready = False

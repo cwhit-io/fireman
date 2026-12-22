@@ -14,8 +14,8 @@ from .pricing import (
     DEFAULT_BOOKLET_SIZE,
     DEFAULT_COVER_STOCK,
     DEFAULT_SHEET_STOCK,
-    STOCKS,
-    STOCKS_BY_KEY,
+    _stock_by_key,
+    active_stocks,
     parent_13x19_stocks,
     stock_choices,
     stock_size_for_sheet,
@@ -67,7 +67,10 @@ class StockSelect(forms.Select):
         option = super().create_option(
             name, value, label, selected, index, subindex=subindex, attrs=attrs
         )
-        stock = STOCKS_BY_KEY.get(str(option["value"]))
+        key = str(option["value"])
+        stock = (getattr(self, "stock_meta", None) or {}).get(key)
+        if stock is None and key and key != "custom":
+            stock = _stock_by_key(key)
         if stock is not None:
             option["attrs"]["data-kind"] = stock.kind
             option["attrs"]["data-size"] = stock.size
@@ -362,12 +365,23 @@ class EstimateLineForm(forms.Form):
         self.fields["template"].choices = [("", "Choose a size…")] + [
             (str(t.pk), t.name) for t in ImpositionTemplate.objects.order_by("name")
         ]
-        self.fields["stock_key"].choices = stock_choices()
+        active = active_stocks()
+        self._stocks_by_key = {stock.key: stock for stock in active}
+        self.fields["stock_key"].choices = stock_choices(active)
         parents = stock_choices(parent_13x19_stocks())
         self.fields["cut_stock_key"].choices = parents
-        sheets = stock_choices([stock for stock in STOCKS if stock.kind == "sheet"])
+        sheets = stock_choices([stock for stock in active if stock.kind == "sheet"])
         self.fields["inside_stock_key"].choices = sheets
         self.fields["cover_stock_key"].choices = sheets
+        for field_name in (
+            "stock_key",
+            "cut_stock_key",
+            "inside_stock_key",
+            "cover_stock_key",
+        ):
+            widget = self.fields[field_name].widget
+            if isinstance(widget, StockSelect):
+                widget.stock_meta = self._stocks_by_key
 
     def clean_spoilage_pct(self):
         # Every part gets the standard 2% spoilage; the field is not shown.
@@ -398,16 +412,16 @@ class EstimateLineForm(forms.Form):
         if job == "sheet" and cleaned.get("template"):
             template = ImpositionTemplate.objects.filter(pk=cleaned["template"]).first()
             if template:
+                from apps.impose.jobspec import resolve_geometry
+
+                geometry, _warnings = resolve_geometry(
+                    template, validate_fit=False, warn=False
+                )
                 cleaned["pieces_per_sheet"] = max(
-                    1, (template.columns or 1) * (template.rows or 1)
+                    1, int(geometry.columns) * int(geometry.rows)
                 )
-                sheet_dims = template.effective_sheet_dims
-                fit = (
-                    stock_size_for_sheet(sheet_dims[0], sheet_dims[1])
-                    if sheet_dims
-                    else ""
-                )
-                stock = STOCKS_BY_KEY.get(cleaned.get("stock_key") or "")
+                fit = stock_size_for_sheet(geometry.sheet_width, geometry.sheet_height)
+                stock = self._stocks_by_key.get(cleaned.get("stock_key") or "")
                 if fit and stock is not None and stock.size != fit:
                     self.add_error(
                         "stock_key",
@@ -461,7 +475,7 @@ class EstimateLineForm(forms.Form):
     def _require_kind(self, key: str, kind: str, field: str, message: str) -> None:
         if not key or key == "custom":
             return
-        stock = STOCKS_BY_KEY.get(key)
+        stock = self._stocks_by_key.get(key)
         if stock is not None and stock.kind != kind:
             self.add_error(field, message)
 
@@ -471,7 +485,7 @@ class EstimateLineForm(forms.Form):
             return
         if key == "custom":
             return
-        stock = STOCKS_BY_KEY.get(key)
+        stock = self._stocks_by_key.get(key)
         if stock is None or stock.size != size.stock_size or stock.kind != "sheet":
             self.add_error(
                 field,
@@ -485,7 +499,7 @@ class EstimateLineForm(forms.Form):
             return
         if key == "custom":
             return
-        stock = STOCKS_BY_KEY.get(key)
+        stock = self._stocks_by_key.get(key)
         if stock is None or stock.size != "13x19":
             self.add_error(field, "Pick a 13×19 stock. 9.5×13 is cut from that sheet.")
 

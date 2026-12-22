@@ -112,12 +112,15 @@ def process_mail_merge_task(job_id: str) -> None:
         card_w = float(job.card_width) if job.card_width else None
         card_h = float(job.card_height) if job.card_height else None
 
+        template_layout = None
         if job.impose_template:
-            sheet_dims = job.impose_template.effective_sheet_dims
-            sheet_w = float(sheet_dims[0])
-            sheet_h = float(sheet_dims[1])
-            cols = job.impose_template.columns
-            rows = job.impose_template.rows
+            from apps.impose.services import get_template_effective_margins
+
+            template_layout = get_template_effective_margins(job.impose_template)
+            sheet_w = float(template_layout["sheet_w"])
+            sheet_h = float(template_layout["sheet_h"])
+            cols = int(template_layout["cols"])
+            rows = int(template_layout["rows"])
         else:
             sheet_w = 864.0  # 12 in
             sheet_h = 1296.0  # 18 in
@@ -147,38 +150,22 @@ def process_mail_merge_task(job_id: str) -> None:
                     if job.impose_template:
                         from apps.impose.services import impose_from_template
 
-                        barcode_value = None
-                        barcode_x = None
-                        barcode_y = None
-                        barcode_width = None
-                        barcode_height = None
-                        if job.impose_template.cutter_program:
-                            cutter_prog = job.impose_template.cutter_program
-                            barcode_value = cutter_prog.duplo_code or None
-                            barcode_x = (
-                                float(cutter_prog.barcode_x)
-                                if cutter_prog.barcode_x is not None
-                                else None
-                            )
-                            barcode_y = (
-                                float(cutter_prog.barcode_y)
-                                if cutter_prog.barcode_y is not None
-                                else None
-                            )
-                            barcode_width = float(cutter_prog.barcode_width)
-                            barcode_height = float(cutter_prog.barcode_height)
-
+                        # The imposition engine reads geometry/barcode/duplo
+                        # from the paired CutterProfile (or legacy fallback).
+                        layout = template_layout or get_template_effective_margins(
+                            job.impose_template
+                        )
                         impose_from_template(
                             job.impose_template,
                             art_fh,
                             gangup_tmp,
                             pages_are_unique=True,
                             is_double_sided=True,
-                            barcode_value=barcode_value,
-                            barcode_x=barcode_x,
-                            barcode_y=barcode_y,
-                            barcode_width=barcode_width,
-                            barcode_height=barcode_height,
+                            barcode_value=layout["duplo_code"] or None,
+                            barcode_x=layout["barcode_x"],
+                            barcode_y=layout["barcode_y"],
+                            barcode_width=layout["barcode_width"],
+                            barcode_height=layout["barcode_height"],
                         )
                     else:
                         build_artwork_gangup(
@@ -211,15 +198,21 @@ def process_mail_merge_task(job_id: str) -> None:
         addr_margin_top = 0.0
         addr_margin_bottom = 0.0
         addr_bleed = 0.0
+        addr_gutter_h = 0.0
+        addr_gutter_v = 0.0
         if job.impose_template:
             from apps.impose.services import get_template_effective_margins
 
-            layout = get_template_effective_margins(job.impose_template)
+            layout = template_layout or get_template_effective_margins(
+                job.impose_template
+            )
             addr_margin_left = layout["margin_left"]
             addr_margin_right = layout["margin_right"]
             addr_margin_top = layout["margin_top"]
             addr_margin_bottom = layout["margin_bottom"]
             addr_bleed = layout["bleed"]
+            addr_gutter_h = layout["gutter_horizontal"]
+            addr_gutter_v = layout["gutter_vertical"]
 
         addr_tmp_path = None
         try:
@@ -263,6 +256,8 @@ def process_mail_merge_task(job_id: str) -> None:
                     margin_top=addr_margin_top,
                     margin_bottom=addr_margin_bottom,
                     bleed=addr_bleed,
+                    gutter_horizontal=addr_gutter_h,
+                    gutter_vertical=addr_gutter_v,
                 )
 
             with open(addr_tmp_path, "rb") as fh_save:

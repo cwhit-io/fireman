@@ -356,9 +356,9 @@ class ImpositionTemplateAdmin(admin.ModelAdmin):
                 "fields": [("cut_size", "sheet_size"), "bleed"],
                 "classes": ["tpl-sizes"],
                 "description": (
-                    "Named Print Sizes drive the geometry. Choosing a Cut Size "
-                    "and Sheet Size fills the dimensions automatically; the "
-                    "numbers below are derived from those records."
+                    "When a CutterProfile is paired below it is authoritative and "
+                    "these legacy duplicates are kept in sync from it. Otherwise "
+                    "named Print Sizes drive the geometry."
                 ),
             },
         ),
@@ -384,10 +384,10 @@ class ImpositionTemplateAdmin(admin.ModelAdmin):
                 ],
                 "classes": ["tpl-barcode"],
                 "description": (
-                    "The cutter program supplies the DC-646 barcode value. If "
-                    "the program defines a barcode position it overrides the "
-                    "template fallback below. Uncheck the overlay to hide the "
-                    "position fields."
+                    "A paired CutterProfile supplies the DC-646 duplo code, "
+                    "barcode rectangle, and print-barcode flag. The legacy "
+                    "cutter program / fallback fields are kept in sync only when "
+                    "no CutterProfile is paired."
                 ),
             },
         ),
@@ -406,9 +406,10 @@ class ImpositionTemplateAdmin(admin.ModelAdmin):
             {
                 "fields": ["cutter_profile", "printer_profile", "paper_stock"],
                 "description": (
-                    "Stage 1 pairing: geometry-only CutterProfile, PrinterProfile "
-                    "with its PaperStock, and an optional default PaperStock. "
-                    "Legacy cutter/routing fields above remain until Stage 2."
+                    "Stage 2a authoritative pairing: geometry comes from the "
+                    "CutterProfile and media/print settings from the PrinterProfile "
+                    "+ PaperStock. Legacy fields remain as a fallback until the "
+                    "Stage 2b retirement migration."
                 ),
             },
         ),
@@ -472,6 +473,8 @@ class ImpositionTemplateAdmin(admin.ModelAdmin):
 
     @admin.display(description="Duplo Code")
     def duplo_code(self, obj):
+        if obj.cutter_profile_id and obj.cutter_profile.duplo_code:
+            return obj.cutter_profile.duplo_code
         return obj.cutter_program.duplo_code if obj.cutter_program else None
 
     def get_urls(self):
@@ -530,9 +533,23 @@ class ImpositionTemplateAdmin(admin.ModelAdmin):
     def _duplicate_initial_data(self, source):
         cut_dims = source.effective_cut_dims
         sheet_dims = source.effective_sheet_dims
+        profile = source.cutter_profile if source.cutter_profile_id else None
 
         def _in(points):
             return points_to_inches_text(points)
+
+        bleed = profile.bleed if profile else source.bleed
+        margin_top = profile.margin_top if profile else source.margin_top
+        margin_right = profile.margin_right if profile else source.margin_right
+        margin_bottom = profile.margin_bottom if profile else source.margin_bottom
+        margin_left = profile.margin_left if profile else source.margin_left
+        columns = profile.columns if profile else source.columns
+        rows = profile.rows if profile else source.rows
+        barcode_x = profile.barcode_x if profile else source.barcode_x
+        barcode_y = profile.barcode_y if profile else source.barcode_y
+        barcode_width = profile.barcode_width if profile else source.barcode_width
+        barcode_height = profile.barcode_height if profile else source.barcode_height
+        print_barcode = profile.print_barcode if profile else source.print_barcode
 
         return {
             "name": self._unique_copy_name(source.name),
@@ -543,19 +560,19 @@ class ImpositionTemplateAdmin(admin.ModelAdmin):
             "cut_height": _in(cut_dims[1]) if cut_dims else "",
             "sheet_width": _in(sheet_dims[0]) if sheet_dims else "",
             "sheet_height": _in(sheet_dims[1]) if sheet_dims else "",
-            "bleed": _in(source.bleed),
-            "margin_top": _in(source.margin_top),
-            "margin_right": _in(source.margin_right),
-            "margin_bottom": _in(source.margin_bottom),
-            "margin_left": _in(source.margin_left),
-            "columns": source.columns,
-            "rows": source.rows,
+            "bleed": _in(bleed),
+            "margin_top": _in(margin_top),
+            "margin_right": _in(margin_right),
+            "margin_bottom": _in(margin_bottom),
+            "margin_left": _in(margin_left),
+            "columns": columns,
+            "rows": rows,
             "cutter_program": source.cutter_program_id,
-            "print_barcode": source.print_barcode,
-            "barcode_x": _in(source.barcode_x),
-            "barcode_y": _in(source.barcode_y),
-            "barcode_width": _in(source.barcode_width),
-            "barcode_height": _in(source.barcode_height),
+            "print_barcode": print_barcode,
+            "barcode_x": _in(barcode_x),
+            "barcode_y": _in(barcode_y),
+            "barcode_width": _in(barcode_width),
+            "barcode_height": _in(barcode_height),
             "routing_preset": source.routing_preset_id,
             "cutter_profile": source.cutter_profile_id,
             "printer_profile": source.printer_profile_id,

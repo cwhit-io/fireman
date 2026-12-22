@@ -80,6 +80,14 @@ class PrintLog(models.Model):
     input_slot = models.CharField(max_length=100, blank=True)
     printed_tray = models.CharField(max_length=100, blank=True)
     duplex = models.BooleanField(default=False)
+    paper_stock = models.ForeignKey(
+        "estimates.PaperStock",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="print_logs",
+        help_text="Linked PaperStock when the job log media matches cleanly.",
+    )
 
     # --- Cost -------------------------------------------------------------
     cost_rate = models.ForeignKey(
