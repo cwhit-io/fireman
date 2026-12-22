@@ -49,6 +49,100 @@ class PrinterProfileOptionsOut(Schema):
     notes: list[str]
 
 
+# ── Deprecated printer-profile aliases (lane G compat) ────────────────────
+# PrinterProfile is retired; print presets live on PaperStock. The list paths
+# map cleanly onto stock presets; create cannot map and returns 410.
+
+_PRESET_DEPRECATION = (
+    "PrinterProfile is retired (Option A). Print presets live on each "
+    "PaperStock: GET /api/routing/printer-profiles now returns stock presets; "
+    "edit a stock's preset in Ember admin (Paper Stocks screen). Jobs resolve "
+    "print settings from their product option's paper stock."
+)
+
+
+class StockPresetOut(Schema):
+    """One PaperStock print preset (replaces the retired PrinterProfile)."""
+
+    id: int
+    key: str
+    name: str
+    kind: str
+    sheet_width: float | None = None
+    sheet_height: float | None = None
+    duplex: str = "auto"
+    color_mode: str = "auto"
+    finishing: str = ""
+    fiery_options: dict[str, str] = Field(default_factory=dict)
+    extra_lpr_options: str = ""
+    fiery_preset_id: str = ""
+    printer_queue: str = ""
+    hold: bool = True
+    active: bool = True
+
+
+def _stock_preset_out(stock) -> dict:
+    return {
+        "id": stock.pk,
+        "key": stock.key,
+        "name": stock.name,
+        "kind": stock.kind,
+        "sheet_width": float(stock.sheet_width) if stock.sheet_width else None,
+        "sheet_height": float(stock.sheet_height) if stock.sheet_height else None,
+        "duplex": stock.duplex,
+        "color_mode": stock.color_mode,
+        "finishing": stock.finishing or "",
+        "fiery_options": stock.fiery_options or {},
+        "extra_lpr_options": stock.extra_lpr_options or "",
+        "fiery_preset_id": stock.fiery_preset_id or "",
+        "printer_queue": stock.printer_queue or "",
+        "hold": bool(stock.hold),
+        "active": bool(stock.active),
+    }
+
+
+def _list_stock_presets(request):
+    from apps.estimates.models import PaperStock
+
+    stocks = PaperStock.objects.filter(active=True).order_by("name")
+    return [_stock_preset_out(stock) for stock in stocks]
+
+
+@router.get(
+    "/printer-profiles",
+    response=list[StockPresetOut],
+    summary="DEPRECATED alias: list PaperStock print presets",
+    include_in_schema=False,
+    openapi_extra={"deprecated": True},
+)
+def list_printer_profiles_deprecated(request):
+    """Deprecated alias: PrinterProfile list now returns PaperStock presets."""
+    return _list_stock_presets(request)
+
+
+@router.get(
+    "/presets",
+    response=list[StockPresetOut],
+    summary="DEPRECATED alias: list PaperStock print presets",
+    include_in_schema=False,
+    openapi_extra={"deprecated": True},
+)
+def list_presets_deprecated(request):
+    """Deprecated alias for the stock preset list (PrinterProfile retired)."""
+    return _list_stock_presets(request)
+
+
+@router.post(
+    "/printer-profiles",
+    summary="DEPRECATED: printer profile creation is retired (410 with guidance)",
+    include_in_schema=False,
+    openapi_extra={"deprecated": True},
+)
+def create_printer_profile_deprecated(request):
+    """PrinterProfile creation cannot map onto Option A; 410 with guidance."""
+    raise HttpError(410, _PRESET_DEPRECATION)
+
+
 @router.get(
     "/printer-profiles/options",
     response=PrinterProfileOptionsOut,
