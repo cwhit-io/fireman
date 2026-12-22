@@ -167,6 +167,15 @@ def test_every_admin_page_and_app_index_renders(client: Client):
     for app_label in sorted(visible_apps):
         check(reverse("admin:app_list", kwargs={"app_label": app_label}))
 
+    # The hidden LogEntry app is still reachable from the log breadcrumb.
+    admin_app = client.get(reverse("admin:app_list", kwargs={"app_label": "admin"}))
+    assert admin_app.status_code == 200
+    assert "Log entries" in admin_app.content.decode()
+    logentry_page = client.get(reverse("admin:admin_logentry_changelist"))
+    assert reverse("admin:app_list", kwargs={"app_label": "admin"}) in (
+        logentry_page.content.decode()
+    )
+
     check(reverse("admin:password_change"))
     assert not failures, "\n".join(failures)
 
