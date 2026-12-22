@@ -1,4 +1,4 @@
-"""Derived product options for the Option A refactor (Stage 1, additive).
+"""Derived product options for the Option A print structure.
 
 A Product is one row per final (cut) size. Its sellable options are the
 active CutterProfiles whose cut dimensions equal the product's final size,
@@ -9,10 +9,8 @@ profile's sheet size::
       └── cutter profile (cut W×H == product final, sheet S)
             └── paper stock (sheet == S)
 
-Old Size/ImpositionTemplate pairings stay authoritative until the cutover
-lane; nothing here changes existing runtime behavior. Dimension readers
-prefer the Stage 1 denormalized columns and fall back to the Size FKs, so
-rows created after the backfill migration still resolve.
+Dimension readers prefer the denormalized columns and fall back to the Size
+FKs, so rows created after the backfill migration still resolve.
 """
 
 from __future__ import annotations
@@ -29,8 +27,6 @@ from apps.impose.jobspec import (
     resolve_option_job_spec,
 )
 from apps.impose.models import Product
-from apps.impose.product_backfill import is_debug_printer_profile
-from apps.routing.models import PrinterProfile
 
 POINTS_PER_INCH = 72.0
 
@@ -54,31 +50,24 @@ def _column_dims(
     return (width, height)
 
 
-def _fk_dims(obj: Any, fk_name: str) -> tuple[Decimal, Decimal] | None:
-    if getattr(obj, f"{fk_name}_id", None) is None:
-        return None
-    related = getattr(obj, fk_name, None)
-    if related is None:
-        return None
-    return _column_dims(related, "width", "height")
-
-
 def cutter_cut_dims(profile: Any) -> tuple[Decimal, Decimal] | None:
-    """Finished cut (width, height) in points: Stage 1 columns, else cut_size FK."""
-    dims = _column_dims(profile, "cut_width", "cut_height")
-    return dims if dims is not None else _fk_dims(profile, "cut_size")
+    """Finished cut (width, height) in points, from the denormalized columns.
+
+    Column-only since the Size drop (lane G slice D): the legacy cut_size FK
+    is gone, and every migration that reaches these readers runs after the
+    column backfills (cutter 0006 / estimates 0005).
+    """
+    return _column_dims(profile, "cut_width", "cut_height")
 
 
 def cutter_sheet_dims(profile: Any) -> tuple[Decimal, Decimal] | None:
-    """Press sheet (width, height) in points: Stage 1 columns, else sheet_size FK."""
-    dims = _column_dims(profile, "sheet_width", "sheet_height")
-    return dims if dims is not None else _fk_dims(profile, "sheet_size")
+    """Press sheet (width, height) in points, from the denormalized columns."""
+    return _column_dims(profile, "sheet_width", "sheet_height")
 
 
 def stock_sheet_dims(stock: Any) -> tuple[Decimal, Decimal] | None:
-    """Press sheet (width, height) in points: Stage 1 columns, else sheet_size FK."""
-    dims = _column_dims(stock, "sheet_width", "sheet_height")
-    return dims if dims is not None else _fk_dims(stock, "sheet_size")
+    """Press sheet (width, height) in points, from the denormalized columns."""
+    return _column_dims(stock, "sheet_width", "sheet_height")
 
 
 def dims_label(width: Any, height: Any) -> str:
@@ -153,10 +142,8 @@ def derive_option_groups(
         return []
     final_dims = (final_width, final_height)
 
-    profiles = CutterProfile.objects.select_related("cut_size", "sheet_size").order_by(
-        "name"
-    )
-    stocks = PaperStock.objects.select_related("sheet_size").order_by("name")
+    profiles = CutterProfile.objects.order_by("name")
+    stocks = PaperStock.objects.order_by("name")
     if not include_inactive:
         profiles = profiles.filter(active=True)
         stocks = stocks.filter(active=True)
@@ -233,31 +220,11 @@ def default_option(product: Product) -> ProductOption | None:
     return None
 
 
-def mapped_printer_profile(paper_stock: Any) -> PrinterProfile | None:
-    """The PrinterProfile mapped to *paper_stock* (active, non-debug, lowest pk).
-
-    Mirrors the Stage 1 preset fold in ``apps/impose/product_backfill.py``;
-    returns None when no profile maps to the stock.
-    """
-    if paper_stock is None or getattr(paper_stock, "pk", None) is None:
-        return None
-    candidates = [
-        profile
-        for profile in PrinterProfile.objects.filter(paper_stock_id=paper_stock.pk)
-        if not is_debug_printer_profile(profile)
-    ]
-    if not candidates:
-        return None
-    candidates.sort(key=lambda profile: (not profile.active, profile.pk))
-    return candidates[0]
-
-
 def resolve_product_job_spec(
     product: Product,
     cutter_profile: Any,
     paper_stock: Any,
     *,
-    printer_profile: Any = None,
     fiery_properties: Any = None,
     validate_fiery: bool = True,
     warn: bool = True,
@@ -267,9 +234,9 @@ def resolve_product_job_spec(
     Validates that the cutter profile's cut dimensions equal the product's
     final size, then delegates to :func:`resolve_option_job_spec` so geometry,
     media, sheet-match validation, and Fiery attribute mapping all reuse the
-    existing jobspec code paths. Print settings come from ``printer_profile``
-    when given, else from the PrinterProfile mapped to ``paper_stock``, else
-    from the PaperStock's own folded print preset fields.
+    existing jobspec code paths. Print settings come from the PaperStock's own
+    folded print preset fields (the only print path since the PrinterProfile
+    drop).
     """
     if product is None:
         raise JobSpecError("No product is assigned.")
@@ -285,12 +252,9 @@ def resolve_product_job_spec(
             f"Cutter profile {getattr(cutter_profile, 'name', cutter_profile)!r} "
             f"cut size {cut_dims} does not match product final size {final_dims}."
         )
-    if printer_profile is None:
-        printer_profile = mapped_printer_profile(paper_stock)
     return resolve_option_job_spec(
         cutter_profile=cutter_profile,
         paper_stock=paper_stock,
-        printer_profile=printer_profile,
         template_name=str(product),
         fiery_properties=fiery_properties,
         validate_fiery=validate_fiery,

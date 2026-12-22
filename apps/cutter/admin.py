@@ -35,41 +35,6 @@ from .models import CutterProfile
 from .preview import build_cutter_preview_payload
 
 
-def _dimension_column_values(profile):
-    """Dimension column values mirroring the Size FKs.
-
-    The FKs stay authoritative until the runtime cutover lane; the columns
-    are what option pairing reads first, so they must never go stale.
-    """
-    values = {
-        "cut_width": None,
-        "cut_height": None,
-        "sheet_width": None,
-        "sheet_height": None,
-    }
-    if profile.cut_size_id:
-        values["cut_width"] = profile.cut_size.width
-        values["cut_height"] = profile.cut_size.height
-    if profile.sheet_size_id:
-        values["sheet_width"] = profile.sheet_size.width
-        values["sheet_height"] = profile.sheet_size.height
-    return values
-
-
-def _sync_dimension_columns(profile):
-    """Write the mirrored dimension columns to an already-saved profile."""
-    values = _dimension_column_values(profile)
-    changed = [
-        name for name, value in values.items() if getattr(profile, name) != value
-    ]
-    if not changed:
-        return False
-    for name in changed:
-        setattr(profile, name, values[name])
-    profile.save(update_fields=changed + ["updated_at"])
-    return True
-
-
 @admin.action(description="Import a .Jm646/.Am646 job file")
 def import_duplo_action(modeladmin, request, queryset):
     return HttpResponseRedirect(reverse("admin:cutter_cutterprofile_import_jm646"))
@@ -88,9 +53,8 @@ class CutterProfileAdmin(admin.ModelAdmin):
         "crease_column",
         "active",
     ]
-    list_filter = ["active", "sheet_size"]
+    list_filter = ["active"]
     search_fields = ["name", "duplo_code", "notes"]
-    list_select_related = ["sheet_size", "cut_size"]
     ordering = ["name"]
     actions = [import_duplo_action]
     readonly_fields = [
@@ -325,9 +289,7 @@ class CutterProfileAdmin(admin.ModelAdmin):
         """Download a generated .Jm646 file (read-only, never sent to hardware)."""
         if not self.has_view_permission(request):
             raise PermissionDenied
-        profile = get_object_or_404(
-            CutterProfile.objects.select_related("sheet_size", "cut_size"), pk=pk
-        )
+        profile = get_object_or_404(CutterProfile, pk=pk)
         try:
             payload = write_duplo_file(profile)
         except DuploGeometryError as exc:
@@ -359,9 +321,7 @@ class CutterProfileAdmin(admin.ModelAdmin):
         """
         target = None
         if pk is not None:
-            target = get_object_or_404(
-                CutterProfile.objects.select_related("sheet_size", "cut_size"), pk=pk
-            )
+            target = get_object_or_404(CutterProfile, pk=pk)
             if not self.has_change_permission(request, target):
                 raise PermissionDenied
         elif not self.has_add_permission(request):
@@ -414,7 +374,6 @@ class CutterProfileAdmin(admin.ModelAdmin):
                     context,
                     status=400,
                 )
-            _sync_dimension_columns(profile)
             context["parsed"] = job.to_dict()
             context["warnings"] = fields.get("warnings", [])
             action = "Updated" if target is not None else "Created"
@@ -444,8 +403,10 @@ class CutterProfileAdmin(admin.ModelAdmin):
         return {
             "name": profile.name,
             "duplo_code": profile.duplo_code or "",
-            "sheet_size": profile.sheet_size_id,
-            "cut_size": profile.cut_size_id,
+            "sheet_width": points_to_inches_text(profile.sheet_width),
+            "sheet_height": points_to_inches_text(profile.sheet_height),
+            "cut_width": points_to_inches_text(profile.cut_width),
+            "cut_height": points_to_inches_text(profile.cut_height),
             "bleed": points_to_inches_text(profile.bleed),
             "margin_top": points_to_inches_text(profile.margin_top),
             "margin_right": points_to_inches_text(profile.margin_right),
@@ -485,8 +446,3 @@ class CutterProfileAdmin(admin.ModelAdmin):
                 context["preview_warnings"] = payload["warnings"]
                 context["preview_duplo"] = payload.get("duplo")
         return response
-
-    def save_model(self, request, obj, form, change):
-        for name, value in _dimension_column_values(obj).items():
-            setattr(obj, name, value)
-        super().save_model(request, obj, form, change)

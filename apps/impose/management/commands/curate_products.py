@@ -6,10 +6,13 @@ emits the full plan (changes, warnings, info, counts) as JSON.
 
 The plan comes from the Option A audit (docs/PRINT_ENGINE.md, "Option A
 curation"): archive the listed test/duplicate/one-off cutter profiles,
-merge orientation-flipped duplicate products, set product published flags,
-categories, names and unambiguous defaults, and clone sheet-class print
-presets onto paper stocks that have no mapped PrinterProfile. No rows are
-ever deleted; local pricing and Fiery catalog identity are never touched.
+merge orientation-flipped duplicate products, fill ambiguous categories and
+unambiguous defaults, and clone sheet-class print presets onto paper stocks
+still at field defaults. Post-retirement the command reads only Product,
+CutterProfile, PaperStock, and ProductCategory; steps that depended on the
+retired Size/ImpositionTemplate/PrinterProfile tables are skipped with an
+info note. No rows are ever deleted; local pricing and Fiery catalog
+identity are never touched.
 
 Examples::
 
@@ -33,7 +36,7 @@ class Command(BaseCommand):
     help = (
         "Plan (default, read-only) or apply (--apply) the Option A curation: "
         "archive test/duplicate cutter profiles, curate Products, and clone "
-        "sheet-class print presets onto unmapped PaperStocks."
+        "sheet-class print presets onto PaperStocks still at field defaults."
     )
 
     def add_arguments(self, parser):
@@ -88,9 +91,6 @@ class Command(BaseCommand):
             f" ({counts['profiles_already_inactive']} already inactive)"
         )
         self.stdout.write(
-            f"  templates to unpublish:          {counts['templates_to_unpublish']}"
-        )
-        self.stdout.write(
             f"  duplicate products to deactivate: {counts['products_to_deactivate']}"
         )
         self.stdout.write(
@@ -128,7 +128,7 @@ class Command(BaseCommand):
         for clone in plan["stock_preset_clones"]:
             self.stdout.write(
                 f"  clone preset onto stock {clone['stock_key']!r} from "
-                f"{clone['source_printer_profile']!r}"
+                f"{clone['source_stock_key']!r}"
             )
             for adjustment in clone["adjustments"]:
                 self.stdout.write(f"    adjustment: {adjustment}")

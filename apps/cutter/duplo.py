@@ -2090,12 +2090,10 @@ def duplo_job_to_profile_fields(job: DuploJob) -> dict[str, Any]:
         return SimpleNamespace(
             name=job.job_name or "Imported cutter",
             duplo_code=duplo_code,
-            sheet_size=SimpleNamespace(
-                width=Decimal(str(sheet_w_pt)), height=Decimal(str(sheet_h_pt))
-            ),
-            cut_size=SimpleNamespace(
-                width=Decimal(str(cut_w_pt)), height=Decimal(str(cut_h_pt))
-            ),
+            sheet_width=Decimal(str(sheet_w_pt)),
+            sheet_height=Decimal(str(sheet_h_pt)),
+            cut_width=Decimal(str(cut_w_pt)),
+            cut_height=Decimal(str(cut_h_pt)),
             bleed=Decimal("0"),
             margin_top=Decimal(f"{margin_top_pt:.3f}"),
             margin_right=Decimal(f"{margin_right_pt:.3f}"),
@@ -2253,25 +2251,6 @@ def _rebase_fields_for_preserved_bleed(
     return result
 
 
-def _get_or_create_size(width_pt: float, height_pt: float, *, size_type: str = "both"):
-    from apps.impose.models import Size
-
-    width = Decimal(f"{round(float(width_pt), 3):.3f}")
-    height = Decimal(f"{round(float(height_pt), 3):.3f}")
-    size = Size.objects.filter(width=width, height=height).first()
-    if size is not None:
-        return size
-    w_in = round(float(width) / 72.0, 4)
-    h_in = round(float(height) / 72.0, 4)
-    return Size.objects.create(
-        name=f"{w_in:g} × {h_in:g} in",
-        width=width,
-        height=height,
-        size_type=size_type,
-        is_published=False,
-    )
-
-
 def _unique_profile_name(base: str) -> str:
     from apps.cutter.models import CutterProfile
 
@@ -2310,13 +2289,6 @@ def apply_duplo_job_to_profile(
         existing_bleed = getattr(profile, "bleed", None)
         if existing_bleed is not None and Decimal(str(existing_bleed)) > 0:
             fields = _rebase_fields_for_preserved_bleed(fields, existing_bleed)
-    sheet = _get_or_create_size(
-        fields["sheet_width_pt"], fields["sheet_height_pt"], size_type="sheet"
-    )
-    cut = _get_or_create_size(
-        fields["cut_width_pt"], fields["cut_height_pt"], size_type="cut"
-    )
-
     if is_new:
         profile = CutterProfile()
         fallback = f"Duplo job {job.task_number:03d}"
@@ -2325,8 +2297,10 @@ def apply_duplo_job_to_profile(
         profile.name = name
 
     profile.duplo_code = fields["duplo_code"]
-    profile.sheet_size = sheet
-    profile.cut_size = cut
+    profile.sheet_width = Decimal(f"{fields['sheet_width_pt']:.3f}")
+    profile.sheet_height = Decimal(f"{fields['sheet_height_pt']:.3f}")
+    profile.cut_width = Decimal(f"{fields['cut_width_pt']:.3f}")
+    profile.cut_height = Decimal(f"{fields['cut_height_pt']:.3f}")
     profile.bleed = Decimal(f"{fields['bleed_pt']:.3f}")
     profile.margin_top = Decimal(f"{fields['margin_top_pt']:.3f}")
     profile.margin_right = Decimal(f"{fields['margin_right_pt']:.3f}")

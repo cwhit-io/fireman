@@ -63,8 +63,8 @@ class UnsupportedByApi(RuntimeError):
             f"on {method.upper()} {path} yet, so the request was NOT sent "
             "(nothing was uploaded, imposed, or printed). The Fireman API needs "
             "the job-options patch (fireman-mcp docs/fireman-api-job-options.patch) "
-            "deployed first. Retry without that option to use template/preset "
-            "defaults."
+            "deployed first. Retry without that option to use the product "
+            "option defaults."
         )
 
 
@@ -199,8 +199,8 @@ class FiremanClient:
         content: bytes,
         name: str = "",
         product_type: str = "",
-        printer_profile_id: int | None = None,
-        template_id: int | None = None,
+        product_id: int | None = None,
+        cutter_profile_id: int | None = None,
         paper_stock_id: int | None = None,
         duplex: str | None = None,
         fit_mode: str | None = None,
@@ -208,9 +208,12 @@ class FiremanClient:
         """POST /api/jobs/upload.
 
         Fireman's Ninja signature takes ``file`` as multipart and every scalar
-        (name, product_type, printer_profile_id, ...) as a *query* parameter.
+        (name, product_type, product_id, ...) as a *query* parameter.
         Scalars sent as multipart form fields are silently ignored, which is
         why name/product_type used to be dropped (job named after the file).
+
+        ``product_id`` + ``cutter_profile_id`` + ``paper_stock_id`` select one
+        derived product option (validated by Fireman against the product).
         """
         if not content.startswith(b"%PDF"):
             raise ValueError(
@@ -221,10 +224,10 @@ class FiremanClient:
             params["name"] = name
         if product_type:
             params["product_type"] = product_type
-        if printer_profile_id is not None:
-            params["printer_profile_id"] = printer_profile_id
-        if template_id is not None:
-            params["template_id"] = template_id
+        if product_id is not None:
+            params["product_id"] = product_id
+        if cutter_profile_id is not None:
+            params["cutter_profile_id"] = cutter_profile_id
         if paper_stock_id is not None:
             params["paper_stock_id"] = paper_stock_id
         if duplex:
@@ -234,13 +237,13 @@ class FiremanClient:
         files = {"file": (filename, content, "application/pdf")}
         return self.post(UPLOAD_PATH, files=files, params=params or None)
 
-    # --- Imposition templates ------------------------------------------------
+    # --- Products + derived options (Option A) --------------------------------
 
-    def list_templates(self) -> Any:
-        return self.get("/api/impose/templates")
+    def list_products(self) -> Any:
+        return self.get("/api/impose/products")
 
-    def get_template(self, template_id: int) -> Any:
-        return self.get(f"/api/impose/templates/{template_id}")
+    def get_product(self, product_id: int) -> Any:
+        return self.get(f"/api/impose/products/{product_id}")
 
     # --- API capability discovery --------------------------------------------
 
@@ -296,22 +299,12 @@ class FiremanClient:
             }
         return out
 
-    def list_printer_profiles(self) -> Any:
-        return self.get("/api/routing/printer-profiles")
-
-    def list_presets(self) -> Any:
-        """Backward-compatible alias for :meth:`list_printer_profiles`."""
-        return self.list_printer_profiles()
-
     def send_job(
         self,
         job_id: str,
-        printer_profile_id: int | None = None,
         duplex: str | None = None,
     ) -> Any:
         params: dict[str, Any] = {}
-        if printer_profile_id is not None:
-            params["printer_profile_id"] = printer_profile_id
         if duplex:
             params["duplex"] = duplex
         return self.post(f"/api/routing/{job_id}/send", params=params or None)
@@ -334,14 +327,24 @@ class FiremanClient:
     def impose_job(
         self,
         job_id: str,
-        template_id: int | None = None,
+        product_id: int | None = None,
+        cutter_profile_id: int | None = None,
+        paper_stock_id: int | None = None,
         duplex: str | None = None,
         fit_mode: str | None = None,
     ) -> Any:
-        """POST /api/impose/{job_id}/impose (imposition only; never prints)."""
+        """POST /api/impose/{job_id}/impose (imposition only; never prints).
+
+        ``product_id`` + ``cutter_profile_id`` + ``paper_stock_id`` optionally
+        (re)assign the job's derived product option before imposing.
+        """
         params: dict[str, Any] = {}
-        if template_id is not None:
-            params["template_id"] = template_id
+        if product_id is not None:
+            params["product_id"] = product_id
+        if cutter_profile_id is not None:
+            params["cutter_profile_id"] = cutter_profile_id
+        if paper_stock_id is not None:
+            params["paper_stock_id"] = paper_stock_id
         if duplex:
             params["duplex"] = duplex
         if fit_mode:

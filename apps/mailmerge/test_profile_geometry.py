@@ -6,7 +6,8 @@ from django.core.files.base import ContentFile
 from pypdf import PageObject, PdfReader, PdfWriter
 
 from apps.cutter.models import CutterProfile
-from apps.impose.models import ImpositionTemplate, Size
+from apps.estimates.models import PaperStock
+from apps.impose.models import Product
 from apps.mailmerge.models import MailMergeJob
 from apps.mailmerge.tasks import process_mail_merge_task
 
@@ -22,16 +23,12 @@ def _pdf(width, height):
 
 
 def test_mail_merge_uses_cutter_profile_sheet_grid_and_margins():
-    sheet, _ = Size.objects.get_or_create(
-        width=Decimal("792"), height=Decimal("1224"), defaults={"name": "11x17"}
-    )
-    cut, _ = Size.objects.get_or_create(
-        width=Decimal("396"), height=Decimal("612"), defaults={"name": "5.5x8.5"}
-    )
     profile = CutterProfile.objects.create(
         name="Mailmerge Profile",
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=Decimal("792"),
+        sheet_height=Decimal("1224"),
+        cut_width=Decimal("396"),
+        cut_height=Decimal("612"),
         bleed=Decimal("0"),
         columns=2,
         rows=2,
@@ -40,11 +37,13 @@ def test_mail_merge_uses_cutter_profile_sheet_grid_and_margins():
         barcode_width=Decimal("90"),
         barcode_height=Decimal("25.2"),
     )
-    template = ImpositionTemplate.objects.create(
-        name="Mailmerge Profile Template",
-        cutter_profile=profile,
+    product = Product.objects.create(
+        name="5.5 × 8.5 in",
+        final_width=Decimal("396"),
+        final_height=Decimal("612"),
         allow_mailmerge=True,
     )
+    stock = PaperStock.objects.get(key="11x17-60-omnilux")
     csv_bytes = (
         b"no,name,primary street,city-state-zip,imbno\n"
         b"1,ALICE,123 MAIN ST,CITY ST 12345,IMB001\n"
@@ -58,7 +57,9 @@ def test_mail_merge_uses_cutter_profile_sheet_grid_and_margins():
         artwork_page_count=1,
         card_width=Decimal("396"),
         card_height=Decimal("612"),
-        impose_template=template,
+        product=product,
+        cutter_profile=profile,
+        paper_stock=stock,
     )
     job.artwork_file.save("art.pdf", ContentFile(_pdf(396, 612)), save=False)
     job.csv_file.save("addr.csv", ContentFile(csv_bytes), save=False)

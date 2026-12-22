@@ -64,14 +64,14 @@ def main() -> int:
     if args.read_more:
         try:
             jobs = client.list_jobs()
-            profiles = client.list_printer_profiles()
+            products = client.list_products()
         except Exception as exc:
             print(f"FAIL read-more: {type(exc).__name__}: {exc}")
             return 1
         n_jobs = len(jobs) if isinstance(jobs, list) else "?"
-        n_profiles = len(profiles) if isinstance(profiles, list) else "?"
+        n_products = len(products) if isinstance(products, list) else "?"
         print(f"PASS list_jobs: {n_jobs} job(s)")
-        print(f"PASS list_printer_profiles: {n_profiles} profile(s)")
+        print(f"PASS list_products: {n_products} product(s)")
 
     if args.send_test_job:
         if not allow_print():

@@ -206,8 +206,10 @@ def _compare_job_to_csv(job: Any, csv_row: dict[str, str]) -> list[str]:
 
 def _geometry_signature(profile: CutterProfile) -> tuple[Any, ...]:
     return (
-        profile.sheet_size_id,
-        profile.cut_size_id,
+        profile.sheet_width,
+        profile.sheet_height,
+        profile.cut_width,
+        profile.cut_height,
         profile.bleed,
         profile.margin_top,
         profile.margin_right,
@@ -336,14 +338,18 @@ class Command(BaseCommand):
                                 "profile_id": updated.pk,
                                 "profile_name": updated.name,
                                 "before": {
-                                    "sheet_size_id": before_sig[0],
-                                    "cut_size_id": before_sig[1],
-                                    "columns": before_sig[9],
-                                    "rows": before_sig[10],
+                                    "sheet_width": before_sig[0],
+                                    "sheet_height": before_sig[1],
+                                    "cut_width": before_sig[2],
+                                    "cut_height": before_sig[3],
+                                    "columns": before_sig[11],
+                                    "rows": before_sig[12],
                                 },
                                 "after": {
-                                    "sheet_size_id": updated.sheet_size_id,
-                                    "cut_size_id": updated.cut_size_id,
+                                    "sheet_width": updated.sheet_width,
+                                    "sheet_height": updated.sheet_height,
+                                    "cut_width": updated.cut_width,
+                                    "cut_height": updated.cut_height,
                                     "columns": updated.columns,
                                     "rows": updated.rows,
                                 },

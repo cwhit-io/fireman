@@ -110,18 +110,10 @@ class MailMergeJob(models.Model):
         blank=True,
         help_text="Number of rows in the artwork gang-up grid.",
     )
-    impose_template = models.ForeignKey(
-        "impose.ImpositionTemplate",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="mail_merge_jobs",
-        help_text="Imposition template used for gang-up sheet generation.",
-    )
-    # ── Option A product option (Stage 1 cutover; additive) ────────────────
-    # New jobs select a Product plus one of its derived options (cutter
-    # profile + paper stock) instead of an ImpositionTemplate. The legacy
-    # impose_template FK above stays until the template retirement lane.
+    # ── Option A product option ────────────────────────────────────────────
+    # Jobs select a Product plus one of its derived options (cutter profile +
+    # paper stock); gang-up layout and send resolution go through the shared
+    # Option A helpers in apps/mailmerge/options.py.
     product = models.ForeignKey(
         "impose.Product",
         null=True,
@@ -168,12 +160,9 @@ class MailMergeJob(models.Model):
 
     @property
     def option_cutter_profile(self):
-        """Cutter profile driving gang-up geometry: the option's, else the template's."""
+        """Cutter profile driving gang-up geometry (the selected option's)."""
         if self.cutter_profile_id:
             return self.cutter_profile
-        tmpl = self.impose_template if self.impose_template_id else None
-        if tmpl is not None and tmpl.cutter_profile_id:
-            return tmpl.cutter_profile
         return None
 
     @property
@@ -186,22 +175,13 @@ class MailMergeJob(models.Model):
             if self.paper_stock_id and self.paper_stock is not None:
                 parts.append(self.paper_stock.name)
             return " — ".join(parts)
-        tmpl = self.impose_template if self.impose_template_id else None
-        return tmpl.name if tmpl is not None else ""
+        return ""
 
     @property
     def printer_display_name(self) -> str:
-        # Option A path: the PrinterProfile mapped to the chosen paper stock.
-        if self.paper_stock_id:
-            from apps.impose.options import mapped_printer_profile
-
-            profile = mapped_printer_profile(self.paper_stock)
-            return profile.name if profile is not None else ""
-        tmpl = self.impose_template if self.impose_template_id else None
-        if tmpl is None:
-            return ""
-        if tmpl.printer_profile_id and tmpl.printer_profile is not None:
-            return tmpl.printer_profile.name
+        # Option A path: the print preset lives on the chosen paper stock.
+        if self.paper_stock_id and self.paper_stock is not None:
+            return self.paper_stock.name
         return ""
 
     @property

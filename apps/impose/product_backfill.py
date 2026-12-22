@@ -130,6 +130,86 @@ def fold_printer_profile_presets(paper_stock_model, printer_profile_model) -> di
     }
 
 
+def _profile_cut_dims(profile):
+    """Cut (width, height) in points: denormalized columns, else cut_size FK."""
+    width = getattr(profile, "cut_width", None)
+    height = getattr(profile, "cut_height", None)
+    if width is not None and height is not None:
+        return (width, height)
+    cut_size = (
+        getattr(profile, "cut_size", None)
+        if getattr(profile, "cut_size_id", None)
+        else None
+    )
+    if cut_size is None:
+        return None
+    return (cut_size.width, cut_size.height)
+
+
+def backfill_product_allow_mailmerge(
+    product_model,
+    template_model,
+    *,
+    tolerance_pt: float = 0.01,
+) -> dict:
+    """Move mail-merge eligibility from templates onto Products (idempotent).
+
+    Every ImpositionTemplate flagged ``allow_mailmerge`` marks the Product
+    whose final dimensions match its paired CutterProfile's cut dimensions
+    (exact match first, then a 0.01 pt tolerance for Duplo mm rounding).
+    Products are only ever flagged True, never cleared, so re-running is a
+    no-op once applied.
+    """
+    flagged = 0
+    already = 0
+    unmatched = []
+    products = list(product_model.objects.all().iterator())
+    for template in template_model.objects.filter(allow_mailmerge=True).iterator():
+        profile = (
+            template.cutter_profile
+            if getattr(template, "cutter_profile_id", None)
+            else None
+        )
+        if profile is None:
+            continue
+        dims = _profile_cut_dims(profile)
+        if dims is None:
+            continue
+        match = next(
+            (
+                product
+                for product in products
+                if (product.final_width, product.final_height) == dims
+            ),
+            None,
+        )
+        if match is None:
+            match = next(
+                (
+                    product
+                    for product in products
+                    if abs(float(product.final_width) - float(dims[0])) <= tolerance_pt
+                    and abs(float(product.final_height) - float(dims[1]))
+                    <= tolerance_pt
+                ),
+                None,
+            )
+        if match is None:
+            unmatched.append(getattr(template, "name", str(template.pk)))
+            continue
+        if match.allow_mailmerge:
+            already += 1
+            continue
+        match.allow_mailmerge = True
+        match.save(update_fields=["allow_mailmerge", "updated_at"])
+        flagged += 1
+    return {
+        "products_flagged": flagged,
+        "products_already_flagged": already,
+        "templates_without_product_match": unmatched,
+    }
+
+
 def backfill_products(
     product_model,
     cutter_profile_model,

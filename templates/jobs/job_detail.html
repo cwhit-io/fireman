@@ -156,7 +156,7 @@
                 </template>
               </div>
               {% elif not job.pages_are_unique %}
-                <span class="badge badge-warning">No imposition template, so the sheet count can't be calculated.</span>
+                <span class="badge badge-warning">No product option, so the sheet count can't be calculated.</span>
               {% else %}
                 <div class="grid grid-cols-1 gap-3">
                   <div class="text-center">
@@ -361,9 +361,6 @@
           <tr><th>Option</th><td>{{ job.option_display_label }}</td></tr>
           {% endif %}
           {% endif %}
-          {% if job.imposition_template %}
-          <tr><th>Template</th><td>{{ job.imposition_template.name }}</td></tr>
-          {% endif %}
           {% if job.has_cutter %}
           <tr><th>Cutter Code</th><td class="font-semibold">
             {% if job.cutter_duplo_code %}#{{ job.cutter_duplo_code }}{% else %}No duplo code{% endif %}
@@ -428,22 +425,53 @@
 
   <div x-show="showChange" x-transition x-cloak class="card card-bordered bg-base-100 shadow mb-6">
     <div class="card-body">
-      <h3 class="card-title text-sm mb-1">Change Template</h3>
+      <h3 class="card-title text-sm mb-1">Change product option</h3>
       <p class="text-sm text-base-content/60 mb-3">
-        Select a template to apply its layout and printer preset. The job will be re-processed immediately.
+        Select a product and layout option to apply its geometry, paper stock, and print preset. The job will be re-processed immediately.
       </p>
-      {% if templates %}
-      <form method="post" action="{% url 'jobs:apply_template' job.pk %}"
-            class="flex flex-wrap items-end gap-3">
+      {% if product_items %}
+      <form method="post" action="{% url 'jobs:apply_option' job.pk %}"
+            class="flex flex-wrap items-end gap-3"
+            x-data="{ product: '', option: '',
+                       filterJobOptions() {
+                         const sel = this.$refs.jobOption;
+                         if (!sel) return;
+                         let enabled = 0; let first = '';
+                         for (const o of sel.options) {
+                           if (!o.value) continue;
+                           const hide = o.dataset.product !== this.product;
+                           o.hidden = hide; o.disabled = hide;
+                           if (!hide) { enabled += 1; if (!first) first = o.value; }
+                         }
+                         const cur = sel.options[sel.selectedIndex];
+                         if (!cur || cur.disabled) {
+                           const next = enabled === 1 ? first : '';
+                           this.option = next; sel.value = next;
+                         }
+                       }
+                     }">
         {% csrf_token %}
         <div class="form-control flex-1 min-w-[14rem]">
-          <label class="label" for="id_template_id"><span class="label-text">Template</span></label>
-          <select id="id_template_id" name="template_id" class="select select-bordered">
-            <option value="">— Select a template —</option>
-            {% for tmpl in templates %}
-            <option value="{{ tmpl.pk }}">
-              {{ tmpl.name }}{% if tmpl.product_category %} ({{ tmpl.product_category }}){% endif %}
-            </option>
+          <label class="label" for="id_product_id"><span class="label-text">Product</span></label>
+          <select id="id_product_id" name="product_id" class="select select-bordered"
+                  x-model="product" @change="option = ''; filterJobOptions()">
+            <option value="">— Select a product —</option>
+            {% for item in product_items %}
+            <option value="{{ item.product.pk }}">{{ item.product.name }} ({{ item.product.label }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-control flex-1 min-w-[14rem]" x-show="product" x-cloak>
+          <label class="label" for="id_option"><span class="label-text">Layout &amp; stock</span></label>
+          <select id="id_option" name="option" class="select select-bordered"
+                  x-model="option" x-ref="jobOption">
+            <option value="">— Choose a layout &amp; stock —</option>
+            {% for item in product_items %}
+              {% for group in item.groups %}
+                {% for opt in group.options %}
+            <option value="{{ opt.key }}" data-product="{{ item.product.pk }}">{{ opt.label }}</option>
+                {% endfor %}
+              {% endfor %}
             {% endfor %}
           </select>
         </div>
@@ -458,7 +486,7 @@
       </form>
       {% else %}
       <p class="text-sm text-base-content/60">
-        No templates available. <a href="{% url 'admin:impose_impositiontemplate_add' %}" class="link">Create a template</a>.
+        No product options available. <a href="{% url 'admin:impose_product_add' %}" class="link">Create a product</a>.
       </p>
       {% endif %}
     </div>

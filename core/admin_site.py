@@ -77,9 +77,9 @@ _APP_LABELS = {
     "impose": "Products",
 }
 
-# Retired admin screens (models remain for the retirement lane). Bookmarked
-# URLs and older {% url %} references keep resolving here and redirect to the
-# Option A screens.
+# Retired admin screens (ImpositionTemplate, Size, and PrinterProfile models
+# are dropped; lane G complete). Bookmarked URLs and older {% url %}
+# references keep resolving here and redirect to the Option A screens.
 _RETIRED_REDIRECTS = (
     # (pattern, url name, changelist target, add target)
     (

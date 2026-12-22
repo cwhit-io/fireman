@@ -116,21 +116,6 @@ class PrintJob(models.Model):
     )
     notes = models.TextField(blank=True)
     error_message = models.TextField(blank=True)
-    imposition_template = models.ForeignKey(
-        "impose.ImpositionTemplate",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="jobs",
-    )
-    printer_profile = models.ForeignKey(
-        "routing.PrinterProfile",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="print_jobs",
-        help_text="Optional per-job PrinterProfile override; defaults to the template's profile.",
-    )
     paper_stock = models.ForeignKey(
         "estimates.PaperStock",
         null=True,
@@ -139,7 +124,7 @@ class PrintJob(models.Model):
         related_name="print_jobs",
         help_text="Paper stock selected for/override on this job (defaults to template/profile).",
     )
-    # ── Option A product fields (Stage 1 additive) ────────────────────────
+    # ── Option A product fields ────────────────────────────────────────────
     product = models.ForeignKey(
         "impose.Product",
         null=True,
@@ -159,10 +144,9 @@ class PrintJob(models.Model):
     uses_product_option = models.BooleanField(
         default=False,
         help_text=(
-            "True when this job resolves through a derived product option "
+            "True when this job was created from a derived product option "
             "(product + cutter profile + paper stock via "
-            "apps.impose.options.resolve_product_job_spec) instead of a legacy "
-            "ImpositionTemplate pairing."
+            "apps.impose.options.resolve_product_job_spec)."
         ),
     )
     product_option_label = models.CharField(
@@ -216,9 +200,6 @@ class PrintJob(models.Model):
     def __str__(self):
         return self.name or str(self.id)
 
-    def _effective_template(self):
-        return self.imposition_template if self.imposition_template_id else None
-
     def _spec_geometry(self):
         spec = self.job_spec if isinstance(self.job_spec, dict) else {}
         geometry = spec.get("geometry") if isinstance(spec, dict) else None
@@ -238,22 +219,13 @@ class PrintJob(models.Model):
     def has_imposition_source(self) -> bool:
         """Whether this job can resolve press geometry for preflight/impose.
 
-        True for legacy template jobs and for product-option jobs (Option A)
-        whose product + cutter profile are still assigned.
+        True when the job's product option (product + cutter profile) is
+        still assigned; geometry resolves from the chosen CutterProfile.
         """
-        if self.imposition_template_id:
-            return True
-        return bool(
-            self.uses_product_option and self.product_id and self.cutter_profile_id
-        )
+        return bool(self.product_id and self.cutter_profile_id)
 
     @property
     def effective_cutter_profile(self):
-        if self.uses_product_option and self.cutter_profile_id:
-            return self.cutter_profile
-        tmpl = self._effective_template()
-        if tmpl is not None and tmpl.cutter_profile_id:
-            return tmpl.cutter_profile
         if self.cutter_profile_id:
             return self.cutter_profile
         return None
@@ -288,7 +260,12 @@ class PrintJob(models.Model):
     def product_display_name(self) -> str:
         """Product name with its final size label, e.g. 'Business Card (3.5 × 2 in)'."""
         if self.product_id and self.product is not None:
-            return f"{self.product.name} ({self.product.label})"
+            name = str(self.product.name)
+            label = str(self.product.label)
+            # Products are often named after their size already; do not repeat it.
+            if label and label not in name:
+                return f"{name} ({label})"
+            return name
         return ""
 
     @property
@@ -306,26 +283,21 @@ class PrintJob(models.Model):
 
     @property
     def printer_display_name(self) -> str:
+        """Print preset name from the JobSpec snapshot (the stock's preset)."""
         print_block = self._spec_print()
         if print_block is not None:
             name = str(print_block.get("printer_profile_name") or "").strip()
             if name:
                 return name
-        if self.printer_profile_id and self.printer_profile is not None:
-            return self.printer_profile.name
-        tmpl = self._effective_template()
-        if (
-            tmpl is not None
-            and tmpl.printer_profile_id
-            and tmpl.printer_profile is not None
-        ):
-            return tmpl.printer_profile.name
         return ""
 
     @property
     def has_printer_target(self) -> bool:
         print_block = self._spec_print()
-        if print_block is not None and print_block.get("source") == "printer_profile":
+        if print_block is not None and print_block.get("source") in (
+            "printer_profile",  # pre-drop snapshots
+            "paper_stock",
+        ):
             return True
         return bool(self.printer_display_name)
 
@@ -338,14 +310,6 @@ class PrintJob(models.Model):
                 return name
         if self.paper_stock_id and self.paper_stock is not None:
             return self.paper_stock.name
-        tmpl = self._effective_template()
-        if tmpl is not None:
-            if tmpl.paper_stock_id and tmpl.paper_stock is not None:
-                return tmpl.paper_stock.name
-            if tmpl.printer_profile_id and tmpl.printer_profile is not None:
-                stock = tmpl.printer_profile.paper_stock
-                if stock is not None:
-                    return stock.name
         return ""
 
     @property
@@ -358,8 +322,14 @@ class PrintJob(models.Model):
                 w = round(float(width) / 72.0, 4)
                 h = round(float(height) / 72.0, 4)
                 return f"{w:g} × {h:g} in"
-        tmpl = self._effective_template()
-        return tmpl.sheet_size_label if tmpl is not None else "—"
+        profile = self.effective_cutter_profile
+        if profile is not None:
+            from apps.impose.options import cutter_sheet_dims, dims_label
+
+            dims = cutter_sheet_dims(profile)
+            if dims is not None:
+                return dims_label(*dims)
+        return "—"
 
     @property
     def printer_status(self) -> tuple[str, str]:

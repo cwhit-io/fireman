@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 from django.test import override_settings
 from django.urls import reverse
@@ -24,42 +26,39 @@ LETTER = {
 
 
 @pytest.fixture(autouse=True)
-def letter_template():
-    """A Letter 1-up imposition template; sheet parts must name one."""
+def letter_option():
+    """A Letter 1-up product option; sheet parts must name one."""
     from decimal import Decimal
 
     from apps.cutter.models import CutterProfile
-    from apps.impose.models import ImpositionTemplate, ProductCategory, Size
+    from apps.impose.models import Product, ProductCategory
 
     category, _ = ProductCategory.objects.get_or_create(name="Letter")
-    sheet, _ = Size.objects.get_or_create(
-        width=Decimal("612"),
-        height=Decimal("792"),
-        defaults={"name": "Letter", "size_type": Size.SizeType.SHEET},
-    )
-    cut, _ = Size.objects.get_or_create(
-        width=Decimal("306"),
-        height=Decimal("396"),
-        defaults={"name": "API Letter Half", "size_type": Size.SizeType.CUT},
-    )
+    sheet = SimpleNamespace(width=Decimal("612"), height=Decimal("792"))
+    cut = SimpleNamespace(width=Decimal("306"), height=Decimal("396"))
     profile = CutterProfile.objects.create(
         name="API Letter 1-up Cutter",
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=sheet.width,
+        sheet_height=sheet.height,
+        cut_width=cut.width,
+        cut_height=cut.height,
         bleed=0,
         columns=1,
         rows=1,
     )
-    return ImpositionTemplate.objects.create(
-        name="Letter 1-up",
-        product_category=category,
-        cutter_profile=profile,
+    product = Product.objects.create(
+        name="API Letter Half Product",
+        final_width=Decimal("306"),
+        final_height=Decimal("396"),
+        category=category,
     )
+    return product, profile
 
 
 @pytest.fixture
-def part(letter_template):
-    return {**LETTER, "template": letter_template.pk}
+def part(letter_option):
+    product, profile = letter_option
+    return {**LETTER, "product": str(product.pk), "option": str(profile.pk)}
 
 
 def _body(part, **overrides):
@@ -94,7 +93,8 @@ def test_create_estimate_is_priced_and_saved(client, part):
     assert estimate.account_name == "Youth Ministry"
     assert estimate.notes == "Due Friday"
     assert int(estimate.lines[0]["quantity"]) == 200
-    assert int(estimate.lines[0]["template"]) == part["template"]
+    assert estimate.lines[0]["product"] == part["product"]
+    assert estimate.lines[0]["option"] == part["option"]
 
 
 @override_settings(PRINTOPS_API_TOKEN=TOKEN)

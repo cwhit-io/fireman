@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 def get_job_barcode_config(job: PrintJob) -> dict:
     """Return the barcode configuration for a PrintJob.
 
-    Reads the persisted JobSpec snapshot first, then the template's paired
+    Reads the persisted JobSpec snapshot first, then the job's product-option
     CutterProfile.
 
     Returns a dict with keys:
@@ -36,10 +36,7 @@ def get_job_barcode_config(job: PrintJob) -> dict:
                 "barcode_height": _f("barcode_height"),
             }
 
-    tmpl = job.imposition_template
-    profile = None
-    if tmpl and tmpl.cutter_profile_id:
-        profile = tmpl.cutter_profile
+    profile = job.effective_cutter_profile
     if profile is not None:
         from apps.cutter.duplo_geometry import profile_barcode_value
 

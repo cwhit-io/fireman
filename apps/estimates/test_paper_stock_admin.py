@@ -5,7 +5,6 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.estimates.models import PaperStock
-from apps.impose.models import Size
 
 pytestmark = pytest.mark.django_db
 
@@ -24,7 +23,8 @@ def _stock_post(**overrides):
         "name": "Admin Stock 13×19",
         "kind": "sheet",
         "active": "on",
-        "sheet_size": "",
+        "sheet_width": "13",
+        "sheet_height": "19",
         "core": "",
         "cmp_item": "CMP-123",
         "carton": "5000",
@@ -48,7 +48,6 @@ def test_paper_stock_admin_add_change_duplicate_and_readonly_identity(
     client, django_user_model
 ):
     _login(client, django_user_model)
-    sheet = Size.objects.get(width=Decimal("936.000"), height=Decimal("1368.000"))
 
     response = client.get(reverse("admin:estimates_paperstock_add"))
     assert response.status_code == 200
@@ -56,18 +55,18 @@ def test_paper_stock_admin_add_change_duplicate_and_readonly_identity(
     assert "tpl-admin-layout" in html
     assert "Paper stock identity" in html
     form = response.context["adminform"].form
-    assert form.initial["sheet_size"] == sheet.pk
+    # The add form defaults to the common 13 × 19 in press sheet (inches).
+    assert form.initial["sheet_width"] == "13"
+    assert form.initial["sheet_height"] == "19"
 
     response = client.post(
         reverse("admin:estimates_paperstock_add"),
-        _stock_post(
-            sheet_size=str(sheet.pk),
-            core="on",
-        ),
+        _stock_post(core="on"),
     )
     assert response.status_code == 302
     stock = PaperStock.objects.get(key="admin-stock")
-    assert stock.sheet_size_id == sheet.pk
+    assert stock.sheet_width == Decimal("936.000")
+    assert stock.sheet_height == Decimal("1368.000")
     assert stock.price_per_m == Decimal("12.34")
     assert stock.carton == 5000
     assert stock.core is True
@@ -90,7 +89,6 @@ def test_paper_stock_admin_add_change_duplicate_and_readonly_identity(
         _stock_post(
             key=stock.key,
             name=stock.name,
-            sheet_size=str(sheet.pk),
             price_per_m="15.50",
             notes="updated price",
             fiery_pcmid="hacked",
@@ -115,7 +113,8 @@ def test_paper_stock_admin_add_change_duplicate_and_readonly_identity(
     assert dup_form.initial["key"] == "admin-stock-copy"
     assert dup_form.initial["name"] == "Admin Stock 13×19 (copy)"
     assert dup_form.initial["price_per_m"] == Decimal("15.50")
-    assert dup_form.initial["sheet_size"] == sheet.pk
+    assert dup_form.initial["sheet_width"] == "13"
+    assert dup_form.initial["sheet_height"] == "19"
 
     response = client.post(
         reverse("admin:estimates_paperstock_changelist"),
@@ -134,14 +133,12 @@ def test_paper_stock_admin_rejects_envelope_with_sheet_size_and_shows_sync_badge
     client, django_user_model
 ):
     _login(client, django_user_model)
-    sheet = Size.objects.get(width=Decimal("936.000"), height=Decimal("1368.000"))
     response = client.post(
         reverse("admin:estimates_paperstock_add"),
         _stock_post(
             key="bad-envelope",
             name="Bad envelope",
             kind="envelope",
-            sheet_size=str(sheet.pk),
         ),
     )
     assert response.status_code == 200

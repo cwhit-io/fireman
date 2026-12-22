@@ -1,7 +1,7 @@
+"""Routing URLs — retired screens redirect so bookmarks do not 404."""
+
 from django.urls import path
 from django.views.generic.base import RedirectView
-
-from . import views
 
 app_name = "routing"
 
@@ -16,12 +16,12 @@ urlpatterns = [
     ),
     path(
         "<int:pk>/test-connection/",
-        views.PresetTestConnectionView.as_view(),
+        RedirectView.as_view(url="/", permanent=False),
         name="test_connection",
     ),
     path(
         "<int:pk>/duplicate/",
-        views.PresetDuplicateView.as_view(),
+        RedirectView.as_view(url="/", permanent=False),
         name="duplicate",
     ),
 ]

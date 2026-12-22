@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied
 from django.http import HttpResponseRedirect
@@ -106,7 +108,6 @@ class PaperStockAdmin(admin.ModelAdmin):
         "fiery_pcmid",
         "fiery_catalog_name",
     ]
-    list_select_related = ["sheet_size"]
     ordering = ["name"]
     readonly_fields = [
         "sync_badge",
@@ -131,7 +132,7 @@ class PaperStockAdmin(admin.ModelAdmin):
                     "key",
                     "name",
                     ("kind", "active", "core"),
-                    "sheet_size",
+                    ("sheet_width", "sheet_height"),
                     "sheet_dimensions",
                     ("cmp_item", "carton"),
                     "price_per_m",
@@ -242,18 +243,6 @@ class PaperStockAdmin(admin.ModelAdmin):
             field.label = labels[db_field.name]
         return field
 
-    def save_model(self, request, obj, form, change):
-        # Keep the denormalized sheet dimension columns mirroring the
-        # sheet_size FK (the FK stays authoritative until the runtime
-        # cutover lane; the columns are what option pairing reads first).
-        if obj.sheet_size_id:
-            obj.sheet_width = obj.sheet_size.width
-            obj.sheet_height = obj.sheet_size.height
-        else:
-            obj.sheet_width = None
-            obj.sheet_height = None
-        super().save_model(request, obj, form, change)
-
     def get_urls(self):
         custom = [
             path(
@@ -282,7 +271,8 @@ class PaperStockAdmin(admin.ModelAdmin):
                     "name": name,
                     "kind": source.kind,
                     "active": source.active,
-                    "sheet_size": source.sheet_size_id,
+                    "sheet_width": source.sheet_width,
+                    "sheet_height": source.sheet_height,
                     "core": source.core,
                     "cmp_item": source.cmp_item,
                     "carton": source.carton,
@@ -300,10 +290,6 @@ class PaperStockAdmin(admin.ModelAdmin):
         initial = super().get_changeform_initial_data(request)
         initial.setdefault("kind", PaperStock.Kind.SHEET)
         initial.setdefault("active", True)
-        if "sheet_size" not in initial:
-            from apps.impose.models import Size
-
-            sheet = Size.objects.filter(width=936, height=1368).first()
-            if sheet is not None:
-                initial["sheet_size"] = sheet.pk
+        initial.setdefault("sheet_width", Decimal("936"))
+        initial.setdefault("sheet_height", Decimal("1368"))
         return initial

@@ -102,7 +102,6 @@ def _page_context(estimate, header, formset, quote, banner_error):
         "rates": RATE_INFO,
         "banner_error": banner_error,
         "rate_changed": rate_changed,
-        "size_templates": _size_templates(),
         "products": products,
         "product_options": product_options,
         "quantity_chips": QUANTITY_CHIPS,
@@ -159,33 +158,6 @@ def _product_picker() -> tuple[list[dict], list[dict]]:
                 }
             )
     return products, options
-
-
-def _size_templates():
-    """Imposition templates for the Size list, with copies per sheet and stock size."""
-    from apps.impose.jobspec import resolve_geometry
-    from apps.impose.models import ImpositionTemplate
-
-    rows = ImpositionTemplate.objects.select_related(
-        "product_category",
-        "cutter_profile__sheet_size",
-        "cutter_profile__cut_size",
-    ).order_by("product_category__name", "name")
-    templates = []
-    for t in rows:
-        geometry, _warnings = resolve_geometry(t, validate_fit=False, warn=False)
-        templates.append(
-            {
-                "id": t.pk,
-                "name": t.picker_label,
-                "category_id": t.product_category_id or "",
-                "up": max(1, int(geometry.columns) * int(geometry.rows)),
-                "stock_size": stock_size_for_sheet(
-                    geometry.sheet_width, geometry.sheet_height
-                ),
-            }
-        )
-    return templates
 
 
 def _edit(request, estimate: Estimate | None):

@@ -582,9 +582,8 @@ class TestTransportFeatureFlagAndHealth:
     ):
         from apps.cutter.models import CutterProfile
         from apps.estimates.models import PaperStock
-        from apps.impose.models import ImpositionTemplate
+        from apps.impose.models import Product
         from apps.jobs.models import PrintJob
-        from apps.routing.models import PrinterProfile
         from apps.routing.tasks import send_job_task
 
         settings.FIERY_TRANSPORT = "api"
@@ -592,22 +591,24 @@ class TestTransportFeatureFlagAndHealth:
         stock = PaperStock.objects.get(key="13x19-60-omnilux")
         cutter = CutterProfile.objects.create(
             name="Brochure Cutter",
-            sheet_size=stock.sheet_size,
-            cut_size=stock.sheet_size,
+            sheet_width=stock.sheet_width,
+            sheet_height=stock.sheet_height,
+            cut_width=stock.sheet_width,
+            cut_height=stock.sheet_height,
             columns=1,
             rows=1,
         )
-        profile = PrinterProfile.objects.create(
-            name="Gloss", printer_queue="fiery_hold", copies=1
-        )
-        template = ImpositionTemplate.objects.create(
-            name="Brochure Template",
-            cutter_profile=cutter,
-            printer_profile=profile,
+        product, _ = Product.objects.get_or_create(
+            final_width=stock.sheet_width,
+            final_height=stock.sheet_height,
+            defaults={"name": "Brochure Product"},
         )
         job = PrintJob.objects.create(
             name="brochure.pdf",
-            imposition_template=template,
+            product=product,
+            cutter_profile=cutter,
+            paper_stock=stock,
+            uses_product_option=True,
         )
         job.file.name = str(pdf)
         job.save(update_fields=["file"])
@@ -628,7 +629,8 @@ class TestTransportFeatureFlagAndHealth:
         mock_api_send.assert_called_once()
         job.refresh_from_db()
         assert job.status == PrintJob.Status.SENT
-        assert job.printer_job_name == "Gloss_brochure"
+        # The Fiery job name prefix is the stock preset name (PrinterProfile dropped).
+        assert job.printer_job_name == f"{stock.name}_brochure"
         assert result["transport"] == "api"
         assert result["fiery_job_id"] == "A00244361.6B2993A6.7777"
         assert job.fiery_job_id == result["fiery_job_id"]
@@ -716,9 +718,8 @@ class TestTransportFeatureFlagAndHealth:
     def test_send_job_task_cups_default_keeps_ipp_path(self, settings, tmp_path):
         from apps.cutter.models import CutterProfile
         from apps.estimates.models import PaperStock
-        from apps.impose.models import ImpositionTemplate
+        from apps.impose.models import Product
         from apps.jobs.models import PrintJob
-        from apps.routing.models import PrinterProfile
         from apps.routing.tasks import send_job_task
 
         settings.FIERY_TRANSPORT = "cups"
@@ -726,20 +727,25 @@ class TestTransportFeatureFlagAndHealth:
         stock = PaperStock.objects.get(key="13x19-60-omnilux")
         cutter = CutterProfile.objects.create(
             name="Flyer Cutter",
-            sheet_size=stock.sheet_size,
-            cut_size=stock.sheet_size,
+            sheet_width=stock.sheet_width,
+            sheet_height=stock.sheet_height,
+            cut_width=stock.sheet_width,
+            cut_height=stock.sheet_height,
             columns=1,
             rows=1,
         )
-        profile = PrinterProfile.objects.create(
-            name="Plain", printer_queue="fiery_hold", copies=1
+        product, _ = Product.objects.get_or_create(
+            final_width=stock.sheet_width,
+            final_height=stock.sheet_height,
+            defaults={"name": "Flyer Product"},
         )
-        template = ImpositionTemplate.objects.create(
-            name="Flyer Template",
+        job = PrintJob.objects.create(
+            name="flyer.pdf",
+            product=product,
             cutter_profile=cutter,
-            printer_profile=profile,
+            paper_stock=stock,
+            uses_product_option=True,
         )
-        job = PrintJob.objects.create(name="flyer.pdf", imposition_template=template)
         job.file.name = str(pdf)
         job.save(update_fields=["file"])
 

@@ -1,4 +1,4 @@
-"""PaperStock admin: print preset editing, sheet dimension sync, duplicate."""
+"""PaperStock admin: print preset editing, sheet dimension columns, duplicate."""
 
 import json
 from decimal import Decimal
@@ -7,7 +7,6 @@ import pytest
 from django.urls import reverse
 
 from apps.estimates.models import PaperStock
-from apps.impose.models import Size
 
 pytestmark = pytest.mark.django_db
 
@@ -20,24 +19,14 @@ def _staff(client, django_user_model, username="preset-admin"):
     return staff
 
 
-def _sheet():
-    sheet = Size.objects.filter(
-        width=Decimal("936.000"), height=Decimal("1368.000")
-    ).first()
-    if sheet is None:
-        sheet = Size.objects.create(
-            name="13 × 19 in", width=Decimal("936.000"), height=Decimal("1368.000")
-        )
-    return sheet
-
-
-def _stock_post(sheet, **overrides):
+def _stock_post(**overrides):
     data = {
         "key": "preset-stock",
         "name": "Preset Stock 13×19",
         "kind": "sheet",
         "active": "on",
-        "sheet_size": str(sheet.pk),
+        "sheet_width": "13",
+        "sheet_height": "19",
         "core": "",
         "cmp_item": "CMP-1",
         "carton": "4000",
@@ -58,10 +47,7 @@ def _stock_post(sheet, **overrides):
 
 def test_paperstock_print_preset_saves_through_admin(client, django_user_model):
     _staff(client, django_user_model)
-    sheet = _sheet()
-    response = client.post(
-        reverse("admin:estimates_paperstock_add"), _stock_post(sheet)
-    )
+    response = client.post(reverse("admin:estimates_paperstock_add"), _stock_post())
     assert response.status_code == 302
     stock = PaperStock.objects.get(key="preset-stock")
     assert stock.duplex == PaperStock.Duplex.DUPLEX_LONG
@@ -94,7 +80,6 @@ def test_paperstock_print_preset_saves_through_admin(client, django_user_model):
     response = client.post(
         reverse("admin:estimates_paperstock_change", args=[stock.pk]),
         _stock_post(
-            sheet,
             key=stock.key,
             name=stock.name,
             duplex="simplex",
@@ -111,32 +96,26 @@ def test_paperstock_print_preset_saves_through_admin(client, django_user_model):
     assert stock.fiery_options == {}
 
 
-def test_paperstock_admin_syncs_sheet_dimension_columns(client, django_user_model):
+def test_paperstock_admin_saves_sheet_dimension_columns(client, django_user_model):
     _staff(client, django_user_model)
-    sheet = _sheet()
-    other = Size.objects.filter(
-        width=Decimal("864.000"), height=Decimal("1296.000")
-    ).first()
-    if other is None:
-        other = Size.objects.create(
-            name="12 × 18 in", width=Decimal("864.000"), height=Decimal("1296.000")
-        )
-    response = client.post(
-        reverse("admin:estimates_paperstock_add"), _stock_post(sheet)
-    )
+    response = client.post(reverse("admin:estimates_paperstock_add"), _stock_post())
     assert response.status_code == 302
     stock = PaperStock.objects.get(key="preset-stock")
-    # Columns mirror the FK after an admin save (option pairing reads these).
+    # Inch entries are stored as point columns (option pairing reads these).
     assert stock.sheet_width == Decimal("936.000")
     assert stock.sheet_height == Decimal("1368.000")
 
     response = client.post(
         reverse("admin:estimates_paperstock_change", args=[stock.pk]),
-        _stock_post(sheet, key=stock.key, name=stock.name, sheet_size=str(other.pk)),
+        _stock_post(
+            key=stock.key,
+            name=stock.name,
+            sheet_width="12",
+            sheet_height="18",
+        ),
     )
     assert response.status_code == 302
     stock.refresh_from_db()
-    assert stock.sheet_size_id == other.pk
     assert stock.sheet_width == Decimal("864.000")
     assert stock.sheet_height == Decimal("1296.000")
 
@@ -144,24 +123,22 @@ def test_paperstock_admin_syncs_sheet_dimension_columns(client, django_user_mode
     response = client.post(
         reverse("admin:estimates_paperstock_change", args=[stock.pk]),
         _stock_post(
-            sheet,
             key=stock.key,
             name=stock.name,
             kind="envelope",
-            sheet_size="",
+            sheet_width="",
+            sheet_height="",
         ),
     )
     assert response.status_code == 302
     stock.refresh_from_db()
-    assert stock.sheet_size_id is None
     assert stock.sheet_width is None
     assert stock.sheet_height is None
 
 
 def test_paperstock_duplicate_copies_the_print_preset(client, django_user_model):
     _staff(client, django_user_model)
-    sheet = _sheet()
-    client.post(reverse("admin:estimates_paperstock_add"), _stock_post(sheet))
+    client.post(reverse("admin:estimates_paperstock_add"), _stock_post())
     stock = PaperStock.objects.get(key="preset-stock")
 
     response = client.get(
@@ -182,8 +159,7 @@ def test_paperstock_duplicate_copies_the_print_preset(client, django_user_model)
 
 def test_paperstock_fiery_identity_stays_readonly(client, django_user_model):
     _staff(client, django_user_model)
-    sheet = _sheet()
-    client.post(reverse("admin:estimates_paperstock_add"), _stock_post(sheet))
+    client.post(reverse("admin:estimates_paperstock_add"), _stock_post())
     stock = PaperStock.objects.get(key="preset-stock")
     response = client.get(reverse("admin:estimates_paperstock_change", args=[stock.pk]))
     html = response.content.decode()
@@ -195,7 +171,6 @@ def test_paperstock_fiery_identity_stays_readonly(client, django_user_model):
     response = client.post(
         reverse("admin:estimates_paperstock_change", args=[stock.pk]),
         _stock_post(
-            sheet,
             key=stock.key,
             name=stock.name,
             fiery_pcmid="hacked",
@@ -210,8 +185,7 @@ def test_paperstock_fiery_identity_stays_readonly(client, django_user_model):
 
 def test_paperstock_sheet_dimensions_display(client, django_user_model):
     _staff(client, django_user_model)
-    sheet = _sheet()
-    client.post(reverse("admin:estimates_paperstock_add"), _stock_post(sheet))
+    client.post(reverse("admin:estimates_paperstock_add"), _stock_post())
     stock = PaperStock.objects.get(key="preset-stock")
     response = client.get(reverse("admin:estimates_paperstock_change", args=[stock.pk]))
     html = response.content.decode()

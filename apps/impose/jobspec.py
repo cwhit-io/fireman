@@ -1,15 +1,15 @@
-"""Immutable JobSpec resolution for the Ember print engine (Stage 2a).
+"""Immutable JobSpec resolution for the Ember print engine.
 
-A template pairs geometry (``CutterProfile``) with print/media settings
-(``PrinterProfile`` + ``PaperStock``).  ``resolve_job_spec`` resolves those
-relationships once, validates grid fit, cutter/stock sheet size, and live Fiery
-v4 property constraints, and returns a frozen snapshot suitable for persisting
-on ``PrintJob.job_spec`` and replaying on resend/reprint.
+A derived product option pairs geometry (``CutterProfile``) with print/media
+settings (the ``PaperStock`` print preset).  ``resolve_option_job_spec`` /
+``resolve_product_job_spec`` (apps/impose/options.py) resolve those
+relationships once, validate grid fit, cutter/stock sheet size, and live
+Fiery v4 property constraints, and return a frozen snapshot suitable for
+persisting on ``PrintJob.job_spec`` and replaying on resend/reprint.
 
 The resolver is pure: it only reads the objects it is given (plus optional
-paper stock / printer profile overrides and extra property metadata) and never
-mutates the database. Geometry comes only from ``template.cutter_profile``;
-print/media settings come only from ``PrinterProfile`` + ``PaperStock``.
+property metadata) and never mutates the database. Geometry comes only from
+the CutterProfile; print/media settings come only from the PaperStock.
 """
 
 from __future__ import annotations
@@ -350,13 +350,15 @@ def resolve_geometry(
     validate_fit: bool = True,
     warn: bool = True,
 ) -> tuple[GeometrySpec, list[str]]:
-    """Resolve press geometry from the template's paired CutterProfile."""
+    """Resolve press geometry from the target's paired CutterProfile.
+
+    *template* is any imposition target exposing ``cutter_profile`` (see
+    :func:`apps.impose.services.profile_imposition_target`).
+    """
     profile = _related(template, "cutter_profile")
     if profile is None:
         ident = getattr(template, "name", None) or getattr(template, "pk", None)
-        raise JobSpecError(
-            f"Template {ident!r} has no paired CutterProfile; assign one in admin."
-        )
+        raise JobSpecError(f"Imposition target {ident!r} has no paired CutterProfile.")
     return resolve_profile_geometry(profile, validate_fit=validate_fit, warn=warn)
 
 
@@ -370,33 +372,50 @@ def resolve_profile_geometry(
 
     Shared by template/JobSpec resolution, imposition, barcode stamping, and
     the Duplo codec so every runtime path uses the same geometry math.
+
+    Dimensions come from the denormalized columns (authoritative since the
+    Size drop). The ``sheet_size``/``cut_size`` FK fallback exists only for
+    historical models in old migrations (impose 0024 runs at cutter 0005
+    state, before the dimension columns exist); it is inert on live models,
+    where those fields no longer exist.
     """
     warnings: list[str] = []
     if profile is None:
         raise JobSpecError("No CutterProfile is available for geometry.")
 
-    sheet = _related(profile, "sheet_size")
-    cut = _related(profile, "cut_size")
     sheet_dims = (
-        (
-            _opt_float(getattr(sheet, "width", None)),
-            _opt_float(getattr(sheet, "height", None)),
-        )
-        if sheet is not None
-        else None
+        _opt_float(getattr(profile, "sheet_width", None)),
+        _opt_float(getattr(profile, "sheet_height", None)),
     )
+    if sheet_dims[0] is None or sheet_dims[1] is None:
+        # Historical-migration fallback only (see docstring).
+        sheet = _related(profile, "sheet_size")
+        sheet_dims = (
+            (
+                _opt_float(getattr(sheet, "width", None)),
+                _opt_float(getattr(sheet, "height", None)),
+            )
+            if sheet is not None
+            else (None, None)
+        )
     cut_dims = (
-        (
-            _opt_float(getattr(cut, "width", None)),
-            _opt_float(getattr(cut, "height", None)),
-        )
-        if cut is not None
-        else None
+        _opt_float(getattr(profile, "cut_width", None)),
+        _opt_float(getattr(profile, "cut_height", None)),
     )
-    if sheet_dims is None or sheet_dims[0] is None or sheet_dims[1] is None:
-        raise JobSpecError("CutterProfile has no press sheet dimensions.")
-    if cut_dims is not None and (cut_dims[0] is None or cut_dims[1] is None):
+    if cut_dims[0] is None or cut_dims[1] is None:
+        cut = _related(profile, "cut_size")
+        cut_dims = (
+            (
+                _opt_float(getattr(cut, "width", None)),
+                _opt_float(getattr(cut, "height", None)),
+            )
+            if cut is not None
+            else (None, None)
+        )
+    if cut_dims == (None, None):
         cut_dims = None
+    if sheet_dims[0] is None or sheet_dims[1] is None:
+        raise JobSpecError("CutterProfile has no press sheet dimensions.")
 
     bleed = float(_opt_float(getattr(profile, "bleed", 0)) or 0.0)
     margin_top = float(_opt_float(getattr(profile, "margin_top", 0)) or 0.0)
@@ -531,29 +550,9 @@ def resolve_profile_geometry(
     return geometry, warnings
 
 
-def _resolve_paper_stock(template: Any, override: Any) -> Any:
-    if override is not None:
-        if not hasattr(override, "key"):
-            from apps.estimates.models import PaperStock
-
-            stock = PaperStock.objects.filter(pk=override).first()
-            if stock is None:
-                raise JobSpecError(f"Paper stock {override!r} was not found.")
-            return stock
-        return override
-    stock = _related(template, "paper_stock")
-    if stock is not None:
-        return stock
-    profile = _related(template, "printer_profile")
-    if profile is not None:
-        return _related(profile, "paper_stock")
-    return None
-
-
 def _media_from_stock(stock: Any) -> MediaSpec:
     if stock is None:
         return MediaSpec()
-    sheet_size = _related(stock, "sheet_size")
     return MediaSpec(
         paper_stock_id=_opt_int(getattr(stock, "pk", None)),
         paper_stock_key=str(getattr(stock, "key", "") or ""),
@@ -567,8 +566,8 @@ def _media_from_stock(stock: Any) -> MediaSpec:
         print_size=str(getattr(stock, "fiery_print_size", "") or ""),
         dimension=str(getattr(stock, "fiery_dimension", "") or ""),
         weight_gsm=_opt_float(getattr(stock, "fiery_weight_gsm", None)),
-        sheet_width_pt=_opt_float(getattr(sheet_size, "width", None)),
-        sheet_height_pt=_opt_float(getattr(sheet_size, "height", None)),
+        sheet_width_pt=_opt_float(getattr(stock, "sheet_width", None)),
+        sheet_height_pt=_opt_float(getattr(stock, "sheet_height", None)),
     )
 
 
@@ -582,8 +581,8 @@ def _print_spec_from_fields(
 ) -> PrintSpec:
     """Build a PrintSpec from any object carrying the print preset fields.
 
-    Shared by the PrinterProfile path and the PaperStock folded-preset path
-    (Stage 1) so both map through the same code.
+    Used by the PaperStock folded-preset path (the only print path since the
+    PrinterProfile drop).
     """
     return PrintSpec(
         source=source,
@@ -601,37 +600,14 @@ def _print_spec_from_fields(
     )
 
 
-def _resolve_print(
-    template: Any,
-    printer_profile_override: Any,
-    warnings: list[str],
-) -> PrintSpec:
-    profile = printer_profile_override or _related(template, "printer_profile")
-    if profile is not None:
-        if bool(getattr(profile, "needs_review", False)):
-            warnings.append(
-                f"PrinterProfile {getattr(profile, 'name', profile)!r} is marked needs review."
-            )
-        return _print_spec_from_fields(
-            profile,
-            source="printer_profile",
-            profile_id=getattr(profile, "pk", None),
-            profile_name=str(getattr(profile, "name", "") or ""),
-            copies=getattr(profile, "copies", 1),
-        )
-
-    warnings.append("No PrinterProfile is paired.")
-    return PrintSpec(source="none")
-
-
 def print_spec_from_paper_stock(
     stock: Any, warnings: list[str] | None = None
 ) -> PrintSpec:
     """Build a PrintSpec from a PaperStock's folded print preset fields.
 
-    Stage 1 additive path used by the derived-options resolver when no
-    PrinterProfile is mapped to the stock; the runtime cutover lane can
-    switch print resolution to this path entirely.
+    This is the only print-resolution path since the PrinterProfile drop
+    (lane G slice E): the stock's preset columns carry copies/duplex/color/
+    finishing/Fiery options/queue/Hold.
     """
     if stock is None:
         if warnings is not None:
@@ -687,20 +663,13 @@ def _finalize_job_spec(
 
 
 def _stock_sheet_dims(stock: Any) -> tuple[float, float] | None:
-    """Press sheet (width, height) in points from a PaperStock.
+    """Press sheet (width, height) in points from a PaperStock's columns.
 
-    Prefers the Stage 1 denormalized columns, falling back to the sheet_size
-    FK (which stays authoritative until the cutover lane).
+    Column-only since the Size drop; every migration that reaches this reader
+    runs after the estimates 0005 column backfill.
     """
     width = _opt_float(getattr(stock, "sheet_width", None))
     height = _opt_float(getattr(stock, "sheet_height", None))
-    if width is not None and height is not None:
-        return (width, height)
-    sheet_size = _related(stock, "sheet_size")
-    if sheet_size is None:
-        return None
-    width = _opt_float(getattr(sheet_size, "width", None))
-    height = _opt_float(getattr(sheet_size, "height", None))
     if width is None or height is None:
         return None
     return (width, height)
@@ -710,7 +679,6 @@ def resolve_option_job_spec(
     *,
     cutter_profile: Any,
     paper_stock: Any = None,
-    printer_profile: Any = None,
     template_name: str = "",
     fiery_properties: Any = None,
     validate_fiery: bool = True,
@@ -718,10 +686,10 @@ def resolve_option_job_spec(
 ) -> JobSpec:
     """Resolve a derived product option (cutter profile + paper stock) into a JobSpec.
 
-    Uses the same mapping code as :func:`resolve_job_spec`: geometry from
+    Geometry from
     :func:`resolve_profile_geometry`, media from the PaperStock, and print
-    settings from ``printer_profile`` when given, otherwise from the
-    PaperStock's folded print preset fields. Cutter/stock sheet-size agreement
+    settings from the PaperStock's folded print preset fields.
+    Cutter/stock sheet-size agreement
     is validated with the same tolerance as template resolution.
     """
     if cutter_profile is None:
@@ -752,10 +720,7 @@ def resolve_option_job_spec(
         )
 
     media = _media_from_stock(paper_stock)
-    if printer_profile is not None:
-        print_spec = _resolve_print(None, printer_profile, warnings)
-    else:
-        print_spec = print_spec_from_paper_stock(paper_stock, warnings)
+    print_spec = print_spec_from_paper_stock(paper_stock, warnings)
 
     spec = JobSpec(
         geometry=geometry,
@@ -763,65 +728,6 @@ def resolve_option_job_spec(
         print=print_spec,
         template_id=None,
         template_name=str(template_name or ""),
-        warnings=tuple(warnings),
-    )
-    return _finalize_job_spec(
-        spec, fiery_properties=fiery_properties, validate_fiery=validate_fiery
-    )
-
-
-def resolve_job_spec(
-    template: Any,
-    paper_stock_override: Any = None,
-    *,
-    printer_profile_override: Any = None,
-    fiery_properties: Any = None,
-    validate_fiery: bool = True,
-    warn: bool = True,
-) -> JobSpec:
-    """Resolve *template* (+ optional stock/profile overrides) into a JobSpec.
-
-    Validates CutterProfile grid fit, cutter/stock sheet-size agreement, and
-    (when live v4 property metadata is supplied or cached) the mapped Fiery
-    attribute constraints.
-    """
-    if template is None:
-        raise JobSpecError("No imposition template is assigned.")
-    geometry, warnings = resolve_geometry(template, validate_fit=True, warn=warn)
-
-    stock = _resolve_paper_stock(template, paper_stock_override)
-    if stock is not None:
-        stock_sheet = _related(stock, "sheet_size")
-        stock_w = _opt_float(getattr(stock_sheet, "width", None))
-        stock_h = _opt_float(getattr(stock_sheet, "height", None))
-        if stock_w is None or stock_h is None:
-            raise JobSpecError(
-                f"Paper stock {getattr(stock, 'key', stock)!r} has no press sheet "
-                "size and cannot be paired with cutter geometry."
-            )
-        if (
-            abs(stock_w - geometry.sheet_width) > 0.01
-            or abs(stock_h - geometry.sheet_height) > 0.01
-        ):
-            raise JobSpecError(
-                f"Paper stock {getattr(stock, 'key', stock)!r} sheet size "
-                f"{stock_w:g}×{stock_h:g} pt does not match cutter profile sheet "
-                f"{geometry.sheet_width:g}×{geometry.sheet_height:g} pt."
-            )
-    else:
-        warnings.append(
-            "No paper stock resolved; media identity comes from profile options only."
-        )
-
-    media = _media_from_stock(stock)
-    print_spec = _resolve_print(template, printer_profile_override, warnings)
-
-    spec = JobSpec(
-        geometry=geometry,
-        media=media,
-        print=print_spec,
-        template_id=_opt_int(getattr(template, "pk", None)),
-        template_name=str(getattr(template, "name", "") or ""),
         warnings=tuple(warnings),
     )
     return _finalize_job_spec(
@@ -837,7 +743,13 @@ def job_spec_from_job(
     validate_fiery: bool = True,
     warn: bool = True,
 ) -> JobSpec:
-    """Return the persisted snapshot, or resolve one from the job's template."""
+    """Return the persisted snapshot, or resolve one live from the job.
+
+    Live resolution delegates to
+    :func:`apps.jobs.services.resolve_job_spec_for_job`, which resolves the
+    Option A product-option path (product + cutter profile + paper stock), so
+    callers never inspect option presence themselves.
+    """
     if use_snapshot:
         snapshot = getattr(job, "job_spec", None)
         if isinstance(snapshot, dict) and snapshot.get("geometry"):
@@ -846,24 +758,14 @@ def job_spec_from_job(
             except JobSpecError:
                 logger.warning("Ignoring invalid JobSpec snapshot on job %s", job)
 
-    template = _related(job, "imposition_template")
-    if template is None:
-        raise JobSpecError("Job has no imposition template.")
+    from apps.jobs.services import resolve_job_spec_for_job
 
-    # An explicit PrinterProfile on the job overrides the template pairing.
-    override_profile = _related(job, "printer_profile")
-    template_profile_id = getattr(template, "printer_profile_id", None)
-    if (
-        override_profile is not None
-        and getattr(job, "printer_profile_id", None) == template_profile_id
-    ):
-        override_profile = None
-
-    return resolve_job_spec(
-        template,
-        paper_stock_override=_related(job, "paper_stock"),
-        printer_profile_override=override_profile,
-        fiery_properties=fiery_properties,
-        validate_fiery=validate_fiery,
-        warn=warn,
-    )
+    try:
+        return resolve_job_spec_for_job(
+            job,
+            fiery_properties=fiery_properties,
+            validate_fiery=validate_fiery,
+            warn=warn,
+        )
+    except ValueError as exc:
+        raise JobSpecError(str(exc)) from None

@@ -15,14 +15,12 @@ from django.views.generic import DeleteView, DetailView, ListView
 
 from apps.estimates.models import PaperStock
 from apps.impose.image_utils import image_to_contentfile
-from apps.impose.jobspec import JobSpecError, job_spec_from_job, resolve_job_spec
-from apps.impose.models import ImpositionTemplate, Product, ProductCategory
+from apps.impose.jobspec import JobSpecError, job_spec_from_job
+from apps.impose.models import Product, ProductCategory
 
 from .models import PrintJob
-from .product_backfill import backfill_job_product_fields
 from .services import (
     compute_fiery_name,
-    printer_profile_override_for_job,
     resolve_job_spec_for_job,
     validate_pdf_file,
 )
@@ -32,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 
 def _apply_job_search(qs, query: str):
-    """Filter a PrintJob queryset by name, notes, product, template, or cutter."""
+    """Filter a PrintJob queryset by name, notes, product, option, or cutter."""
     query = (query or "").strip()
     if not query:
         return qs
@@ -42,10 +40,7 @@ def _apply_job_search(qs, query: str):
         | models.Q(product__name__icontains=query)
         | models.Q(product_option_label__icontains=query)
         | models.Q(cutter_profile__name__icontains=query)
-        | models.Q(imposition_template__name__icontains=query)
-        | models.Q(imposition_template__cutter_profile__name__icontains=query)
-        | models.Q(imposition_template__cutter_profile__duplo_code__icontains=query)
-        | models.Q(imposition_template__printer_profile__name__icontains=query)
+        | models.Q(cutter_profile__duplo_code__icontains=query)
         | models.Q(paper_stock__name__icontains=query)
         | models.Q(paper_stock__key__icontains=query)
     )
@@ -111,9 +106,6 @@ class JobListView(LoginRequiredMixin, ListView):
             .get_queryset()
             .filter(is_saved=False)
             .select_related(
-                "imposition_template__cutter_profile",
-                "imposition_template__printer_profile",
-                "printer_profile",
                 "paper_stock",
                 "product",
                 "cutter_profile",
@@ -140,9 +132,6 @@ class JobListView(LoginRequiredMixin, ListView):
             )
         ctx["saved_jobs"] = _apply_job_search(
             saved_qs.select_related(
-                "imposition_template__cutter_profile",
-                "imposition_template__printer_profile",
-                "printer_profile",
                 "paper_stock",
                 "product",
                 "cutter_profile",
@@ -168,14 +157,9 @@ class JobDetailView(LoginRequiredMixin, DetailView):
             super()
             .get_queryset()
             .select_related(
-                "imposition_template__cutter_profile__sheet_size",
-                "imposition_template__cutter_profile__cut_size",
-                "imposition_template__printer_profile__paper_stock",
-                "printer_profile",
                 "paper_stock",
                 "product",
-                "cutter_profile__sheet_size",
-                "cutter_profile__cut_size",
+                "cutter_profile",
             )
         )
         if not self.request.user.is_staff:
@@ -187,12 +171,7 @@ class JobDetailView(LoginRequiredMixin, DetailView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        ctx["templates"] = ImpositionTemplate.objects.select_related(
-            "product_category",
-            "cutter_profile__sheet_size",
-            "cutter_profile__cut_size",
-            "printer_profile",
-        ).order_by("name")
+        ctx.update(JobUploadView._product_context())
         job = self.object
         grid = _preview_grid_for_job(job)
         ctx["preview_grid"] = grid
@@ -212,14 +191,8 @@ class JobDetailView(LoginRequiredMixin, DetailView):
         except JobSpecError:
             spec = None
         ctx["job_spec"] = spec
-        ctx["current_paper_stock_id"] = (
-            job.paper_stock_id
-            or (spec.media.paper_stock_id if spec is not None else None)
-            or (
-                job.imposition_template.default_paper_stock_id
-                if job.imposition_template is not None
-                else None
-            )
+        ctx["current_paper_stock_id"] = job.paper_stock_id or (
+            spec.media.paper_stock_id if spec is not None else None
         )
         ctx["fiery_name"] = compute_fiery_name(job)
         return ctx
@@ -302,9 +275,6 @@ class JobUploadView(LoginRequiredMixin, View):
         category_id = request.POST.get("category_id", "").strip() or None
         product_id = request.POST.get("product_id", "").strip()
         option_raw = request.POST.get("option", "").strip()
-        # Legacy transition: the old template picker is gone from the page, but
-        # template_id posts keep working until the retirement lane removes them.
-        template_id = request.POST.get("template_id", "").strip()
 
         def _error_ctx():
             return self._product_context(
@@ -349,8 +319,6 @@ class JobUploadView(LoginRequiredMixin, View):
             return self._post_product_option(
                 request, file, product_id, option_raw, _error_ctx
             )
-        if template_id:
-            return self._post_legacy_template(request, file, template_id, _error_ctx)
         messages.error(request, "Please select a product.")
         return render(request, self.template_name, _error_ctx(), status=400)
 
@@ -358,7 +326,6 @@ class JobUploadView(LoginRequiredMixin, View):
         """Create a job from a Product + derived option (Option A path)."""
         from apps.cutter.models import CutterProfile
         from apps.impose.options import derive_options, resolve_product_job_spec
-        from apps.routing.models import PrinterProfile
 
         try:
             product = Product.objects.get(pk=int(product_id), is_active=True)
@@ -414,69 +381,8 @@ class JobUploadView(LoginRequiredMixin, View):
             paper_stock=stock,
             uses_product_option=True,
             product_option_label=option.label,
-            imposition_template=ImpositionTemplate.objects.filter(
-                cutter_profile=cutter_profile
-            ).first(),
-            printer_profile=(
-                PrinterProfile.objects.filter(pk=spec.print.printer_profile_id).first()
-                if spec.print.printer_profile_id
-                else None
-            ),
             job_spec=spec.to_dict(),
         )
-        return self._finish_upload(request, job, file, repaired_bytes, pdf_warnings)
-
-    def _post_legacy_template(self, request, file, template_id, _error_ctx):
-        """Legacy transition path: create a job from an ImpositionTemplate id."""
-        try:
-            template = ImpositionTemplate.objects.select_related(
-                "cutter_profile__sheet_size",
-                "cutter_profile__cut_size",
-                "printer_profile__paper_stock",
-                "paper_stock",
-            ).get(pk=int(template_id))
-        except (ImpositionTemplate.DoesNotExist, ValueError):
-            messages.error(request, "Selected template not found.")
-            return render(request, self.template_name, _error_ctx(), status=400)
-
-        paper_stock_override = None
-        paper_stock_id = request.POST.get("paper_stock_id", "").strip()
-        if paper_stock_id:
-            paper_stock_override = PaperStock.objects.filter(
-                pk=paper_stock_id, active=True
-            ).first()
-            if paper_stock_override is None:
-                messages.error(request, "Selected paper stock not found.")
-                return render(request, self.template_name, _error_ctx(), status=400)
-        try:
-            spec = resolve_job_spec(template, paper_stock_override=paper_stock_override)
-        except JobSpecError as exc:
-            messages.error(request, str(exc))
-            return render(request, self.template_name, _error_ctx(), status=400)
-        resolved_stock = None
-        if spec.media.paper_stock_id:
-            resolved_stock = PaperStock.objects.filter(
-                pk=spec.media.paper_stock_id
-            ).first()
-
-        ok, repaired_bytes, pdf_warnings, meta = validate_pdf_file(file)
-        if not ok:
-            for w in pdf_warnings:
-                messages.error(request, w)
-            return render(request, self.template_name, _error_ctx(), status=400)
-
-        job = self._create_job(
-            request,
-            file,
-            meta,
-            imposition_template=template,
-            printer_profile=template.printer_profile,
-            paper_stock=resolved_stock,
-            job_spec=spec.to_dict(),
-        )
-        # Fill the Option A reference fields for display/curation; the job
-        # keeps resolving through its template (uses_product_option=False).
-        backfill_job_product_fields(job)
         return self._finish_upload(request, job, file, repaired_bytes, pdf_warnings)
 
     def _create_job(self, request, file, meta, **fields):
@@ -515,69 +421,67 @@ class JobUploadView(LoginRequiredMixin, View):
         return redirect("jobs:detail", pk=job.pk)
 
 
-class JobApplyTemplateView(LoginRequiredMixin, View):
-    """Manually apply a template to a job and immediately re-process it."""
+class JobApplyOptionView(LoginRequiredMixin, View):
+    """Apply a product option to a job and immediately re-process it."""
 
     def post(self, request, pk):
         if request.user.is_staff:
             job = get_object_or_404(PrintJob, pk=pk)
         else:
             job = get_object_or_404(PrintJob, pk=pk, owner=request.user)
-        template_id = request.POST.get("template_id", "").strip()
 
-        if not template_id:
-            messages.error(request, "No template selected.")
+        from apps.cutter.models import CutterProfile
+        from apps.impose.options import derive_options, resolve_product_job_spec
+
+        product_id = request.POST.get("product_id", "").strip()
+        option_raw = request.POST.get("option", "").strip()
+        try:
+            product = Product.objects.get(pk=int(product_id), is_active=True)
+        except (Product.DoesNotExist, ValueError):
+            messages.error(request, "Selected product not found.")
             return redirect("jobs:detail", pk=pk)
 
         try:
-            template = ImpositionTemplate.objects.select_related(
-                "cutter_profile__sheet_size",
-                "cutter_profile__cut_size",
-                "printer_profile__paper_stock",
-                "paper_stock",
-            ).get(pk=int(template_id))
-        except (ImpositionTemplate.DoesNotExist, ValueError):
-            messages.error(request, "Template not found.")
+            cutter_raw, stock_raw = option_raw.split(":", 1)
+            cutter_id, stock_id = int(cutter_raw), int(stock_raw)
+        except ValueError:
+            messages.error(request, "Please select an option for this product.")
             return redirect("jobs:detail", pk=pk)
 
-        job.imposition_template = template
-        job.printer_profile = template.printer_profile
-        # Applying a legacy template converts a product-option job back to the
-        # legacy resolution path; the Option A reference fields are refilled
-        # from the new pairing afterwards (display/curation only).
-        job.product = None
-        job.cutter_profile = None
-        job.uses_product_option = False
-        job.product_option_label = ""
+        option = next(
+            (
+                opt
+                for opt in derive_options(product)
+                if opt.cutter_profile_id == cutter_id and opt.paper_stock_id == stock_id
+            ),
+            None,
+        )
+        if option is None:
+            messages.error(
+                request, "That option is not available for the selected product."
+            )
+            return redirect("jobs:detail", pk=pk)
+
+        cutter_profile = CutterProfile.objects.filter(pk=cutter_id).first()
+        stock = PaperStock.objects.filter(pk=stock_id).first()
+        if cutter_profile is None or stock is None:
+            messages.error(request, "Selected option is no longer available.")
+            return redirect("jobs:detail", pk=pk)
+
+        try:
+            spec = resolve_product_job_spec(product, cutter_profile, stock)
+        except JobSpecError as exc:
+            messages.error(request, str(exc))
+            return redirect("jobs:detail", pk=pk)
+
+        job.product = product
+        job.cutter_profile = cutter_profile
+        job.paper_stock = stock
+        job.uses_product_option = True
+        job.product_option_label = option.label
         fit_mode = request.POST.get("fit_mode", "")
         if fit_mode in PrintJob.FitMode.values:
             job.fit_mode = fit_mode
-        stock_override = job.paper_stock
-        try:
-            spec = resolve_job_spec(
-                template,
-                paper_stock_override=stock_override,
-                printer_profile_override=printer_profile_override_for_job(
-                    job, template
-                ),
-            )
-        except JobSpecError:
-            # A prior paper-stock override may not fit the new cutter geometry.
-            job.paper_stock = None
-            try:
-                spec = resolve_job_spec(
-                    template,
-                    printer_profile_override=printer_profile_override_for_job(
-                        job, template
-                    ),
-                )
-            except JobSpecError as exc:
-                messages.error(request, str(exc))
-                return redirect("jobs:detail", pk=pk)
-        if spec.media.paper_stock_id:
-            job.paper_stock = PaperStock.objects.filter(
-                pk=spec.media.paper_stock_id
-            ).first()
         job.job_spec = spec.to_dict()
         job.status = PrintJob.Status.PENDING
         job.preflight_status = ""
@@ -588,14 +492,12 @@ class JobApplyTemplateView(LoginRequiredMixin, View):
         job.preflight_acknowledged = False
         job.save(
             update_fields=[
-                "imposition_template",
-                "printer_profile",
                 "product",
                 "cutter_profile",
+                "paper_stock",
                 "uses_product_option",
                 "product_option_label",
                 "fit_mode",
-                "paper_stock",
                 "job_spec",
                 "status",
                 "preflight_status",
@@ -607,11 +509,10 @@ class JobApplyTemplateView(LoginRequiredMixin, View):
                 "updated_at",
             ]
         )
-        backfill_job_product_fields(job)
         # Preflight + imposition run inside process_job_task.
         process_job_task.delay(str(job.pk))
         messages.success(
-            request, f"Template '{template.name}' applied — job is being re-processed."
+            request, f"Option '{option.label}' applied — job is being re-processed."
         )
         return redirect("jobs:detail", pk=pk)
 
@@ -846,7 +747,7 @@ class JobApplyPaperStockView(LoginRequiredMixin, View):
         else:
             job = get_object_or_404(PrintJob, pk=pk, owner=request.user)
         if not job.has_imposition_source:
-            messages.error(request, "Assign a product option or template first.")
+            messages.error(request, "Assign a product option first.")
             return redirect("jobs:detail", pk=pk)
 
         raw_id = request.POST.get("paper_stock_id", "").strip()
@@ -857,41 +758,11 @@ class JobApplyPaperStockView(LoginRequiredMixin, View):
                 messages.error(request, "Selected paper stock not found.")
                 return redirect("jobs:detail", pk=pk)
 
-        if job.uses_product_option and job.product_id and job.cutter_profile_id:
-            return self._apply_product_stock(request, job, selected, pk)
-
-        template = job.imposition_template
-        if template is None:
-            messages.error(request, "Assign an imposition template first.")
-            return redirect("jobs:detail", pk=pk)
-        try:
-            spec = resolve_job_spec(
-                template,
-                paper_stock_override=selected,
-                printer_profile_override=printer_profile_override_for_job(
-                    job, template
-                ),
-            )
-        except JobSpecError as exc:
-            messages.error(request, str(exc))
-            return redirect("jobs:detail", pk=pk)
-
-        if spec.media.paper_stock_id:
-            job.paper_stock = PaperStock.objects.filter(
-                pk=spec.media.paper_stock_id
-            ).first()
-        else:
-            job.paper_stock = None
-        job.job_spec = spec.to_dict()
-        job.save(update_fields=["paper_stock", "job_spec", "updated_at"])
-        label = job.paper_stock.name if job.paper_stock_id else "template default"
-        messages.success(request, f"Paper stock set to {label}.")
-        return redirect("jobs:detail", pk=pk)
+        return self._apply_product_stock(request, job, selected, pk)
 
     def _apply_product_stock(self, request, job, selected, pk):
         """Re-resolve a product-option job through its option with a new stock."""
         from apps.impose.options import derive_option_groups, resolve_product_job_spec
-        from apps.routing.models import PrinterProfile
 
         if selected is None:
             messages.error(request, "Choose a paper stock for this product option.")
@@ -922,17 +793,11 @@ class JobApplyPaperStockView(LoginRequiredMixin, View):
 
         job.paper_stock = selected
         job.product_option_label = option.label
-        job.printer_profile = (
-            PrinterProfile.objects.filter(pk=spec.print.printer_profile_id).first()
-            if spec.print.printer_profile_id
-            else None
-        )
         job.job_spec = spec.to_dict()
         job.save(
             update_fields=[
                 "paper_stock",
                 "product_option_label",
-                "printer_profile",
                 "job_spec",
                 "updated_at",
             ]
@@ -962,13 +827,13 @@ class JobResendView(LoginRequiredMixin, View):
             job.job_spec.get("geometry")
         )
         if not job.has_imposition_source and not has_snapshot:
-            messages.error(request, "Assign a product option or template first.")
+            messages.error(request, "Assign a product option first.")
             return redirect("jobs:detail", pk=pk)
         try:
             spec = job_spec_from_job(job, use_snapshot=True)
         except JobSpecError as exc:
             # Product-option jobs without a persisted snapshot resolve through
-            # their derived option instead of a template.
+            # their derived option.
             try:
                 spec = resolve_job_spec_for_job(job)
             except (JobSpecError, ValueError):
@@ -977,7 +842,7 @@ class JobResendView(LoginRequiredMixin, View):
         if not (spec.print.has_target or spec.print.source == "paper_stock"):
             messages.error(
                 request,
-                "No print preset is paired with this product option or template.",
+                "No print preset is available for this product option.",
             )
             return redirect("jobs:detail", pk=pk)
         use_spec = True
@@ -1097,13 +962,8 @@ def calc_sheets(request, pk):
         "sheets_needed": sheets_needed,
         "per_sheet": per_sheet,
         "sheets_remaining": max(sheets_needed - 1, 0),
-        "templates": ImpositionTemplate.objects.select_related(
-            "product_category",
-            "cutter_profile__sheet_size",
-            "cutter_profile__cut_size",
-            "printer_profile",
-        ).order_by("name"),
         "preview_grid": grid,
         "fiery_name": compute_fiery_name(job),
     }
+    ctx.update(JobUploadView._product_context())
     return render(request, "jobs/job_detail.html", ctx)

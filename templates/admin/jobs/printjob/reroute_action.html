@@ -16,9 +16,10 @@
   <header class="desk-head">
     <h1>Reprocess and reroute selected jobs</h1>
     <p>
-      Choose a printer profile for {{ queryset.count }} selected job(s). Each
-      job's status resets to Pending, its resolved JobSpec is cleared, and it is
-      re-queued for processing.
+      Choose a paper stock for {{ queryset.count }} selected job(s). The print
+      preset follows the stock; each job's status resets to Pending, its
+      JobSpec is re-resolved against the stock, and it is re-queued for
+      processing. Jobs whose product option does not fit the stock are skipped.
     </p>
   </header>
 
@@ -31,11 +32,11 @@
     {% endfor %}
 
     <div class="ember-form-row">
-      <label for="printer_profile" class="ember-form-label">Printer profile</label>
-      <select name="printer_profile" id="printer_profile" class="ember-select" required>
-        <option value="">— choose a profile —</option>
-        {% for profile in profiles %}
-          <option value="{{ profile.pk }}">{{ profile.name }} — {{ profile.paper_stock|default:"no paper stock" }}</option>
+      <label for="paper_stock" class="ember-form-label">Paper stock</label>
+      <select name="paper_stock" id="paper_stock" class="ember-select" required>
+        <option value="">— choose a stock —</option>
+        {% for stock in stocks %}
+          <option value="{{ stock.pk }}">{{ stock.name }}</option>
         {% endfor %}
       </select>
     </div>

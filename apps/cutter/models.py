@@ -23,53 +23,36 @@ class CutterProfile(models.Model):
     active = models.BooleanField(default=True)
     notes = models.TextField(blank=True)
 
-    # ── Geometry (points; origin bottom-left) ──────────────────────────────
-    sheet_size = models.ForeignKey(
-        "impose.Size",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="cutter_profiles_sheet",
-        help_text="Press sheet size.",
-    )
-    cut_size = models.ForeignKey(
-        "impose.Size",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="cutter_profiles_cut",
-        help_text="Finished/trimmed cell size (excluding bleed).",
-    )
-    # ── Denormalized dimensions (Stage 1; backfilled from the Size FKs) ────
-    # The FKs above remain authoritative until the cutover lane; these columns
-    # let derived product options compare geometry without joining Size.
+    # ── Geometry dimensions (points; origin bottom-left) ───────────────────
+    # Authoritative since the Size drop (lane G slice D); backfilled from the
+    # retired Size FKs by cutter 0006 and re-verified before the FK drop.
     cut_width = models.DecimalField(
         max_digits=8,
         decimal_places=3,
         null=True,
         blank=True,
-        help_text="Finished cut width in points (backfilled from cut_size).",
+        help_text="Finished cut width in points.",
     )
     cut_height = models.DecimalField(
         max_digits=8,
         decimal_places=3,
         null=True,
         blank=True,
-        help_text="Finished cut height in points (backfilled from cut_size).",
+        help_text="Finished cut height in points.",
     )
     sheet_width = models.DecimalField(
         max_digits=8,
         decimal_places=3,
         null=True,
         blank=True,
-        help_text="Press sheet width in points (backfilled from sheet_size).",
+        help_text="Press sheet width in points.",
     )
     sheet_height = models.DecimalField(
         max_digits=8,
         decimal_places=3,
         null=True,
         blank=True,
-        help_text="Press sheet height in points (backfilled from sheet_size).",
+        help_text="Press sheet height in points.",
     )
     bleed = models.DecimalField(max_digits=6, decimal_places=3, default=Decimal("0"))
     margin_top = models.DecimalField(
@@ -158,15 +141,15 @@ class CutterProfile(models.Model):
 
     @property
     def effective_sheet_dims(self):
-        if self.sheet_size_id is None:
+        if self.sheet_width is None or self.sheet_height is None:
             return None
-        return (self.sheet_size.width, self.sheet_size.height)
+        return (self.sheet_width, self.sheet_height)
 
     @property
     def effective_cut_dims(self):
-        if self.cut_size_id is None:
+        if self.cut_width is None or self.cut_height is None:
             return None
-        return (self.cut_size.width, self.cut_size.height)
+        return (self.cut_width, self.cut_height)
 
     @property
     def effective_sheet_width(self):
@@ -220,12 +203,21 @@ class CutterProfile(models.Model):
         return grid_w <= sheet[0] and grid_h <= sheet[1]
 
     def sheet_matches_paper_stock(self, stock) -> bool:
-        """True when this profile's sheet size equals the stock's sheet size."""
-        if stock is None or stock.sheet_size_id is None or self.sheet_size_id is None:
+        """True when this profile's sheet dims equal the stock's sheet dims.
+
+        Compares the denormalized columns with the same 0.01 pt tolerance the
+        JobSpec sheet-match validation uses.
+        """
+        sheet = self.effective_sheet_dims
+        if stock is None or sheet is None:
             return False
-        return self.sheet_size_id == stock.sheet_size_id or (
-            self.sheet_size.width == stock.sheet_size.width
-            and self.sheet_size.height == stock.sheet_size.height
+        stock_w = getattr(stock, "sheet_width", None)
+        stock_h = getattr(stock, "sheet_height", None)
+        if stock_w is None or stock_h is None:
+            return False
+        return (
+            abs(float(sheet[0]) - float(stock_w)) <= 0.01
+            and abs(float(sheet[1]) - float(stock_h)) <= 0.01
         )
 
     def clean(self):
@@ -271,10 +263,10 @@ class CutterProfile(models.Model):
         cut = self.effective_cut_dims
         if sheet is not None:
             if sheet[0] <= 0 or sheet[1] <= 0:
-                errors["sheet_size"] = "Sheet dimensions must be greater than zero."
+                errors["sheet_width"] = "Sheet dimensions must be greater than zero."
         if cut is not None:
             if cut[0] <= 0 or cut[1] <= 0:
-                errors["cut_size"] = "Cut dimensions must be greater than zero."
+                errors["cut_width"] = "Cut dimensions must be greater than zero."
         if not errors and sheet is not None and cut is not None:
             bleed = self.bleed or Decimal("0")
             cell_w = float(cut[0]) + 2 * float(bleed)
