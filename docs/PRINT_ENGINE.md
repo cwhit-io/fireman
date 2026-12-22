@@ -268,6 +268,50 @@ Celery task: `apps.estimates.tasks.sync_fiery_paper_catalog_task` (optional
 
 ---
 
+### Option A curation command (`curate_products`)
+
+`manage.py curate_products` applies the Option A audit's data curation to the
+Stage 1 models. It is **dry-run first**: the default mode builds the plan
+read-only (no writes, not even a rolled-back transaction) and prints the
+exact changes; `--apply` commits them in one transaction; `--json` emits the
+full plan (changes, warnings, info, counts). The plan is idempotent — a
+second run plans zero changes. No rows are ever deleted, and local pricing /
+Fiery catalog identity columns are never touched.
+
+What it does (audit sections 1.5, 3, 5):
+
+- **Archives** the 10 listed test/duplicate/one-off `CutterProfile`s
+  (id-based with a name-verification guard and a job-history safety skip):
+  `active=False` plus `is_published=False` on the paired templates.
+- **Products**: merges orientation-flipped duplicate `Product` rows (one
+  active product per orientation-normalized final size; the duplicate is
+  deactivated, never deleted), sets `is_published` from the published-`Size`
+  match (0.01 in tolerance, either orientation), fills NULL categories
+  (published Size → majority template category →
+  `infer_product_category_name`; ambiguous stays NULL with a warning),
+  renames dims-style product names to the published Size name, and sets
+  `default_cutter_profile` / `default_paper_stock` only where unambiguous
+  (exactly one active profile with a matching stock; stock from the paired
+  template's default, sheet-verified).
+- **PaperStock print presets**: clones the sheet-class `PrinterProfile`
+  preset (8.5×11 / 11×17 / 12×18 / 13×19 sources) onto active sheet stocks
+  with no mapped non-debug profile, with `InputSlot=Tray2` → `AutoSelect`
+  and, for Fiery-synced stocks, `EFMediaType` / `EFMediaWeight` taken from
+  the stock's own catalog columns. Unsynced stocks are cloned with a
+  review warning. `13x19 Text` and `Print to PDF (Debug)` are never clone
+  sources and stay unpaired/flagged.
+
+Reported but **not** applied (decisions pending with the runtime/UI lanes or
+the shop): the 9-profile hide list (needs a `hidden_from_picker` schema
+flag), the 3 profile name/geometry mismatches (names feed option labels),
+and the template default-stock vs printer-profile-stock mismatch (audit
+gotcha 12). Also note `derive_option_groups` currently matches cut dims with
+exact orientation, so profiles whose cut orientation differs from their
+product's canonical orientation resolve options through their
+exact-orientation product until the runtime lane normalizes orientation.
+
+---
+
 ### Stage 2a implementation map (runtime cutover)
 
 Stage 2a keeps the legacy tables/fields as fallback but makes the new model
