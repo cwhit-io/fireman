@@ -572,6 +572,35 @@ def _media_from_stock(stock: Any) -> MediaSpec:
     )
 
 
+def _print_spec_from_fields(
+    obj: Any,
+    *,
+    source: str,
+    profile_id: Any = None,
+    profile_name: str = "",
+    copies: Any = 1,
+) -> PrintSpec:
+    """Build a PrintSpec from any object carrying the print preset fields.
+
+    Shared by the PrinterProfile path and the PaperStock folded-preset path
+    (Stage 1) so both map through the same code.
+    """
+    return PrintSpec(
+        source=source,
+        printer_profile_id=_opt_int(profile_id),
+        printer_profile_name=str(profile_name or ""),
+        copies=max(1, int(copies or 1)),
+        duplex=str(getattr(obj, "duplex", "auto") or "auto"),
+        color_mode=str(getattr(obj, "color_mode", "auto") or "auto"),
+        finishing=str(getattr(obj, "finishing", "") or ""),
+        fiery_options=dict(getattr(obj, "fiery_options", None) or {}),
+        extra_lpr_options=str(getattr(obj, "extra_lpr_options", "") or ""),
+        fiery_preset_id=str(getattr(obj, "fiery_preset_id", "") or ""),
+        printer_queue=str(getattr(obj, "printer_queue", "") or ""),
+        hold=bool(getattr(obj, "hold", False)),
+    )
+
+
 def _resolve_print(
     template: Any,
     printer_profile_override: Any,
@@ -583,23 +612,162 @@ def _resolve_print(
             warnings.append(
                 f"PrinterProfile {getattr(profile, 'name', profile)!r} is marked needs review."
             )
-        return PrintSpec(
+        return _print_spec_from_fields(
+            profile,
             source="printer_profile",
-            printer_profile_id=_opt_int(getattr(profile, "pk", None)),
-            printer_profile_name=str(getattr(profile, "name", "") or ""),
-            copies=max(1, int(getattr(profile, "copies", 1) or 1)),
-            duplex=str(getattr(profile, "duplex", "auto") or "auto"),
-            color_mode=str(getattr(profile, "color_mode", "auto") or "auto"),
-            finishing=str(getattr(profile, "finishing", "") or ""),
-            fiery_options=dict(getattr(profile, "fiery_options", None) or {}),
-            extra_lpr_options=str(getattr(profile, "extra_lpr_options", "") or ""),
-            fiery_preset_id=str(getattr(profile, "fiery_preset_id", "") or ""),
-            printer_queue=str(getattr(profile, "printer_queue", "") or ""),
-            hold=bool(getattr(profile, "hold", False)),
+            profile_id=getattr(profile, "pk", None),
+            profile_name=str(getattr(profile, "name", "") or ""),
+            copies=getattr(profile, "copies", 1),
         )
 
     warnings.append("No PrinterProfile is paired.")
     return PrintSpec(source="none")
+
+
+def print_spec_from_paper_stock(
+    stock: Any, warnings: list[str] | None = None
+) -> PrintSpec:
+    """Build a PrintSpec from a PaperStock's folded print preset fields.
+
+    Stage 1 additive path used by the derived-options resolver when no
+    PrinterProfile is mapped to the stock; the runtime cutover lane can
+    switch print resolution to this path entirely.
+    """
+    if stock is None:
+        if warnings is not None:
+            warnings.append("No paper stock resolved; print preset unavailable.")
+        return PrintSpec(source="none")
+    return _print_spec_from_fields(
+        stock,
+        source="paper_stock",
+        profile_name=str(getattr(stock, "name", "") or ""),
+        copies=1,
+    )
+
+
+def _finalize_job_spec(
+    spec: JobSpec,
+    *,
+    fiery_properties: Any = None,
+    validate_fiery: bool = True,
+) -> JobSpec:
+    """Map Fiery attributes onto the spec's print settings and validate them."""
+    from apps.routing.fiery_api import map_job_spec_to_fiery_attributes
+
+    attributes, mapping_warnings = map_job_spec_to_fiery_attributes(
+        spec,
+        sheet_size_pt=(spec.geometry.sheet_width, spec.geometry.sheet_height),
+    )
+    spec = replace(
+        spec,
+        print=replace(spec.print, attributes=attributes),
+    )
+    if mapping_warnings:
+        spec = spec.with_warnings(mapping_warnings)
+
+    if validate_fiery:
+        from apps.routing.properties import (
+            get_cached_fiery_properties,
+            validate_fiery_attributes,
+        )
+
+        props = (
+            fiery_properties
+            if fiery_properties is not None
+            else get_cached_fiery_properties()
+        )
+        if props:
+            errors = validate_fiery_attributes(attributes, props)
+            if errors:
+                raise JobSpecError(
+                    "Fiery v4 property constraints rejected the JobSpec: "
+                    + "; ".join(errors)
+                )
+    return spec
+
+
+def _stock_sheet_dims(stock: Any) -> tuple[float, float] | None:
+    """Press sheet (width, height) in points from a PaperStock.
+
+    Prefers the Stage 1 denormalized columns, falling back to the sheet_size
+    FK (which stays authoritative until the cutover lane).
+    """
+    width = _opt_float(getattr(stock, "sheet_width", None))
+    height = _opt_float(getattr(stock, "sheet_height", None))
+    if width is not None and height is not None:
+        return (width, height)
+    sheet_size = _related(stock, "sheet_size")
+    if sheet_size is None:
+        return None
+    width = _opt_float(getattr(sheet_size, "width", None))
+    height = _opt_float(getattr(sheet_size, "height", None))
+    if width is None or height is None:
+        return None
+    return (width, height)
+
+
+def resolve_option_job_spec(
+    *,
+    cutter_profile: Any,
+    paper_stock: Any = None,
+    printer_profile: Any = None,
+    template_name: str = "",
+    fiery_properties: Any = None,
+    validate_fiery: bool = True,
+    warn: bool = True,
+) -> JobSpec:
+    """Resolve a derived product option (cutter profile + paper stock) into a JobSpec.
+
+    Uses the same mapping code as :func:`resolve_job_spec`: geometry from
+    :func:`resolve_profile_geometry`, media from the PaperStock, and print
+    settings from ``printer_profile`` when given, otherwise from the
+    PaperStock's folded print preset fields. Cutter/stock sheet-size agreement
+    is validated with the same tolerance as template resolution.
+    """
+    if cutter_profile is None:
+        raise JobSpecError("No CutterProfile is available for geometry.")
+    geometry, warnings = resolve_profile_geometry(
+        cutter_profile, validate_fit=True, warn=warn
+    )
+
+    if paper_stock is not None:
+        stock_dims = _stock_sheet_dims(paper_stock)
+        if stock_dims is None:
+            raise JobSpecError(
+                f"Paper stock {getattr(paper_stock, 'key', paper_stock)!r} has no press sheet "
+                "size and cannot be paired with cutter geometry."
+            )
+        if (
+            abs(stock_dims[0] - geometry.sheet_width) > 0.01
+            or abs(stock_dims[1] - geometry.sheet_height) > 0.01
+        ):
+            raise JobSpecError(
+                f"Paper stock {getattr(paper_stock, 'key', paper_stock)!r} sheet size "
+                f"{stock_dims[0]:g}×{stock_dims[1]:g} pt does not match cutter profile sheet "
+                f"{geometry.sheet_width:g}×{geometry.sheet_height:g} pt."
+            )
+    else:
+        warnings.append(
+            "No paper stock resolved; media identity comes from profile options only."
+        )
+
+    media = _media_from_stock(paper_stock)
+    if printer_profile is not None:
+        print_spec = _resolve_print(None, printer_profile, warnings)
+    else:
+        print_spec = print_spec_from_paper_stock(paper_stock, warnings)
+
+    spec = JobSpec(
+        geometry=geometry,
+        media=media,
+        print=print_spec,
+        template_id=None,
+        template_name=str(template_name or ""),
+        warnings=tuple(warnings),
+    )
+    return _finalize_job_spec(
+        spec, fiery_properties=fiery_properties, validate_fiery=validate_fiery
+    )
 
 
 def resolve_job_spec(
@@ -656,40 +824,9 @@ def resolve_job_spec(
         template_name=str(getattr(template, "name", "") or ""),
         warnings=tuple(warnings),
     )
-
-    # Build and validate the Fiery attributes for the current pairing.
-    from apps.routing.fiery_api import map_job_spec_to_fiery_attributes
-
-    attributes, mapping_warnings = map_job_spec_to_fiery_attributes(
-        spec,
-        sheet_size_pt=(geometry.sheet_width, geometry.sheet_height),
+    return _finalize_job_spec(
+        spec, fiery_properties=fiery_properties, validate_fiery=validate_fiery
     )
-    spec = replace(
-        spec,
-        print=replace(print_spec, attributes=attributes),
-    )
-    if mapping_warnings:
-        spec = spec.with_warnings(mapping_warnings)
-
-    if validate_fiery:
-        from apps.routing.properties import (
-            get_cached_fiery_properties,
-            validate_fiery_attributes,
-        )
-
-        props = (
-            fiery_properties
-            if fiery_properties is not None
-            else get_cached_fiery_properties()
-        )
-        if props:
-            errors = validate_fiery_attributes(attributes, props)
-            if errors:
-                raise JobSpecError(
-                    "Fiery v4 property constraints rejected the JobSpec: "
-                    + "; ".join(errors)
-                )
-    return spec
 
 
 def job_spec_from_job(

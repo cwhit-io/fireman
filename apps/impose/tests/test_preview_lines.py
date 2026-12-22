@@ -110,7 +110,9 @@ def test_lines_outside_sheet_are_skipped():
 
 def test_explicit_margins_place_grid_like_engine():
     payload = build_preview_payload(
-        _base_values(margin_left="1", margin_top="2", margin_right="0", margin_bottom="0")
+        _base_values(
+            margin_left="1", margin_top="2", margin_right="0", margin_bottom="0"
+        )
     )
     scale = _scale()
     # First cell's outer rect starts at the explicit margins.

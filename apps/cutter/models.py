@@ -40,6 +40,37 @@ class CutterProfile(models.Model):
         related_name="cutter_profiles_cut",
         help_text="Finished/trimmed cell size (excluding bleed).",
     )
+    # ── Denormalized dimensions (Stage 1; backfilled from the Size FKs) ────
+    # The FKs above remain authoritative until the cutover lane; these columns
+    # let derived product options compare geometry without joining Size.
+    cut_width = models.DecimalField(
+        max_digits=8,
+        decimal_places=3,
+        null=True,
+        blank=True,
+        help_text="Finished cut width in points (backfilled from cut_size).",
+    )
+    cut_height = models.DecimalField(
+        max_digits=8,
+        decimal_places=3,
+        null=True,
+        blank=True,
+        help_text="Finished cut height in points (backfilled from cut_size).",
+    )
+    sheet_width = models.DecimalField(
+        max_digits=8,
+        decimal_places=3,
+        null=True,
+        blank=True,
+        help_text="Press sheet width in points (backfilled from sheet_size).",
+    )
+    sheet_height = models.DecimalField(
+        max_digits=8,
+        decimal_places=3,
+        null=True,
+        blank=True,
+        help_text="Press sheet height in points (backfilled from sheet_size).",
+    )
     bleed = models.DecimalField(max_digits=6, decimal_places=3, default=Decimal("0"))
     margin_top = models.DecimalField(
         max_digits=6, decimal_places=3, default=Decimal("0")

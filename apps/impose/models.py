@@ -126,6 +126,106 @@ class Size(models.Model):
         validate_linked_geometry_for_size(self)
 
 
+class Product(models.Model):
+    """One row per final (cut) size — the sellable product identity (Stage 1).
+
+    Additive foundation for the Option A refactor: derived options pair this
+    product with active CutterProfiles whose cut dimensions equal
+    ``final_width``/``final_height``, paired with active PaperStocks whose
+    sheet dimensions equal the cutter profile's sheet size (see
+    ``apps/impose/options.py``). Existing Size/ImpositionTemplate pairings keep
+    working unchanged until the cutover lane retires them.
+    """
+
+    name = models.CharField(max_length=100)
+    final_width = models.DecimalField(
+        max_digits=8,
+        decimal_places=3,
+        help_text="Finished (cut) width in points (1 pt = 1/72 in)",
+    )
+    final_height = models.DecimalField(
+        max_digits=8,
+        decimal_places=3,
+        help_text="Finished (cut) height in points",
+    )
+    category = models.ForeignKey(
+        "impose.ProductCategory",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="products",
+        help_text="Product category (existing ProductCategory lookup, labelled Category later).",
+    )
+    thumbnail = models.ImageField(
+        upload_to="products/thumbnails/",
+        blank=True,
+        null=True,
+        help_text="Optional preview image (copied from the matching Size at backfill).",
+    )
+    canva_template_url = models.URLField(
+        max_length=500,
+        blank=True,
+        help_text="Canva template URL for this product.",
+    )
+    is_published = models.BooleanField(
+        default=True,
+        help_text="Published products appear on the public Templates page.",
+    )
+    is_active = models.BooleanField(default=True)
+    notes = models.TextField(blank=True)
+    default_cutter_profile = models.ForeignKey(
+        "cutter.CutterProfile",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="default_for_products",
+        help_text="Optional default cutter profile for this product's derived options.",
+    )
+    default_paper_stock = models.ForeignKey(
+        "estimates.PaperStock",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="default_for_products",
+        help_text="Optional default paper stock for this product's derived options.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["final_width", "final_height"]
+        verbose_name = "Product"
+        verbose_name_plural = "Products"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["final_width", "final_height"],
+                name="impose_product_unique_final_size",
+            )
+        ]
+
+    def __str__(self):
+        return self.name
+
+    @property
+    def label(self):
+        """Human-readable final dimensions, e.g. '3.5 × 2 in'."""
+        w = round(float(self.final_width) / POINTS_PER_INCH, 4)
+        h = round(float(self.final_height) / POINTS_PER_INCH, 4)
+        return f"{w:g} × {h:g} in"
+
+    @property
+    def width_in(self):
+        return round(float(self.final_width) / POINTS_PER_INCH, 4)
+
+    @property
+    def height_in(self):
+        return round(float(self.final_height) / POINTS_PER_INCH, 4)
+
+    @property
+    def preview_box(self):
+        return shape_preview_box(self.final_width, self.final_height)
+
+
 class ImpositionTemplate(models.Model):
     """Pairs cutter geometry with print/media settings for a product layout."""
 
