@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal
 
 import pytest
@@ -49,17 +50,31 @@ def test_desk_lists_the_shop(client: Client):
     assert "Welcome to Ember Admin" not in html
     assert "📃" not in html
     assert "fa-person-military-pointing" not in html
-    # Sidebar: Daily group (Products, Paper Stocks, Categories) then Technical.
-    assert html.index('sb-section">Daily<') < html.index('sb-section">Technical<')
-    daily_at = html.index('sb-section">Daily<')
-    technical_at = html.index('sb-section">Technical<')
-    assert daily_at < html.index('sb-label">Products<') < technical_at
-    assert daily_at < html.index('sb-label">Paper Stocks<') < technical_at
-    assert daily_at < html.index('sb-label">Categories<') < technical_at
-    assert html.index('sb-label">Products<') < html.index('sb-label">Paper Stocks<')
-    assert html.index('sb-label">Cutter Profiles<') > technical_at
-    assert html.index(">People<") < html.index(">Users<")
-    assert html.index(">Users<") < html.index(">Groups<")
+    # Sidebar: Products on top, then Tools / Jobs / Settings / Technical.
+    nav = html[html.index('<nav aria-label="Admin navigation">') :]
+    assert re.findall(r'sb-section">([^<]+)<', nav) == [
+        "Tools",
+        "Jobs",
+        "Settings",
+        "Technical",
+    ]
+    tools_at = nav.index('sb-section">Tools<')
+    jobs_at = nav.index('sb-section">Jobs<')
+    settings_at = nav.index('sb-section">Settings<')
+    technical_at = nav.index('sb-section">Technical<')
+    assert nav.index('sb-label">Products<') < tools_at
+    assert tools_at < nav.index('sb-label">Brand<') < jobs_at
+    assert tools_at < nav.index('sb-label">Estimates<') < jobs_at
+    assert tools_at < nav.index('sb-label">Short Links<') < jobs_at
+    assert jobs_at < nav.index('sb-label">Print<') < settings_at
+    assert jobs_at < nav.index('sb-label">Mail Merge<') < settings_at
+    assert settings_at < nav.index('sb-label">Address Block Config<') < technical_at
+    assert settings_at < nav.index('sb-label">Categories<') < technical_at
+    assert settings_at < nav.index('sb-label">Paper Stocks<') < technical_at
+    assert settings_at < nav.index('sb-label">Cutter Profiles<') < technical_at
+    assert technical_at < nav.index('sb-label">Tracking<')
+    assert technical_at < nav.index('sb-label">People<')
+    assert technical_at < nav.index('sb-label">Groups<')
     assert ">Access<" not in html
     # Retired screens and stale dividers are gone.
     assert 'sb-label">Templates<' not in html
@@ -68,22 +83,25 @@ def test_desk_lists_the_shop(client: Client):
     assert 'sb-section">Shop<' not in html
     assert 'sb-section">Setup<' not in html
     assert 'sb-section">Records<' not in html
-    # Desk shortcuts point at the Option A screens, in order.
-    assert html.index("<strong>Print jobs</strong>") < html.index(
+    # Desk shortcuts point at the Option A screens, in order. Scoped to the
+    # shortcuts panel: the desk header copy also uses <strong> labels.
+    shortcuts = html[html.index("desk-shortcuts") : html.index("desk-history")]
+    assert shortcuts.index("<strong>Print jobs</strong>") < shortcuts.index(
         "<strong>Products</strong>"
     )
-    assert html.index("<strong>Products</strong>") < html.index(
+    assert shortcuts.index("<strong>Products</strong>") < shortcuts.index(
         "<strong>Paper stocks</strong>"
     )
-    assert html.index("<strong>Paper stocks</strong>") < html.index(
+    assert shortcuts.index("<strong>Paper stocks</strong>") < shortcuts.index(
         "<strong>Categories</strong>"
     )
-    assert html.index("<strong>Categories</strong>") < html.index(
+    assert shortcuts.index("<strong>Categories</strong>") < shortcuts.index(
         "<strong>Cutter profiles</strong>"
     )
     assert "Final cut sizes and their derived options" in html
     assert "Paper, pricing, Fiery identity, print preset" in html
-    assert "Uploaded Duplo geometry (technical)" in html
+    assert "Uploaded Duplo geometry" in html
+    assert "Uploaded Duplo geometry (technical)" not in html
     assert "Pairings: cutter geometry + printer settings" not in html
     assert "Advent poster" in html
     assert "Needs a look" in html
