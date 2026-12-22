@@ -224,7 +224,9 @@ def plan_products(
     )
 
     profiles = list(CutterProfile.objects.order_by("id"))
-    stocks = list(PaperStock.objects.filter(active=True).order_by("id"))
+    stocks = list(
+        PaperStock.objects.filter(active=True).exclude(fiery_pcmid="").order_by("id")
+    )
 
     def is_active_profile(profile: CutterProfile) -> bool:
         return profile.active and profile.pk not in archived_profile_ids
@@ -458,7 +460,9 @@ def plan_zero_option_products(
         for profile in CutterProfile.objects.order_by("id")
         if profile.active and profile.pk not in archived_profile_ids
     ]
-    stocks = list(PaperStock.objects.filter(active=True).order_by("id"))
+    stocks = list(
+        PaperStock.objects.filter(active=True).exclude(fiery_pcmid="").order_by("id")
+    )
     products = (
         Product.objects.filter(is_active=True).exclude(pk__in=excluded).order_by("id")
     )
@@ -528,7 +532,9 @@ def plan_zero_option_profiles(
         normalized_dims((product.final_width, product.final_height))
         for product in active_products
     }
-    stocks = list(PaperStock.objects.filter(active=True).order_by("id"))
+    stocks = list(
+        PaperStock.objects.filter(active=True).exclude(fiery_pcmid="").order_by("id")
+    )
     stock_norms = {normalized_dims(stock_sheet_dims(stock)) for stock in stocks}
     for profile in CutterProfile.objects.filter(active=True).order_by("id"):
         if profile.pk in archived_profile_ids:
@@ -680,7 +686,9 @@ def plan_stock_preset_clones() -> tuple[list[dict], list[str], list[str]]:
     warnings: list[str] = []
     info: list[str] = []
 
-    stocks = list(PaperStock.objects.filter(active=True).order_by("id"))
+    stocks = list(
+        PaperStock.objects.filter(active=True).exclude(fiery_pcmid="").order_by("id")
+    )
     by_key = {stock.key: stock for stock in stocks}
     skipped_existing = 0
 
@@ -756,9 +764,9 @@ def plan_stock_preset_clones() -> tuple[list[dict], list[str], list[str]]:
             continue
 
         entry_warnings = []
-        if not stock.fiery_pcmid:
+        if not stock.fiery_pcmid or not stock.fiery_synced_at:
             entry_warnings.append(
-                "stock is not Fiery-synced (no pcmid): cloned preset carries the "
+                "stock is not Fiery-synced (no synced catalog identity): cloned preset carries the "
                 f"{source_key!r} class media identity until the paper-catalog "
                 "sync runs; review before printing"
             )

@@ -18,7 +18,7 @@ from apps.estimates.pricing import (
     price_job,
 )
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("legacy_active_stocks")]
 
 LETTER = {
     "job_type": "sheet",

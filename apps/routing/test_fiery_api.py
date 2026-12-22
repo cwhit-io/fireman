@@ -577,6 +577,7 @@ class TestTransportFeatureFlagAndHealth:
         assert res["fiery_job_id"] is None
 
     @pytest.mark.django_db
+    @pytest.mark.usefixtures("legacy_active_stocks")
     def test_send_job_task_api_transport_surfaces_fiery_job_id(
         self, settings, tmp_path
     ):
@@ -715,6 +716,7 @@ class TestTransportFeatureFlagAndHealth:
             assert get_pooled_fiery_client().base_origin == client.base_origin
 
     @pytest.mark.django_db
+    @pytest.mark.usefixtures("legacy_active_stocks")
     def test_send_job_task_cups_default_keeps_ipp_path(self, settings, tmp_path):
         from apps.cutter.models import CutterProfile
         from apps.estimates.models import PaperStock

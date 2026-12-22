@@ -66,9 +66,15 @@ Fiery API v5 documents `pcmid` and `preset` as job submission parameters
 `FieryClient.submit_pdf_to_hold()` sends them as top-level multipart fields,
 and `FieryClient.update_job_attributes()` sends them as PUT query parameters.
 JobSpec-based sends derive `pcmid` from the linked `PaperStock.fiery_pcmid` and
-`preset` from `PrinterProfile.fiery_preset_id`; the Hold-only guardrails remain
-unconditional. For CUPS fallback the equivalent preset adapter maps media
-identity to the Fiery PPD keys, including `EFPCMID`.
+`preset` from the PaperStock print preset (`fiery_preset_id`); the Hold-only
+guardrails remain unconditional. Every active PaperStock must be linked to a
+Fiery paper catalog entry, and JobSpec resolution/send refuse a stock without a
+`pcmid` instead of silently sending attributes only. Media type/weight/color/
+print size and sheet dimensions come from the catalog entry (`ppd_settings` +
+`Dimension`) populated by the admin lookup or `sync_fiery_paper_catalog`, while
+the stock's duplex/color/finishing/options/preset/queue/hold still apply. For
+CUPS fallback the equivalent preset adapter maps media identity to the Fiery
+PPD keys, including `EFPCMID`.
 
 ## Preset Mapping & Unmapped-Option Warnings
 

@@ -2,11 +2,15 @@ from decimal import Decimal
 
 import pytest
 from django.urls import reverse
-from django.utils import timezone
 
 from apps.estimates.models import PaperStock
 
 pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture(autouse=True)
+def _fiery_catalog(patched_fiery_catalog):
+    return patched_fiery_catalog
 
 
 def _login(client, django_user_model, username="stock-admin"):
@@ -23,6 +27,7 @@ def _stock_post(**overrides):
         "name": "Admin Stock 13×19",
         "kind": "sheet",
         "active": "on",
+        "catalog_entry": "123691",
         "sheet_width": "13",
         "sheet_height": "19",
         "core": "",
@@ -65,6 +70,15 @@ def test_paper_stock_admin_add_change_duplicate_and_readonly_identity(
     )
     assert response.status_code == 302
     stock = PaperStock.objects.get(key="admin-stock")
+    assert stock.fiery_pcmid == "123691"
+    assert stock.fiery_catalog_name == "13x19_118gsm_Text_080#_Satin"
+    assert stock.fiery_media_type == "CoatedMatteOffset"
+    assert stock.fiery_media_weight == "106_135"
+    assert stock.fiery_weight_gsm == Decimal("118.00")
+    assert stock.fiery_media_color == "White"
+    assert stock.fiery_print_size == "13x19"
+    assert stock.fiery_dimension == "936.0 1368.0"
+    assert stock.fiery_ppd_settings["EFPCMID"] == "123691"
     assert stock.sheet_width == Decimal("936.000")
     assert stock.sheet_height == Decimal("1368.000")
     assert stock.price_per_m == Decimal("12.34")
@@ -81,7 +95,7 @@ def test_paper_stock_admin_add_change_duplicate_and_readonly_identity(
     assert 'name="fiery_pcmid"' not in html
     assert 'name="fiery_catalog_name"' not in html
     assert "Fiery press identity (read-only)" in html
-    assert "press-sync-not-synced" in html
+    assert "press-sync-synced" in html
 
     # Editing local pricing succeeds; attempted identity POST fields are ignored.
     response = client.post(
@@ -99,8 +113,8 @@ def test_paper_stock_admin_add_change_duplicate_and_readonly_identity(
     stock.refresh_from_db()
     assert stock.price_per_m == Decimal("15.50")
     assert stock.notes == "updated price"
-    assert stock.fiery_pcmid == ""
-    assert stock.fiery_catalog_name == ""
+    assert stock.fiery_pcmid == "123691"
+    assert stock.fiery_catalog_name == "13x19_118gsm_Text_080#_Satin"
 
     # Duplicate action/view copies local pricing into a unique key.
     response = client.get(
@@ -129,7 +143,7 @@ def test_paper_stock_admin_add_change_duplicate_and_readonly_identity(
     )
 
 
-def test_paper_stock_admin_rejects_envelope_with_sheet_size_and_shows_sync_badges(
+def test_paper_stock_admin_rejects_active_unmapped_and_shows_sync_badges(
     client, django_user_model
 ):
     _login(client, django_user_model)
@@ -139,22 +153,32 @@ def test_paper_stock_admin_rejects_envelope_with_sheet_size_and_shows_sync_badge
             key="bad-envelope",
             name="Bad envelope",
             kind="envelope",
+            catalog_entry="",
         ),
     )
     assert response.status_code == 200
     assert not PaperStock.objects.filter(key="bad-envelope").exists()
     assert (
-        "Envelope stocks should not have a press sheet size."
+        "Active paper stocks must be linked to a Fiery paper catalog entry"
         in response.content.decode()
     )
 
+    # Direct model validation rejects an envelope with a non-catalog sheet size.
+    bad = PaperStock(
+        key="bad-envelope-model",
+        name="Bad envelope",
+        kind=PaperStock.Kind.ENVELOPE,
+        active=False,
+        sheet_width=Decimal("936"),
+        sheet_height=Decimal("1368"),
+    )
+    with pytest.raises(
+        Exception, match="Envelope stocks should not have a press sheet size"
+    ):
+        bad.full_clean()
+
     synced_stock = PaperStock.objects.get(key="13x19-80-blazer-text")
-    synced_stock.fiery_pcmid = "123691"
-    synced_stock.fiery_catalog_name = "13x19_118gsm_Text_080#_Satin"
-    synced_stock.save(update_fields=["fiery_pcmid", "fiery_catalog_name"])
     unmatched = PaperStock.objects.get(key="13x19-60-omnilux")
-    unmatched.fiery_synced_at = timezone.now()
-    unmatched.save(update_fields=["fiery_synced_at"])
 
     response = client.get(
         reverse("admin:estimates_paperstock_change", args=[synced_stock.pk])
@@ -169,7 +193,7 @@ def test_paper_stock_admin_rejects_envelope_with_sheet_size_and_shows_sync_badge
         reverse("admin:estimates_paperstock_change", args=[unmatched.pk])
     )
     assert response.status_code == 200
-    assert "press-sync-no-catalog-match" in response.content.decode()
+    assert "press-sync-needs-manual-mapping" in response.content.decode()
 
     response = client.get(
         reverse("admin:estimates_paperstock_changelist") + "?sync=synced"

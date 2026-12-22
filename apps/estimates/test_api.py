@@ -6,7 +6,7 @@ from django.urls import reverse
 
 from apps.estimates.models import Estimate
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("legacy_active_stocks")]
 
 TOKEN = "test-printops-token"
 AUTH = {"HTTP_AUTHORIZATION": f"Bearer {TOKEN}"}

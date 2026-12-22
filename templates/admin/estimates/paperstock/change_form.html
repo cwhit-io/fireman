@@ -8,6 +8,17 @@
       Duplicate
       <i class="fa fa-copy px-1"></i>
     </a>
+    <a href="{% url 'admin:estimates_paperstock_catalog_lookup' %}?pcmid={{ original.fiery_pcmid|urlencode }}"
+       class="btn btn-sm btn-info rounded-md">
+      Fiery catalog lookup
+      <i class="fa fa-search px-1"></i>
+    </a>
+  {% else %}
+    <a href="{% url 'admin:estimates_paperstock_catalog_lookup' %}"
+       class="btn btn-sm btn-primary rounded-md">
+      Create from Fiery catalog
+      <i class="fa fa-search px-1"></i>
+    </a>
   {% endif %}
   {{ block.super }}
 {% endblock %}
@@ -38,8 +49,55 @@
       </div>
     {% endif %}
 
+    {% if adminform.form.catalog_error %}
+      <div class="alert alert-warning tpl-callout" role="alert">
+        <strong>Fiery paper catalog unavailable.</strong>
+        {{ adminform.form.catalog_error }}
+        You can still edit local fields; choose a catalog entry once the press
+        catalog is reachable again.
+      </div>
+    {% endif %}
+
+    {% if catalog_prefill %}
+      <div class="tpl-callout">
+        Creating a new PaperStock from Fiery catalog entry
+        <strong>[{{ catalog_prefill.pcmid }}] {{ catalog_prefill.name }}</strong>.
+        Press-derived fields and sheet dimensions are populated from the
+        catalog; set the local key/name and pricing, then save.
+      </div>
+    {% endif %}
+
     <div class="tpl-admin-layout">
       <div class="tpl-admin-main">
+        <section class="tpl-card">
+          <header class="tpl-card-head">
+            <h2>Fiery catalog lookup</h2>
+          </header>
+          <div class="tpl-card-body">
+            <p class="tpl-card-desc">
+              Filter the Fiery catalog selector below by <strong>pcmid</strong>,
+              catalog <strong>name</strong>, <strong>dimension</strong>,
+              <strong>weight</strong>, <strong>media type</strong>, or
+              <strong>media color</strong>. Choosing an entry populates every
+              press-derived field and links this stock to the press catalog.
+            </p>
+            <input type="search" id="paperstock-catalog-search"
+                   class="input input-bordered w-full"
+                   placeholder="Search pcmid, name, 13x19, 100#, Plain, White, gsm…"
+                   autocomplete="off">
+            <div id="paperstock-catalog-preview" class="tpl-muted"
+                 style="margin-top:.5rem"></div>
+            <div id="paperstock-catalog-collision" class="alert alert-warning"
+                 style="display:none;margin-top:.5rem"></div>
+            <p class="tpl-muted" style="margin-top:.5rem">
+              Need to start from the catalog instead?
+              <a href="{% url 'admin:estimates_paperstock_catalog_lookup' %}"
+                 class="link">Browse all Fiery catalog entries and create a
+                PaperStock</a>.
+            </p>
+          </div>
+        </section>
+
         {% for fieldset in adminform %}
           {% if "collapse" in fieldset.classes %}
             <details class="tpl-card tpl-collapsible {{ fieldset.classes }}"
@@ -81,6 +139,12 @@
             attributes).
           </p>
           <p class="tpl-card-desc">
+            Every active PaperStock must be linked to a Fiery paper catalog
+            entry. Choosing an entry populates all press-derived fields and
+            catalog sheet dimensions; local identity, pricing, active flag, and
+            the print preset remain editable.
+          </p>
+          <p class="tpl-card-desc">
             Print settings live in this stock's own <strong>print preset</strong>
             (the section below) — the old PrinterProfile screen is retired.
             Cutter geometry lives on CutterProfile. Sheet stocks need a sheet
@@ -94,5 +158,66 @@
       </aside>
     </div>
   </form>
+  {{ catalog_collisions|json_script:"paperstock-catalog-collisions" }}
+  <script>
+    (function () {
+      const select = document.getElementById("id_catalog_entry");
+      const search = document.getElementById("paperstock-catalog-search");
+      const preview = document.getElementById("paperstock-catalog-preview");
+      const collisionBox = document.getElementById("paperstock-catalog-collision");
+      if (!select) return;
+      const collisionsNode = document.getElementById("paperstock-catalog-collisions");
+      const collisions = collisionsNode
+        ? JSON.parse(collisionsNode.textContent || "{}")
+        : {};
+      const options = Array.from(select.options).map(function (option) {
+        const attrs = Array.from(option.attributes)
+          .map(function (a) { return a.value; })
+          .join(" ");
+        return {
+          option: option,
+          text: (option.textContent + " " + attrs).toLowerCase(),
+        };
+      });
+      function updatePreview() {
+        const selected = options.find(function (item) {
+          return item.option.value === select.value;
+        });
+        if (!select.value || !selected) {
+          preview.textContent = "No Fiery catalog entry selected.";
+          collisionBox.style.display = "none";
+          return;
+        }
+        preview.textContent = selected.option.textContent;
+        const names = collisions[select.value] || [];
+        const ownName = (document.getElementById("id_name") || {}).value || "";
+        const others = names.filter(function (name) {
+          return !ownName || name.indexOf(ownName) === -1;
+        });
+        if (others.length) {
+          collisionBox.textContent =
+            "Collision warning: pcmid " + select.value +
+            " is also linked to " + others.join(", ") + ".";
+          collisionBox.style.display = "";
+        } else {
+          collisionBox.style.display = "none";
+        }
+      }
+      function filterOptions() {
+        const tokens = (search && search.value ? search.value : "")
+          .toLowerCase().split(/\s+/).filter(Boolean);
+        options.forEach(function (item) {
+          const match = tokens.every(function (token) {
+            return item.text.indexOf(token) !== -1;
+          });
+          item.option.hidden = !match;
+          item.option.disabled = !match;
+        });
+      }
+      if (search) search.addEventListener("input", filterOptions);
+      select.addEventListener("change", updatePreview);
+      updatePreview();
+    })();
+  </script>
 </div>
 {% endblock %}

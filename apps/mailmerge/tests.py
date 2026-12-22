@@ -16,7 +16,7 @@ from apps.mailmerge.services import (
     parse_usps_csv,
 )
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("legacy_active_stocks")]
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────

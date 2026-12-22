@@ -20,6 +20,7 @@ from django.core.management.base import BaseCommand
 
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import Estimate, PaperStock
+from apps.estimates.paper_catalog import catalog_coverage
 from apps.estimates.pricing import price_estimate
 from apps.estimates.rate_sheet import load_rate_sheet
 from apps.impose.jobspec import (
@@ -245,11 +246,18 @@ class Command(BaseCommand):
             option_count += entry["options"]
             for group in groups:
                 for option in group.options:
+                    stock = stock_by_key.get(option.paper_stock_key)
+                    if stock is None:
+                        continue
+                    if not stock.active or not stock.fiery_pcmid:
+                        # Inactive/unmapped stocks are not sellable picker
+                        # options and cannot resolve a sendable JobSpec.
+                        continue
                     try:
                         resolve_product_job_spec(
                             product,
                             group.cutter_profile,
-                            stock_by_key.get(option.paper_stock_key),
+                            stock,
                             fiery_properties=fiery_properties,
                             validate_fiery=fiery_properties is not None,
                         )
@@ -302,6 +310,7 @@ class Command(BaseCommand):
                         f"{item['key']}.{field}: PaperStock={row_value!r} "
                         f"rate_sheet={item_value!r}"
                     )
+        coverage = catalog_coverage(stock_rows)
         report["stocks"] = {
             "rows": len(stock_rows),
             "active": sum(1 for row in stock_rows if row.active),
@@ -313,10 +322,22 @@ class Command(BaseCommand):
             "missing_catalog_identity": [
                 row.key for row in stock_rows if not row.fiery_pcmid
             ],
+            "mapped_pcmid": coverage["mapped_count"],
+            "unmapped_pcmid": coverage["unmapped_count"],
+            "active_unmapped": coverage["active_unmapped_count"],
+            "needs_manual_mapping": coverage["needs_manual_mapping"],
+            "coverage": coverage,
         }
-        if missing_keys or extra_keys or price_mismatches or field_mismatches:
+        if (
+            missing_keys
+            or extra_keys
+            or price_mismatches
+            or field_mismatches
+            or coverage["active_unmapped_count"]
+        ):
             drift.append(
-                "PaperStock rows do not match the approved rate sheet keys/pricing"
+                "PaperStock rows do not match the approved rate sheet keys/pricing "
+                "or active stocks lack a Fiery pcmid"
             )
 
         report["counts"] = {
@@ -388,9 +409,24 @@ class Command(BaseCommand):
         job_errors = []
         job_specs_resolved = 0
         jobs_without_option = 0
+        jobs_with_unmapped_stock = []
         for job in jobs:
             if not job.has_imposition_source:
                 jobs_without_option += 1
+                continue
+            stock = job.paper_stock
+            if stock is not None and (not stock.active or not stock.fiery_pcmid):
+                # Historical jobs tied to a deactivated/unmapped stock cannot
+                # resolve a sendable JobSpec until that stock is relinked via
+                # the PaperStock catalog lookup; report them without treating
+                # them as engine drift.
+                jobs_with_unmapped_stock.append(
+                    {
+                        "id": job.pk,
+                        "name": job.name,
+                        "paper_stock": stock.key,
+                    }
+                )
                 continue
             try:
                 job_spec_from_job(job, use_snapshot=False, validate_fiery=False)
@@ -401,6 +437,7 @@ class Command(BaseCommand):
             "count": len(jobs),
             "option_jobs_resolved": job_specs_resolved,
             "jobs_without_option": jobs_without_option,
+            "jobs_with_unmapped_stock": jobs_with_unmapped_stock,
             "errors": job_errors,
         }
         if job_errors:

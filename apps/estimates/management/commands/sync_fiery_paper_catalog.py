@@ -46,11 +46,33 @@ class Command(BaseCommand):
             f"ambiguous: {summary['ambiguous_stocks']} | "
             f"unmatched local: {summary['unmatched_stocks']}"
         )
+        if result.get("deactivated") or result.get("needs_manual_mapping"):
+            verb = "Would deactivate" if result["dry_run"] else "Deactivated"
+            keys = result.get("deactivated") or []
+            self.stdout.write(
+                f"{verb} (unmapped, needs manual mapping): {', '.join(keys) or '(none)'}"
+            )
+            if result.get("needs_manual_mapping"):
+                self.stdout.write(
+                    "Needs manual mapping: " + ", ".join(result["needs_manual_mapping"])
+                )
+        if result.get("missing_catalog"):
+            self.stdout.write(
+                "Linked stocks with missing catalog entries: "
+                + ", ".join(result["missing_catalog"])
+            )
         if result["updated"]:
             verb = "Would update" if result["dry_run"] else "Updated"
             self.stdout.write(f"{verb}: {', '.join(result['updated'])}")
         else:
             self.stdout.write("No unambiguous matches to update.")
+        coverage = result["report"].get("coverage", {})
+        if coverage:
+            self.stdout.write(
+                f"pcmid coverage: {coverage['mapped_count']}/{coverage['total']} mapped, "
+                f"{coverage['unmapped_count']} unmapped, "
+                f"{coverage['active_unmapped_count']} active-unmapped"
+            )
         self.stdout.write(
             "Local pricing fields were not modified; run "
             "`manage.py paper_catalog_shadow_report` for full candidates."

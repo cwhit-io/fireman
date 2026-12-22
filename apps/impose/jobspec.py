@@ -699,6 +699,13 @@ def resolve_option_job_spec(
     )
 
     if paper_stock is not None:
+        pcmid = str(getattr(paper_stock, "fiery_pcmid", "") or "").strip()
+        if not pcmid:
+            raise JobSpecError(
+                f"Paper stock {getattr(paper_stock, 'key', paper_stock)!r} is "
+                "not linked to a Fiery paper catalog entry (pcmid). Link a "
+                "catalog entry in the PaperStock admin before sending."
+            )
         stock_dims = _stock_sheet_dims(paper_stock)
         if stock_dims is None:
             raise JobSpecError(

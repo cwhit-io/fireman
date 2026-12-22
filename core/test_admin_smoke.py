@@ -46,6 +46,7 @@ def _sample():
         key="smoke-stock",
         name="Smoke 13×19 Stock",
         kind=PaperStock.Kind.SHEET,
+        fiery_pcmid="smoke-pcmid",
         sheet_width=sheet.width,
         sheet_height=sheet.height,
         price_per_m=Decimal("42.00"),

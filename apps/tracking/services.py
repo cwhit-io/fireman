@@ -281,9 +281,9 @@ def _resolve_log_paper_stock(entry: dict, fiery_id: str):
     if not media_size and not media_type:
         return None
     stocks = list(
-        PaperStock.objects.filter(active=True, kind=PaperStock.Kind.SHEET).order_by(
-            "id"
-        )
+        PaperStock.objects.filter(active=True, kind=PaperStock.Kind.SHEET)
+        .exclude(fiery_pcmid="")
+        .order_by("id")
     )
     return match_stock_from_media(media_type, media_size, stocks)
 

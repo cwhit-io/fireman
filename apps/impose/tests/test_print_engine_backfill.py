@@ -16,6 +16,16 @@ from apps.estimates.rate_sheet import load_rate_sheet
 pytestmark = pytest.mark.django_db
 
 
+MAPPED_KEYS = {
+    "12x18-80-blazer-text",
+    "13x19-100-blazer-text",
+    "13x19-130-finch-cover",
+    "13x19-80-blazer-text",
+    "env-9-24-wove",
+    "env-a9-24-wove",
+}
+
+
 def test_migration_backfills_30_stocks_with_stable_keys_and_pricing():
     rows = {row.key: row for row in PaperStock.objects.all()}
     rate_sheet = load_rate_sheet()
@@ -30,19 +40,31 @@ def test_migration_backfills_30_stocks_with_stable_keys_and_pricing():
         assert row.core is item["core"]
         assert row.carton == item["carton"]
         assert row.notes == item["note"]
-        assert row.active is True
         assert row.price_per_m == item["price_per_m"]
-        # No invented press identity during the pricing backfill.
-        assert row.fiery_pcmid == ""
-        assert row.fiery_catalog_name == ""
-        if item["kind"] == "sheet":
+        if row.key in MAPPED_KEYS:
+            assert row.active is True
+            assert row.fiery_pcmid
+            assert row.fiery_catalog_name
+            assert row.fiery_ppd_settings.get("EFPCMID") == row.fiery_pcmid
+            assert row.needs_manual_mapping is False
             assert row.sheet_width is not None and row.sheet_width > 0
             assert row.sheet_height is not None and row.sheet_height > 0
         else:
-            assert row.sheet_width is None
-            assert row.sheet_height is None
+            assert row.active is False
+            assert row.fiery_pcmid == ""
+            assert row.fiery_catalog_name == ""
+            assert row.needs_manual_mapping is True
+            if item["kind"] == "sheet":
+                assert row.sheet_width is not None and row.sheet_width > 0
+                assert row.sheet_height is not None and row.sheet_height > 0
+            else:
+                assert row.sheet_width is None
+                assert row.sheet_height is None
 
     assert not hasattr(PaperStock, "tray")
     assert rows["env-10-window"].price_per_m is None
     assert rows["13x19-60-omnilux"].sheet_width == Decimal("936.000")
     assert rows["13x19-60-omnilux"].sheet_height == Decimal("1368.000")
+    assert rows["13x19-80-blazer-text"].fiery_pcmid == "123691"
+    assert rows["13x19-80-blazer-text"].sheet_width == Decimal("936.000")
+    assert rows["13x19-80-blazer-text"].fiery_weight_gsm == Decimal("118.00")

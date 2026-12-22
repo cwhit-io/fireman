@@ -18,7 +18,7 @@ from apps.impose.services import (
     profile_imposition_target,
 )
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("legacy_active_stocks")]
 
 
 LIVE_17_TEMPLATES = [
@@ -358,7 +358,9 @@ def test_resolver_uses_stock_override_and_validates_sheet_match():
     with pytest.raises(JobSpecError, match="does not match cutter profile sheet"):
         resolve_option_job_spec(cutter_profile=profile, paper_stock=wrong)
     envelope = PaperStock.objects.get(key="env-a9-24-wove")
-    with pytest.raises(JobSpecError, match="no press sheet size"):
+    # Catalog-populated envelope dimensions are authoritative too, so an
+    # envelope no longer matches a 13x19 cutter sheet.
+    with pytest.raises(JobSpecError, match="does not match cutter profile sheet"):
         resolve_option_job_spec(cutter_profile=profile, paper_stock=envelope)
 
 
@@ -369,6 +371,7 @@ def test_resolver_accepts_flipped_sheet_orientation():
         key="test-flipped-19x13",
         name="13×19 Flipped Stock",
         kind=PaperStock.Kind.SHEET,
+        fiery_pcmid="test-flipped",
         sheet_width=Decimal("1368"),
         sheet_height=Decimal("936"),
         duplex="duplex_long",

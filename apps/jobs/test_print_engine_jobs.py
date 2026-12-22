@@ -9,7 +9,7 @@ from apps.estimates.models import PaperStock
 from apps.impose.models import Product
 from apps.jobs.models import PrintJob
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("legacy_active_stocks")]
 
 
 def _minimal_pdf_bytes():

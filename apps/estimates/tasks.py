@@ -10,5 +10,9 @@ def sync_fiery_paper_catalog_task(dry_run: bool = False) -> dict:
     return {
         "dry_run": result["dry_run"],
         "updated": result["updated"],
+        "refreshed": result.get("refreshed", []),
+        "deactivated": result.get("deactivated", []),
+        "needs_manual_mapping": result.get("needs_manual_mapping", []),
         "summary": result["report"]["summary"],
+        "coverage": result["report"].get("coverage", {}),
     }

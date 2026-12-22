@@ -28,6 +28,13 @@ def test_parity_command_reports_clean_baseline():
 def test_parity_command_flags_unresolved_estimate_stock_and_job_spec_errors():
     stock_13x19 = PaperStock.objects.get(key="13x19-60-omnilux")
     stock_letter = PaperStock.objects.get(key="8.5x11-60-omnilux")
+    # The letter stock is seeded inactive/unmapped by the pcmid migration;
+    # link it so the job reaches the JobSpec sheet-mismatch error.
+    PaperStock.objects.filter(pk=stock_letter.pk).update(
+        active=True,
+        fiery_pcmid="test-letter-pcmid",
+        needs_manual_mapping=False,
+    )
     sheet = SimpleNamespace(
         width=stock_13x19.sheet_width, height=stock_13x19.sheet_height
     )

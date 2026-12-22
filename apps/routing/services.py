@@ -326,6 +326,18 @@ def build_cups_preset_from_spec(spec):
         options["EFColorMode"] = "Grayscale"
 
     if media is not None:
+        has_stock_identity = bool(
+            getattr(media, "paper_stock_id", None)
+            or str(getattr(media, "paper_stock_key", "") or "").strip()
+            or str(getattr(media, "paper_stock_name", "") or "").strip()
+        )
+        if has_stock_identity and not str(getattr(media, "pcmid", "") or "").strip():
+            from apps.routing.fiery_api import FieryValidationError
+
+            raise FieryValidationError(
+                "JobSpec paper stock has no Fiery paper catalog pcmid; link a "
+                "catalog entry before sending."
+            )
         if media.pcmid:
             options["EFPCMID"] = str(media.pcmid)
         for source_attr, target in (
@@ -415,6 +427,17 @@ def send_to_fiery_api(
         )
         if attributes.get("pcmid"):
             pcmid = pcmid or str(attributes.pop("pcmid")).strip()
+        if not pcmid and (
+            getattr(job_spec.media, "paper_stock_id", None)
+            or str(getattr(job_spec.media, "paper_stock_key", "") or "").strip()
+        ):
+            from apps.routing.fiery_api import FieryValidationError
+
+            raise FieryValidationError(
+                "JobSpec paper stock "
+                f"{getattr(job_spec.media, 'paper_stock_key', '') or job_spec.media.paper_stock_id!r} "
+                "has no Fiery paper catalog pcmid; link a catalog entry before sending."
+            )
         _validate_spec_attributes(job_spec, attributes)
     else:
         attributes, warnings = map_preset_to_fiery_attributes(

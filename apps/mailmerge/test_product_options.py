@@ -28,7 +28,7 @@ from apps.mailmerge.options import (
 )
 from apps.mailmerge.tasks import process_mail_merge_task
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("legacy_active_stocks")]
 
 SHEET_W, SHEET_H = Decimal("936"), Decimal("1368")  # 13×19 in
 CUT_W, CUT_H = Decimal("288"), Decimal("432")  # 4×6 in

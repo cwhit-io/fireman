@@ -56,6 +56,7 @@ def _profile(name, cut_size, sheet_size, **fields):
 
 def _stock(key, name, sheet_size, **fields):
     sheet = _dims(sheet_size)
+    fields.setdefault("fiery_pcmid", f"test-{key}")
     return PaperStock.objects.create(
         key=key,
         name=name,
@@ -90,7 +91,10 @@ def world(db):
     stock11x17 = _stock("opt-11x17-t", "Opt 11x17 Stock T", sheet11x17)
     stock_letter = _stock("opt-letter", "Opt Letter Stock", sheet_letter)
     envelope = PaperStock.objects.create(
-        key="opt-env", name="Opt Envelope", kind=PaperStock.Kind.ENVELOPE
+        key="opt-env",
+        name="Opt Envelope",
+        kind=PaperStock.Kind.ENVELOPE,
+        fiery_pcmid="test-opt-env",
     )
 
     cp12_flat = _profile(
@@ -254,7 +258,9 @@ def test_dimension_readers_are_column_only(world):
     bare = CutterProfile.objects.create(name="Bare Profile")
     assert cutter_cut_dims(bare) is None
     assert cutter_sheet_dims(bare) is None
-    bare_stock = PaperStock.objects.create(key="bare-stock", name="Bare Stock")
+    bare_stock = PaperStock.objects.create(
+        key="bare-stock", name="Bare Stock", fiery_pcmid="test-bare-stock"
+    )
     assert stock_sheet_dims(bare_stock) is None
 
 

@@ -190,7 +190,7 @@ def derive_option_groups(
     if stocks is None:
         stock_qs = PaperStock.objects.order_by("name")
         if not include_inactive:
-            stock_qs = stock_qs.filter(active=True)
+            stock_qs = stock_qs.filter(active=True).exclude(fiery_pcmid="")
         stock_list = list(stock_qs)
     else:
         stock_list = sorted(
@@ -198,7 +198,12 @@ def derive_option_groups(
             key=lambda stock: (str(getattr(stock, "name", "")), stock.pk),
         )
         if not include_inactive:
-            stock_list = [s for s in stock_list if getattr(s, "active", True)]
+            stock_list = [
+                s
+                for s in stock_list
+                if getattr(s, "active", True)
+                and str(getattr(s, "fiery_pcmid", "") or "").strip()
+            ]
 
     groups: list[ProductOptionGroup] = []
     for profile in profile_list:
