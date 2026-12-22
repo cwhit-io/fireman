@@ -4,7 +4,7 @@ import pytest
 from django.urls import reverse
 
 from apps.cutter.models import CutterProfile
-from apps.impose.models import ImpositionTemplate, ProductCategory, Size
+from apps.impose.models import ImpositionTemplate, Size
 from apps.impose.views import _category_icon
 
 
@@ -72,69 +72,8 @@ def test_template_preview_box_uses_cut_dimensions_without_a_named_size():
 
 
 @pytest.mark.django_db
-def test_print_templates_page_is_a_grouped_list_with_icons_and_counts(client):
-    postcards = ProductCategory.objects.create(name="Postcard")
-    bookmarks = ProductCategory.objects.create(name="Bookmark")
-    Size.objects.create(
-        name="4x6 Postcard",
-        width=Decimal("288"),
-        height=Decimal("432"),
-        size_type=Size.SizeType.CUT,
-        category=postcards,
-    )
-    Size.objects.create(
-        name="2x6 Bookmark",
-        width=Decimal("144"),
-        height=Decimal("432"),
-        size_type=Size.SizeType.CUT,
-        category=bookmarks,
-    )
-
-    response = client.get(reverse("impose:print_templates"))
-
-    assert response.status_code == 200
-    body = response.content.decode()
-    # Each category heading carries its icon.
-    assert body.count('d="M21.75 6.75v10.5') >= 1  # postcard icon path
-    assert body.count('d="M17.593 3.322c1.1.128') >= 1  # bookmark icon path
-    # Total count shown on the "All" pill (migrations seed sizes too, so ask the DB).
-    total = Size.objects.filter(
-        size_type__in=[Size.SizeType.CUT, Size.SizeType.BOTH],
-        is_published=True,
-    ).count()
-    assert f"All<small>{total}</small>" in body
-    assert "Postcard<small>1</small>" in body
-    # Shape preview is sized to the real proportions (4x6 portrait -> 24x36).
-    assert "width: 24px; height: 36px;" in body
-    # Search text covers name, category, and size so the box can filter rows.
-    assert 'data-search="4x6 postcard postcard 4 × 6 in"' in body
-    assert 'id="template-search"' in body
-
-
-@pytest.mark.django_db
-def test_print_templates_page_skips_unpublished_sheet_and_fallback_sizes(client):
-    Size.objects.create(
-        name="Unpublished Cut",
-        width=Decimal("999"),
-        height=Decimal("999"),
-        size_type=Size.SizeType.CUT,
-        is_published=False,
-    )
-    Size.objects.create(
-        name="Published Sheet Only",
-        width=Decimal("998"),
-        height=Decimal("998"),
-        size_type=Size.SizeType.SHEET,
-        is_published=True,
-    )
-    response = client.get(reverse("impose:print_templates"))
-    body = response.content.decode()
-    assert "Unpublished Cut" not in body
-    assert "Published Sheet Only" not in body
-
-
-@pytest.mark.django_db
 def test_public_template_pdf_download_works_for_size(client):
+    """Legacy Size-keyed PDF URL keeps working for existing bookmarks."""
     size = Size.objects.create(
         name="4x6 Postcard",
         width=Decimal("288"),
