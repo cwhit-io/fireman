@@ -1,23 +1,15 @@
-"""Option A product fields on PrintJob + legacy-job backfill (additive).
+"""Option A product fields on PrintJob (additive schema only).
 
 Adds product/cutter_profile FKs, the uses_product_option marker, and the
-product_option_label snapshot. The backfill pairs existing legacy jobs with
-their Product/CutterProfile/PaperStock/PrinterProfile where unambiguous
-without changing how old jobs resolve (uses_product_option stays False).
+product_option_label snapshot. The legacy-job backfill lives in the follow-up
+0015 migration: on postgres Django emits the FK CREATE INDEX statements after
+all operations, and backfill UPDATEs in the same transaction leave pending
+RI trigger events that make CREATE INDEX fail, so schema and data migrations
+must stay separate.
 """
 
 import django.db.models.deletion
 from django.db import migrations, models
-
-from apps.jobs.product_backfill import backfill_all_jobs
-
-
-def forwards(apps, schema_editor):
-    backfill_all_jobs(
-        apps.get_model("jobs", "PrintJob"),
-        product_model=apps.get_model("impose", "Product"),
-        paper_stock_model=apps.get_model("estimates", "PaperStock"),
-    )
 
 
 class Migration(migrations.Migration):
@@ -75,5 +67,4 @@ class Migration(migrations.Migration):
                 ),
             ),
         ),
-        migrations.RunPython(forwards, migrations.RunPython.noop),
     ]
