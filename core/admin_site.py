@@ -1,6 +1,8 @@
 """Ember's admin home: the same shop, with the records behind the pages."""
 
 from django.db.models import Count
+from django.http import Http404
+from django.template.response import TemplateResponse
 from django.urls import reverse
 from django_daisy.admin import DaisyAdminSite
 
@@ -67,6 +69,43 @@ class EmberAdminSite(DaisyAdminSite):
         extra = dict(extra_context or {})
         extra.update(self._desk(request))
         return super().index(request, extra)
+
+    def app_index(self, request, app_label, extra_context=None):
+        """Render an app index, including the hidden LogEntry app breadcrumb."""
+        from django.contrib.admin.models import LogEntry
+
+        app_list = self.get_app_list(request, app_label)
+        if not app_list and app_label == "admin":
+            model_admin = self._registry.get(LogEntry)
+            if model_admin is not None and model_admin.has_view_permission(request):
+                opts = LogEntry._meta
+                app_list = [
+                    {
+                        "name": opts.app_config.verbose_name,
+                        "app_label": app_label,
+                        "app_url": reverse(
+                            "admin:app_list", kwargs={"app_label": app_label}
+                        ),
+                        "models": [
+                            {
+                                "name": "Log entries",
+                                "object_name": opts.object_name,
+                                "admin_url": reverse("admin:admin_logentry_changelist"),
+                                "add_url": None,
+                            }
+                        ],
+                    }
+                ]
+        if not app_list:
+            raise Http404("App not found")
+        context = {
+            **self.each_context(request),
+            "title": app_list[0]["name"],
+            "app_list": app_list,
+            **(extra_context or {}),
+        }
+        request.current_app = self.name
+        return TemplateResponse(request, "admin/app_index.html", context)
 
     def _desk(self, request):
         shortcuts = []
