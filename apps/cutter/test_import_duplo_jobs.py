@@ -218,3 +218,37 @@ def test_import_csv_cross_check_and_errors(tmp_path):
     bad_path.write_bytes(b"bad")
     with pytest.raises(CommandError):
         call_command("import_duplo_jobs", str(bad_path))
+
+
+def test_import_does_not_publish_new_technically_derived_sizes(tmp_path):
+    import struct
+
+    from apps.cutter.duplo import _get_or_create_size
+    from apps.impose.models import Size
+
+    CutterProfile.objects.all().delete()
+    raw = bytearray(
+        synthetic_duplo_record(job_number=1, job_name="SYNTHETIC_NEW_SHEET")
+    )
+    struct.pack_into("<H", raw, 0x006, 3300)  # 13.0in minus 0.2mm -> new Size
+    am_path = tmp_path / "jobs.Am646"
+    am_path.write_bytes(bytes(raw))
+
+    summary = json.loads(
+        call_command_stdout("import_duplo_jobs", str(am_path), "--json")
+    )
+    assert summary["created"] == 1
+    profile = CutterProfile.objects.get(duplo_code="001")
+    assert profile.sheet_size.is_published is False
+    assert profile.sheet_size.size_type == Size.SizeType.SHEET
+
+    new_sheet = _get_or_create_size(
+        Decimal("777.000"), Decimal("888.000"), size_type="sheet"
+    )
+    assert new_sheet.is_published is False
+    assert new_sheet.size_type == Size.SizeType.SHEET
+    new_cut = _get_or_create_size(
+        Decimal("111.000"), Decimal("222.000"), size_type="cut"
+    )
+    assert new_cut.is_published is False
+    assert new_cut.size_type == Size.SizeType.CUT

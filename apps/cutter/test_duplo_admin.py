@@ -1,5 +1,6 @@
 """Stage 3 CutterProfile admin: Duplo layout, checks, export and import."""
 
+import json
 from decimal import Decimal
 
 import pytest
@@ -177,6 +178,39 @@ def test_layout_preview_returns_duplo_payload_and_updates_checks(
     ).json()
     assert missing_cut["duplo"]["available"] is False
     assert missing_cut["duplo"]["ok"] is False
+
+
+def test_layout_preview_drops_stale_duplo_line_arrays_when_geometry_edited(
+    client, django_user_model
+):
+    _login(client, django_user_model)
+    preview_url = reverse("admin:cutter_cutterprofile_layout_preview")
+    stale_settings = {
+        "job_name": "SYNTHETIC_6x9_4UP",
+        "side_mark_units": 30,
+        "machine": {"air_knife": "Enable"},
+        "slitters": [1, 2, 3, 0, 0, 0, 0, 0],
+        "cuts": [10, 20],
+        "creases": [5],
+    }
+    data = _preview_post(duplo_settings=json.dumps(stale_settings))
+
+    stale = client.post(preview_url, data).json()["duplo"]
+    assert [line["units"] for line in stale["layout"]["longitudinal_cuts"]] == [1, 2, 3]
+    assert [line["units"] for line in stale["layout"]["creases"]] == [5]
+
+    derived = client.post(preview_url, {**data, "geometry_changed": "1"}).json()[
+        "duplo"
+    ]
+    assert derived["layout"]["longitudinal_cuts"]
+    assert [line["units"] for line in derived["layout"]["longitudinal_cuts"]] != [
+        1,
+        2,
+        3,
+    ]
+    assert len(derived["layout"]["creases"]) == 2
+    assert derived["settings"]["side_mark_units"] == 30
+    assert derived["settings"]["machine"]["air_knife"] == "Enable"
 
 
 def test_export_jm646_download_matches_profile_and_blocks_invalid(
