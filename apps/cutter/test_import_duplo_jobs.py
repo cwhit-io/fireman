@@ -252,3 +252,30 @@ def test_import_does_not_publish_new_technically_derived_sizes(tmp_path):
     )
     assert new_cut.is_published is False
     assert new_cut.size_type == Size.SizeType.CUT
+
+
+def test_import_preserves_nonzero_existing_bleed(tmp_path):
+    CutterProfile.objects.all().delete()
+    raw = synthetic_duplo_record(job_number=1, job_name="SYNTHETIC_ONE")
+    am_path = tmp_path / "jobs.Am646"
+    am_path.write_bytes(raw)
+    existing = CutterProfile.objects.create(
+        name="Bleed Preserving Profile",
+        duplo_code="001",
+        notes="keep notes",
+        print_barcode=False,
+        bleed=Decimal("9.000"),
+    )
+    summary = json.loads(
+        call_command_stdout("import_duplo_jobs", str(am_path), "--json")
+    )
+    assert summary["updated"] == 1
+    existing.refresh_from_db()
+    assert existing.bleed == Decimal("9.000")
+    assert existing.margin_top == Decimal("18.000")
+    assert existing.gutter_horizontal == Decimal("0.000")
+    assert existing.notes == "keep notes"
+    assert existing.print_barcode is False
+    from apps.cutter.duplo import write_duplo_file
+
+    assert write_duplo_file(existing) == raw

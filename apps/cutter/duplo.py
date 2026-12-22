@@ -1873,8 +1873,9 @@ def duplo_job_to_profile_fields(job: DuploJob) -> dict[str, Any]:
     """Convert decoded *job* into CutterProfile-compatible fields.
 
     Reconstructs the press geometry in PDF points (bleed is not encoded and is
-    set to 0), explicit crease positions, and the full validated
-    ``duplo_settings`` JSON needed for byte-exact round-trips.
+    set to 0 for new profiles; ``apply_duplo_job_to_profile`` rebases it around
+    any existing non-zero profile bleed), explicit crease positions, and the
+    full validated ``duplo_settings`` JSON needed for byte-exact round-trips.
     """
     if (
         job.sheet_width_units <= 0
@@ -2173,8 +2174,9 @@ def duplo_job_to_profile_fields(job: DuploJob) -> dict[str, Any]:
             )
         )
     warnings.append(
-        "Bleed is not encoded in .Jm646; imported profiles use bleed=0 with "
-        "trim positions reconstructed as margins and gutters."
+        "Bleed is not encoded in .Jm646; new imported profiles use bleed=0 "
+        "with trim positions reconstructed as margins and gutters (existing "
+        "profile bleed is preserved)."
     )
     warnings.append(
         "Barcode placement is not encoded in .Jm646; set barcode_x/barcode_y on "
@@ -2182,6 +2184,73 @@ def duplo_job_to_profile_fields(job: DuploJob) -> dict[str, Any]:
     )
     fields["warnings"] = warnings
     return fields
+
+
+def _rebase_fields_for_preserved_bleed(
+    fields: dict[str, Any], bleed_pt: Any
+) -> dict[str, Any]:
+    """Rebase a bleed=0 reconstruction around existing non-zero artwork bleed.
+
+    Duplo records encode trim/cut lines but not artwork bleed. When updating an
+    existing profile that already has bleed, keep the trim grid at the decoded
+    positions: expand every cell by ``2 * bleed`` and shave the bleed out of
+    the outer margins and internal gutters.
+    """
+    try:
+        bleed = Decimal(f"{float(bleed_pt):.3f}")
+    except (TypeError, ValueError) as exc:
+        raise DuploGeometryError(
+            f"Existing cutter bleed {bleed_pt!r} is not a numeric value."
+        ) from exc
+    if bleed <= 0:
+        return fields
+
+    columns = int(fields["columns"])
+    rows = int(fields["rows"])
+
+    def _dimension(key: str) -> Decimal:
+        return Decimal(f"{float(fields[key]):.3f}")
+
+    margin_left = _dimension("margin_left_pt") - bleed
+    margin_right = _dimension("margin_right_pt") - bleed
+    margin_top = _dimension("margin_top_pt") - bleed
+    margin_bottom = _dimension("margin_bottom_pt") - bleed
+    gutter_h = (
+        _dimension("gutter_horizontal_pt") - 2 * bleed
+        if columns > 1
+        else Decimal("0.000")
+    )
+    gutter_v = (
+        _dimension("gutter_vertical_pt") - 2 * bleed if rows > 1 else Decimal("0.000")
+    )
+    if (
+        min(margin_left, margin_right, margin_top, margin_bottom, gutter_h, gutter_v)
+        < 0
+    ):
+        raise DuploGeometryError(
+            f"Cannot preserve existing {bleed / Decimal(72):g} in artwork bleed: "
+            "the decoded trim grid/margins do not leave room for it."
+        )
+
+    result = dict(fields)
+    result.update(
+        {
+            "bleed_pt": float(bleed),
+            "margin_left_pt": float(margin_left),
+            "margin_right_pt": float(margin_right),
+            "margin_top_pt": float(margin_top),
+            "margin_bottom_pt": float(margin_bottom),
+            "gutter_horizontal_pt": float(gutter_h),
+            "gutter_vertical_pt": float(gutter_v),
+        }
+    )
+    warnings = list(fields.get("warnings") or [])
+    warnings.append(
+        f"Preserved existing {bleed / Decimal(72):g} in artwork bleed; margins "
+        "and gutters were rebased around it so decoded trim lines stay exact."
+    )
+    result["warnings"] = warnings
+    return result
 
 
 def _get_or_create_size(width_pt: float, height_pt: float, *, size_type: str = "both"):
@@ -2236,6 +2305,11 @@ def apply_duplo_job_to_profile(
     if job.task_number == 0:
         raise DuploGeometryError("Cannot apply an empty Duplo record.")
     fields = duplo_job_to_profile_fields(job)
+    is_new = profile is None
+    if not is_new:
+        existing_bleed = getattr(profile, "bleed", None)
+        if existing_bleed is not None and Decimal(str(existing_bleed)) > 0:
+            fields = _rebase_fields_for_preserved_bleed(fields, existing_bleed)
     sheet = _get_or_create_size(
         fields["sheet_width_pt"], fields["sheet_height_pt"], size_type="sheet"
     )
@@ -2243,7 +2317,6 @@ def apply_duplo_job_to_profile(
         fields["cut_width_pt"], fields["cut_height_pt"], size_type="cut"
     )
 
-    is_new = profile is None
     if is_new:
         profile = CutterProfile()
         fallback = f"Duplo job {job.task_number:03d}"
