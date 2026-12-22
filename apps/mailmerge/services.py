@@ -270,62 +270,6 @@ def _escape_pdf_string(text: str) -> bytes:
     return "".join(out).encode("latin-1", errors="replace")
 
 
-def _make_barcode_overlay(
-    page_w: float,
-    page_h: float,
-    barcodes: list[tuple[str, float, float]],
-    font_path: str | None = None,
-    font_size: float | None = None,
-):
-    """Return a transparent pypdf page with USPS IMb barcodes rendered via reportlab.
-
-    Parameters
-    ----------
-    page_w, page_h:
-        Dimensions of the target page in points (must match the page being overlaid).
-    barcodes:
-        List of ``(text, x, y)`` tuples — one per barcode to draw.  ``x``/``y``
-        are in PDF points (origin at bottom-left), matching the coordinate system
-        used throughout the address block rendering.
-    font_path:
-        Path to the USPSIMBStandard TrueType font file.  Defaults to the bundled
-        font at ``fonts/usps/trueType/USPSIMBStandard.ttf``.
-    font_size:
-        Point size for the barcode font.  Defaults to :data:`_BARCODE_FONT_SIZE`.
-    """
-    effective_barcodes = [(t, x, y) for t, x, y in barcodes if t.strip()]
-    if not effective_barcodes:
-        return None
-
-    effective_font_path = font_path or _BARCODE_FONT_PATH
-    if not effective_font_path:
-        return None
-    effective_font_size = font_size if font_size is not None else _BARCODE_FONT_SIZE
-    font_alias = "USPSIMBStandard"
-
-    try:
-        from pypdf import PdfReader
-        from reportlab.pdfbase import pdfmetrics
-        from reportlab.pdfbase.ttfonts import TTFont
-        from reportlab.pdfgen import canvas as rl_canvas
-
-        if font_alias not in _rl_registered_fonts:
-            pdfmetrics.registerFont(TTFont(font_alias, effective_font_path))
-            _rl_registered_fonts.add(font_alias)
-
-        buf = io.BytesIO()
-        c = rl_canvas.Canvas(buf, pagesize=(page_w, page_h))
-        c.setFont(font_alias, effective_font_size)
-        for text, x, y in effective_barcodes:
-            c.drawString(x, y, text)
-        c.save()
-        buf.seek(0)
-        return PdfReader(buf).pages[0]
-    except Exception:
-        logger.exception("Barcode overlay generation failed")
-        return None
-
-
 def _address_text_stream(
     record: dict[str, str],
     card_w: float,
@@ -436,60 +380,6 @@ def _address_text_stream(
     return b"\n".join(parts)
 
 
-def _make_address_overlay_page(
-    card_w: float,
-    card_h: float,
-    stream_bytes: bytes,
-    font_name: str | None = None,
-):
-    """Create a transparent PDF page carrying the address text stream.
-
-    The page declares the chosen built-in Type1 font as /F1 in its resource
-    dictionary so the text stream can reference it without embedding any data.
-    """
-    from pypdf import PageObject, PdfWriter
-    from pypdf.generic import (
-        DecodedStreamObject,
-        DictionaryObject,
-        NameObject,
-    )
-
-    base_font = f"/{font_name}" if font_name else "/Helvetica"
-    font_dict = DictionaryObject(
-        {
-            NameObject("/Type"): NameObject("/Font"),
-            NameObject("/Subtype"): NameObject("/Type1"),
-            NameObject("/BaseFont"): NameObject(base_font),
-        }
-    )
-    resources = DictionaryObject(
-        {
-            NameObject("/Font"): DictionaryObject(
-                {
-                    NameObject("/F1"): font_dict,
-                }
-            )
-        }
-    )
-
-    page = PageObject.create_blank_page(width=card_w, height=card_h)
-    page[NameObject("/Resources")] = resources
-
-    stream_obj = DecodedStreamObject()
-    stream_obj.set_data(stream_bytes)
-    page[NameObject("/Contents")] = stream_obj
-
-    writer = PdfWriter()
-    writer.add_page(page)
-    buf = io.BytesIO()
-    writer.write(buf)
-    buf.seek(0)
-
-    from pypdf import PdfReader
-
-    return PdfReader(buf).pages[0]
-
-
 def compute_gangup_grid(
     card_w_pt: float,
     card_h_pt: float,
@@ -587,87 +477,6 @@ def build_artwork_gangup(
                 )
 
         _finalize_sheet(sheet, {fx_name: fx_ref}, stream_parts)
-        writer.add_page(sheet)
-
-    writer.write(output_pdf)
-
-
-def _impose_nup_simple(
-    input_pdf: IO[bytes],
-    output_pdf: IO[bytes],
-    columns: int,
-    rows: int,
-    sheet_w: float,
-    sheet_h: float,
-) -> None:
-    """Minimal N-up imposition: tile source pages onto press sheets.
-
-    Pages are placed sequentially left-to-right, top-to-bottom.  Each source
-    page is scaled to fit its cell uniformly (aspect-ratio preserved) and
-    centred within the cell.  The grid is centred on the sheet.
-    """
-    from pypdf import PageObject, PdfReader, PdfWriter, Transformation
-
-    reader = PdfReader(input_pdf)
-    writer = PdfWriter()
-    pages = list(reader.pages)
-    if not pages:
-        return
-
-    per_sheet = columns * rows
-    cell_w = sheet_w / columns
-    cell_h = sheet_h / rows
-
-    for sheet_start in range(0, len(pages), per_sheet):
-        sheet = PageObject.create_blank_page(width=sheet_w, height=sheet_h)
-        for idx in range(per_sheet):
-            page_idx = sheet_start + idx
-            if page_idx >= len(pages):
-                break
-            src = pages[page_idx]
-
-            col = idx % columns
-            row = idx // columns
-
-            src_w = float(src.mediabox.width)
-            src_h = float(src.mediabox.height)
-            src_left = float(src.mediabox.left)
-            src_bottom = float(src.mediabox.bottom)
-
-            # Try both orientations and pick the one that fills the cell better.
-            scale_n = min(cell_w / src_w, cell_h / src_h) if src_w and src_h else 1.0
-            scale_r = min(cell_w / src_h, cell_h / src_w) if src_w and src_h else 1.0
-            rotated = scale_r > scale_n
-            scale = scale_r if rotated else scale_n
-
-            # Bottom-left corner of the cell on the sheet.
-            cell_left = col * cell_w
-            cell_bottom = sheet_h - (row + 1) * cell_h
-
-            if rotated:
-                # 90° CW: effective dims become src_h × src_w after rotation
-                placed_w = src_h * scale
-                placed_h = src_w * scale
-                center_x = (cell_w - placed_w) / 2
-                center_y = (cell_h - placed_h) / 2
-                target_left = cell_left + center_x
-                target_bottom = cell_bottom + center_y
-                tx = target_left - scale * src_bottom
-                ty = target_bottom + scale * (src_left + src_w)
-                transform = Transformation(ctm=(0, -scale, scale, 0, tx, ty))
-            else:
-                placed_w = src_w * scale
-                placed_h = src_h * scale
-                center_x = (cell_w - placed_w) / 2
-                center_y = (cell_h - placed_h) / 2
-                target_left = cell_left + center_x
-                target_bottom = cell_bottom + center_y
-                tx = target_left - scale * src_left
-                ty = target_bottom - scale * src_bottom
-                transform = Transformation().scale(scale).translate(tx, ty)
-
-            sheet.merge_transformed_page(src, transform)
-
         writer.add_page(sheet)
 
     writer.write(output_pdf)
@@ -1057,40 +866,6 @@ def interleave_blank_pages(
             writer.add_page(page)
     writer.write(output_pdf)
     return len(reader.pages)
-
-
-def _apply_text_stream_to_page(
-    page, stream_bytes: bytes, font_name: str | None = None
-) -> None:
-    """Attach a PDF text content stream to *page* in-place, declaring /F1 font."""
-    from pypdf.generic import (
-        DecodedStreamObject,
-        DictionaryObject,
-        NameObject,
-    )
-
-    base_font = f"/{font_name}" if font_name else "/Helvetica"
-    font_dict = DictionaryObject(
-        {
-            NameObject("/Type"): NameObject("/Font"),
-            NameObject("/Subtype"): NameObject("/Type1"),
-            NameObject("/BaseFont"): NameObject(base_font),
-        }
-    )
-    resources = DictionaryObject(
-        {
-            NameObject("/Font"): DictionaryObject(
-                {
-                    NameObject("/F1"): font_dict,
-                }
-            )
-        }
-    )
-    page[NameObject("/Resources")] = resources
-
-    stream_obj = DecodedStreamObject()
-    stream_obj.set_data(stream_bytes)
-    page[NameObject("/Contents")] = stream_obj
 
 
 def merge_postcards(

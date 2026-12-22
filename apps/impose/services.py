@@ -4,7 +4,6 @@ Imposition services — wrap PyPDF to place input pages onto press sheets.
 
 from __future__ import annotations
 
-import io
 import logging
 import os
 import zlib
@@ -457,48 +456,6 @@ def _build_barcode_image_xobject(writer, tif_path: str):
     return writer._add_object(xobj)
 
 
-def _barcode_tif_pdf_stream(
-    tif_path: str,
-    x: float,
-    y: float,
-    width: float,
-    height: float,
-) -> bytes:
-    """Return PDF content-stream bytes that place the barcode TIF at *(x, y)*.
-
-    Legacy inline-image helper kept for backwards compatibility. Prefer
-    :func:`_build_barcode_image_xobject` for multi-sheet imposition so the
-    image is Flate-compressed and embedded once per PDF.
-    """
-    try:
-        from PIL import Image
-    except ImportError:
-        logger.error("Pillow is required for TIF barcode embedding.")
-        return b""
-
-    try:
-        with Image.open(tif_path) as img:
-            gray = img.convert("L")  # 8-bit grayscale; handles 1-bit / CMYK TIFs
-            img_w, img_h = gray.size
-            raw_bytes = gray.tobytes()
-    except Exception:
-        logger.exception("Failed to open barcode TIF %r", tif_path)
-        return b""
-
-    # ASCIIHex-encode so the data is pure ASCII — no false EI matches possible.
-    hex_data = raw_bytes.hex().upper().encode()
-
-    return (
-        b"q\n"
-        + f"{width:.3f} 0 0 {height:.3f} {x:.3f} {y:.3f} cm\n".encode()
-        + b"BI\n"
-        + f"/W {img_w} /H {img_h} /CS /G /BPC 8 /F /AHx\n".encode()
-        + b"ID\n"
-        + hex_data
-        + b">\nEI\nQ"
-    )
-
-
 def _cut_marks_pdf_stream(
     cells: list[tuple[float, float, float, float]],
     bleed: float,
@@ -540,91 +497,6 @@ def _cut_marks_pdf_stream(
 
     cmds.append(b"Q")
     return b"\n".join(cmds)
-
-
-def _make_overlay_page(sheet_w: float, sheet_h: float, content_stream: bytes):
-    """Create a transparent PDF overlay page carrying *content_stream*.
-
-    The page has the same dimensions as the press sheet so it can be merged
-    directly onto an output sheet with ``page.merge_page()``.
-    """
-    from pypdf import PageObject, PdfReader, PdfWriter
-    from pypdf.generic import DecodedStreamObject, NameObject
-
-    stream = DecodedStreamObject()
-    stream.set_data(content_stream)
-
-    page = PageObject.create_blank_page(width=sheet_w, height=sheet_h)
-    page[NameObject("/Contents")] = stream
-
-    writer = PdfWriter()
-    writer.add_page(page)
-    buf = io.BytesIO()
-    writer.write(buf)
-    buf.seek(0)
-    return PdfReader(buf).pages[0]
-
-
-def _clip_page_content_to_box(
-    page,
-    clip_x: float,
-    clip_y: float,
-    clip_w: float,
-    clip_h: float,
-):
-    """Return a copy of *page* whose content is clipped to the given rectangle.
-
-    The rectangle is expressed in the source page's own coordinate space (PDF
-    points, Y axis up from the page bottom).  The clip is implemented by
-    wrapping the existing content stream in a PDF graphics-state save/restore
-    with a rectangular clipping path:
-
-        q
-        <clip_x> <clip_y> <clip_w> <clip_h> re W n
-        … original content …
-        Q
-
-    This prevents any content outside the rectangle (e.g. oversized bleed)
-    from being visible after the page is placed on the press sheet, regardless
-    of the transformation matrix applied by ``merge_transformed_page``.
-    """
-    from copy import deepcopy
-
-    from pypdf import PdfReader, PdfWriter
-    from pypdf.generic import DecodedStreamObject, NameObject
-
-    # Work on a shallow copy so we don't mutate the original page object.
-    writer = PdfWriter()
-    writer.add_page(deepcopy(page))
-    clipped = writer.pages[0]
-
-    # Build the clip wrapper around the existing stream bytes.
-    existing_stream: bytes
-    contents = clipped.get("/Contents")
-    if contents is None:
-        existing_stream = b""
-    elif hasattr(contents, "get_data"):
-        existing_stream = contents.get_data()
-    else:
-        # Array of streams — concatenate them.
-        existing_stream = b" ".join(obj.get_object().get_data() for obj in contents)
-
-    clip_cmd = (
-        f"{clip_x:.4f} {clip_y:.4f} {clip_w:.4f} {clip_h:.4f} re W n\n"
-    ).encode()
-
-    wrapped = b"q\n" + clip_cmd + existing_stream + b"\nQ"
-
-    new_stream = DecodedStreamObject()
-    new_stream.set_data(wrapped)
-    clipped[NameObject("/Contents")] = new_stream
-
-    # Round-trip through PdfReader so merge_transformed_page gets a proper
-    # page object rather than a PdfWriter-internal one.
-    buf = io.BytesIO()
-    writer.write(buf)
-    buf.seek(0)
-    return PdfReader(buf).pages[0]
 
 
 def _get_page_resources(page):
