@@ -91,6 +91,12 @@ def test_parity_command_matches_golden_layout_for_a_template():
         sheet_size=sheet,
         cut_size=cut,
         bleed=Decimal(str(profile_data["bleed"])),
+        margin_top=Decimal(str(profile_data["margin_top"])),
+        margin_right=Decimal(str(profile_data["margin_right"])),
+        margin_bottom=Decimal(str(profile_data["margin_bottom"])),
+        margin_left=Decimal(str(profile_data["margin_left"])),
+        gutter_horizontal=Decimal(str(profile_data["gutter_horizontal"])),
+        gutter_vertical=Decimal(str(profile_data["gutter_vertical"])),
         columns=profile_data["columns"],
         rows=profile_data["rows"],
         barcode_x=Decimal(str(profile_data["barcode_x"])),
@@ -98,6 +104,9 @@ def test_parity_command_matches_golden_layout_for_a_template():
         barcode_width=Decimal(str(profile_data["barcode_width"])),
         barcode_height=Decimal(str(profile_data["barcode_height"])),
         print_barcode=profile_data["print_barcode"],
+        crease_lines=profile_data["crease_lines"],
+        slit_lines=profile_data["slit_lines"],
+        perforation_lines=profile_data["perforation_lines"],
     )
     ImpositionTemplate.objects.create(name=entry["name"], cutter_profile=profile)
     out = StringIO()
