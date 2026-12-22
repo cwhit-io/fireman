@@ -63,6 +63,17 @@ class PaperStock(models.Model):
         SHEET = "sheet", "Sheet"
         ENVELOPE = "envelope", "Envelope"
 
+    class Duplex(models.TextChoices):
+        AUTO = "auto", "Printer default"
+        SIMPLEX = "simplex", "Simplex (one-sided)"
+        DUPLEX_LONG = "duplex_long", "Duplex (long edge)"
+        DUPLEX_SHORT = "duplex_short", "Duplex (short edge)"
+
+    class ColorMode(models.TextChoices):
+        AUTO = "auto", "Printer default"
+        COLOR = "color", "Color"
+        BW = "bw", "Black & White"
+
     key = models.CharField(
         max_length=100,
         unique=True,
@@ -78,6 +89,60 @@ class PaperStock(models.Model):
         on_delete=models.SET_NULL,
         related_name="paper_stocks",
         help_text="Press sheet dimensions. Envelopes leave this blank.",
+    )
+    # ── Denormalized sheet dimensions (Stage 1; backfilled from sheet_size) ─
+    sheet_width = models.DecimalField(
+        max_digits=8,
+        decimal_places=3,
+        null=True,
+        blank=True,
+        help_text="Press sheet width in points (backfilled from sheet_size).",
+    )
+    sheet_height = models.DecimalField(
+        max_digits=8,
+        decimal_places=3,
+        null=True,
+        blank=True,
+        help_text="Press sheet height in points (backfilled from sheet_size).",
+    )
+
+    # ── Print preset (Stage 1; folded from the mapped PrinterProfile) ───────
+    # Values are copied from the PrinterProfile whose paper_stock FK points at
+    # this stock (debug Print-to-PDF profiles are ignored). Stocks without a
+    # mapped profile keep these defaults. PrinterProfile stays authoritative
+    # until the runtime cutover lane.
+    duplex = models.CharField(
+        max_length=20, choices=Duplex.choices, default=Duplex.AUTO
+    )
+    color_mode = models.CharField(
+        max_length=10, choices=ColorMode.choices, default=ColorMode.AUTO
+    )
+    finishing = models.CharField(
+        max_length=255,
+        blank=True,
+        help_text="Finishing summary (e.g. trim, saddle-stitch).",
+    )
+    fiery_options = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Fiery PPD options sent as attributes (e.g. {'EFMediaType': 'CoatedMatteOffset'})",
+    )
+    extra_lpr_options = models.TextField(
+        blank=True, help_text="Additional raw -o key=value options, one per line"
+    )
+    fiery_preset_id = models.CharField(
+        max_length=100,
+        blank=True,
+        help_text="Optional Fiery server preset id to apply on submit.",
+    )
+    printer_queue = models.CharField(
+        max_length=200,
+        default="fiery_hold",
+        help_text="CUPS/LPD queue name or IPP URI for the CUPS transport.",
+    )
+    hold = models.BooleanField(
+        default=True,
+        help_text="Submit to the Fiery Hold queue (required by the API transport).",
     )
 
     # ── Fiery press identity (read-only, synced from papercatalog) ─────────
