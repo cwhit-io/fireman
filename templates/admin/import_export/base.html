@@ -1,0 +1,24 @@
+{% extends "admin/base_site.html" %}
+{% load i18n admin_modify %}
+{% load admin_urls %}
+{% load static %}
+{% load admin_nav %}
+
+{% block extrastyle %}{{ block.super }}
+    <link rel="stylesheet" type="text/css" href="{% static "admin/css/forms.css" %}"/>{% endblock %}
+{% block bodyclass %}{{ block.super }} {{ opts.app_label }}-{{ opts.object_name.lower }} change-form{% endblock %}
+{% if not is_popup %}
+    {% block breadcrumbs %}
+        {% admin_group_label opts.app_label opts.object_name as crumb_group %}
+        {% admin_model_label opts.app_label opts.object_name opts.verbose_name_plural|capfirst as crumb_model %}
+        <div class="text-sm breadcrumbs">
+            <ul>
+                <li><a href="{% url 'admin:index' %}" class="link link-hover">{% trans 'Dashboard' %}</a></li>
+                <li><a href="{% url 'admin:app_list' app_label=opts.app_label %}"
+                       class="link link-hover">{{ crumb_group }}</a></li>
+                <li><a class="disabled" href="#">{{ crumb_model }}</a></li>
+                {% block breadcrumbs_last %}{% endblock %}
+            </ul>
+        </div>
+    {% endblock %}
+{% endif %}

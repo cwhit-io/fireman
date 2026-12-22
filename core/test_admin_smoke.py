@@ -1,5 +1,6 @@
 import importlib
 import json
+import re
 from decimal import Decimal
 
 import pytest
@@ -130,6 +131,37 @@ def test_every_admin_page_and_app_index_renders(client: Client):
     failures = []
     index = client.get(reverse("admin:index"))
     assert index.status_code == 200
+    index_html = index.content.decode()
+    nav = index_html[
+        index_html.index('<nav aria-label="Admin navigation">') : index_html.index(
+            "</nav>", index_html.index('<nav aria-label="Admin navigation">')
+        )
+    ]
+    assert re.findall(r'sb-section">([^<]+)<', nav) == [
+        "Catalog",
+        "Jobs",
+        "Tools",
+        "Setup",
+        "Admin",
+    ]
+    for label in (
+        "Products",
+        "Categories",
+        "Paper stocks",
+        "Print jobs",
+        "Mail merge",
+        "Print log",
+        "Estimates",
+        "Brand",
+        "Short links",
+        "Cutter profiles",
+        "Address block config",
+        "People",
+        "Cost rates",
+        "Ask Ember",
+        "Log entries",
+    ):
+        assert f'sb-label">{label}<' in nav, label
     request = index.wsgi_request
     seen = set()
 
@@ -152,17 +184,30 @@ def test_every_admin_page_and_app_index_renders(client: Client):
     visible_apps = {app["app_label"] for app in index.context["app_list"]}
     # Every sidebar entry carries a real app label with a working app index.
     assert visible_apps <= set(django_apps.app_configs), visible_apps
+    assert visible_apps == {
+        "admin",
+        "auth",
+        "brand_assets",
+        "core",
+        "cutter",
+        "estimates",
+        "impose",
+        "jobs",
+        "mailmerge",
+        "tracking",
+    }
     for app_label in sorted(visible_apps):
         check(reverse("admin:app_list", kwargs={"app_label": app_label}))
 
     # The hidden LogEntry app is still reachable from the log breadcrumb.
     admin_app = client.get(reverse("admin:app_list", kwargs={"app_label": "admin"}))
     assert admin_app.status_code == 200
+    assert "Admin" in admin_app.content.decode()
     assert "Log entries" in admin_app.content.decode()
     logentry_page = client.get(reverse("admin:admin_logentry_changelist"))
-    assert reverse("admin:app_list", kwargs={"app_label": "admin"}) in (
-        logentry_page.content.decode()
-    )
+    logentry_html = logentry_page.content.decode()
+    assert reverse("admin:app_list", kwargs={"app_label": "admin"}) in logentry_html
+    assert 'sb-label">Log entries<' in logentry_html
 
     check(reverse("admin:password_change"))
     assert not failures, "\n".join(failures)

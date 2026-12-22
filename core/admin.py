@@ -3,7 +3,7 @@ from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
 from core.admin_mixins import ImportExportAdminMixin
 
-from .models import ShortLink, User
+from .models import AskEmberConversation, ShortLink, User
 
 
 @admin.register(User)
@@ -85,3 +85,11 @@ class ShortLinkAdmin(admin.ModelAdmin):
         "created_at",
         "updated_at",
     )
+
+
+@admin.register(AskEmberConversation)
+class AskEmberConversationAdmin(admin.ModelAdmin):
+    list_display = ("user", "chat_id", "pending_since")
+    search_fields = ("user__username", "user__email", "chat_id")
+    readonly_fields = ("pending_since",)
+    ordering = ("user__username",)

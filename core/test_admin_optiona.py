@@ -1,6 +1,7 @@
 """Option A admin structure: retired screens and display relabels.
 
-Sidebar grouping (Tools / Jobs / Settings) lives in test_admin_nav.py.
+Sidebar grouping (Catalog / Jobs / Tools / Setup / Admin) lives in
+test_admin_nav.py.
 """
 
 import pytest

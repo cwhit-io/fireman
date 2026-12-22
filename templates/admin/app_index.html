@@ -24,18 +24,21 @@
       <h2>Models</h2>
       <a href="{% url 'admin:index' %}">Back to admin</a>
     </header>
-    <div class="desk-shortcuts">
-      {% for app in app_list %}
-        {% for model in app.models %}
+    {% for app in app_list %}
+      {% for group in app.model_groups %}
+      <h3 class="desk-group-title">{{ group.name }}</h3>
+      <div class="desk-shortcuts">
+        {% for model in group.models %}
         <a href="{{ model.admin_url }}">
           <strong>{{ model.name }}</strong>
           <span>{% if model.add_url %}View, add, or edit records{% else %}View records{% endif %}</span>
         </a>
         {% endfor %}
-      {% empty %}
-      <p class="desk-empty">Nothing here is open to this account.</p>
+      </div>
       {% endfor %}
-    </div>
+    {% empty %}
+      <p class="desk-empty">Nothing here is open to this account.</p>
+    {% endfor %}
   </section>
 </div>
 {% endblock %}

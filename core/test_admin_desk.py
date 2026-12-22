@@ -11,6 +11,7 @@ from django.urls import reverse
 from apps.impose.models import Product
 from apps.jobs.models import PrintJob
 from core.admin_site import EmberAdminSite
+from core.models import AskEmberConversation
 
 pytestmark = pytest.mark.django_db
 
@@ -50,39 +51,46 @@ def test_desk_lists_the_shop(client: Client):
     assert "Welcome to Ember Admin" not in html
     assert "📃" not in html
     assert "fa-person-military-pointing" not in html
-    # Sidebar: Products on top, then Tools / Jobs / Settings / Technical.
+    # Sidebar: the 5 owner-approved groups, in order.
     nav = html[html.index('<nav aria-label="Admin navigation">') :]
     assert re.findall(r'sb-section">([^<]+)<', nav) == [
-        "Tools",
+        "Catalog",
         "Jobs",
-        "Settings",
-        "Technical",
+        "Tools",
+        "Setup",
+        "Admin",
     ]
-    tools_at = nav.index('sb-section">Tools<')
+    catalog_at = nav.index('sb-section">Catalog<')
     jobs_at = nav.index('sb-section">Jobs<')
-    settings_at = nav.index('sb-section">Settings<')
-    technical_at = nav.index('sb-section">Technical<')
-    assert nav.index('sb-label">Products<') < tools_at
-    assert tools_at < nav.index('sb-label">Brand<') < jobs_at
-    assert tools_at < nav.index('sb-label">Estimates<') < jobs_at
-    assert tools_at < nav.index('sb-label">Short Links<') < jobs_at
-    assert jobs_at < nav.index('sb-label">Print<') < settings_at
-    assert jobs_at < nav.index('sb-label">Mail Merge<') < settings_at
-    assert settings_at < nav.index('sb-label">Address Block Config<') < technical_at
-    assert settings_at < nav.index('sb-label">Categories<') < technical_at
-    assert settings_at < nav.index('sb-label">Paper Stocks<') < technical_at
-    assert settings_at < nav.index('sb-label">Cutter Profiles<') < technical_at
-    assert technical_at < nav.index('sb-label">Tracking<')
-    assert technical_at < nav.index('sb-label">People<')
-    assert technical_at < nav.index('sb-label">Groups<')
-    assert ">Access<" not in html
+    tools_at = nav.index('sb-section">Tools<')
+    setup_at = nav.index('sb-section">Setup<')
+    admin_at = nav.index('sb-section">Admin<')
+    assert catalog_at < nav.index('sb-label">Products<') < jobs_at
+    assert catalog_at < nav.index('sb-label">Categories<') < jobs_at
+    assert catalog_at < nav.index('sb-label">Paper stocks<') < jobs_at
+    assert nav.index('sb-label">Products<') < nav.index('sb-label">Categories<')
+    assert nav.index('sb-label">Categories<') < nav.index('sb-label">Paper stocks<')
+    assert jobs_at < nav.index('sb-label">Print jobs<') < tools_at
+    assert jobs_at < nav.index('sb-label">Mail merge<') < tools_at
+    assert jobs_at < nav.index('sb-label">Print log<') < tools_at
+    assert tools_at < nav.index('sb-label">Estimates<') < setup_at
+    assert tools_at < nav.index('sb-label">Brand<') < setup_at
+    assert tools_at < nav.index('sb-label">Short links<') < setup_at
+    assert setup_at < nav.index('sb-label">Cutter profiles<') < admin_at
+    assert setup_at < nav.index('sb-label">Address block config<') < admin_at
+    assert admin_at < nav.index('sb-label">People<')
+    assert admin_at < nav.index('sb-label">Cost rates<')
+    assert admin_at < nav.index('sb-label">Ask Ember<')
+    assert admin_at < nav.index('sb-label">Log entries<')
+    assert admin_at < nav.index('sb-label">Groups<')
     # Retired screens and stale dividers are gone.
     assert 'sb-label">Templates<' not in html
     assert 'sb-label">Sizes<' not in html
     assert 'sb-label">Printer Profiles<' not in html
     assert 'sb-section">Shop<' not in html
-    assert 'sb-section">Setup<' not in html
+    assert 'sb-section">Settings<' not in html
     assert 'sb-section">Records<' not in html
+    assert 'sb-section">Technical<' not in html
     # Desk shortcuts point at the Option A screens, in order. Scoped to the
     # shortcuts panel: the desk header copy also uses <strong> labels.
     shortcuts = html[html.index("desk-shortcuts") : html.index("desk-history")]
@@ -153,7 +161,8 @@ def test_published_flags_render_on_the_lists(client: Client):
 
 def test_every_admin_page_renders(client: Client):
     """Staff can open each list, add form, and an existing record."""
-    _staff(client)
+    staff = _staff(client)
+    AskEmberConversation.objects.create(user=staff)
     Product.objects.create(
         name="Desk Card",
         final_width=Decimal("270"),
