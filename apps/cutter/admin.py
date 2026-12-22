@@ -155,6 +155,20 @@ class CutterProfileAdmin(admin.ModelAdmin):
             },
         ),
         (
+            "Duplo DC-646 job settings",
+            {
+                "fields": ["duplo_settings"],
+                "classes": ["collapse"],
+                "description": (
+                    "Validated JSON snapshot of PC Controller job settings: "
+                    "marks, slot modules/tools/pattern X/Y units, machine flags, "
+                    "exact 0.1 mm Slitter/Cut/Crease arrays and opaque bytes. "
+                    "Imported .Jm646/.Am646 jobs fill this automatically; leave "
+                    "as {} to derive defaults from the geometry fields."
+                ),
+            },
+        ),
+        (
             "Timestamps",
             {"fields": [("created_at", "updated_at")], "classes": ["collapse"]},
         ),
@@ -385,6 +399,7 @@ class CutterProfileAdmin(admin.ModelAdmin):
             "crease_lines": source.crease_lines,
             "slit_lines": source.slit_lines,
             "perforation_lines": source.perforation_lines,
+            "duplo_settings": source.duplo_settings,
         }
         for name in INCH_FIELDS:
             data[name] = points_to_inches_text(getattr(source, name)) or ""
@@ -422,6 +437,7 @@ class CutterProfileAdmin(admin.ModelAdmin):
             "crease_lines": [],
             "slit_lines": [],
             "perforation_lines": [],
+            "duplo_settings": {},
             "pair_template": template.pk,
         }
 
@@ -504,6 +520,35 @@ class CutterProfileAdmin(admin.ModelAdmin):
         return response
 
     def save_model(self, request, obj, form, change):
+        geometry_fields = {
+            "sheet_size",
+            "cut_size",
+            "bleed",
+            "margin_top",
+            "margin_right",
+            "margin_bottom",
+            "margin_left",
+            "gutter_horizontal",
+            "gutter_vertical",
+            "columns",
+            "rows",
+            "crease_lines",
+            "slit_lines",
+            "perforation_lines",
+        }
+        if (
+            change
+            and geometry_fields.intersection(form.changed_data)
+            and isinstance(obj.duplo_settings, dict)
+            and obj.duplo_settings
+        ):
+            # Let the codec re-derive exact line arrays from the edited
+            # geometry while keeping marks/module/machine settings.
+            obj.duplo_settings = {
+                key: value
+                for key, value in obj.duplo_settings.items()
+                if key not in {"slitters", "cuts", "creases"}
+            }
         super().save_model(request, obj, form, change)
         template = form.cleaned_data.get("pair_template")
         if template is not None and template.cutter_profile_id != obj.pk:

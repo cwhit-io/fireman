@@ -8,7 +8,7 @@ from django.urls import reverse
 
 from apps.cutter.duplo import parse_duplo_file
 from apps.cutter.models import CutterProfile
-from apps.cutter.test_duplo_codec import synthetic_thankyou_bytes
+from apps.cutter.test_duplo_codec import synthetic_duplo_record
 from apps.impose.models import ImpositionTemplate, Size
 
 pytestmark = pytest.mark.django_db
@@ -69,7 +69,7 @@ def _profile(**overrides):
 def _preview_post(**overrides):
     sheet, cut = _sizes()
     data = {
-        "name": "13x19 ThankYou",
+        "name": "SYNTHETIC_6x9_4UP",
         "duplo_code": "003",
         "sheet_size": str(sheet.pk),
         "cut_size": str(cut.pk),
@@ -111,6 +111,11 @@ def test_change_form_shows_derived_duplo_layout_and_checks(client, django_user_m
     assert "Barcode value matches task" in html
     assert "Longitudinal lines match columns" in html
     assert "Transverse lines match rows" in html
+    assert "Slitter channels" in html
+    assert "Slot modules" in html
+    assert "Machine settings" in html
+    assert "CPM Module" in html
+    assert "Micro" in html
     assert "Task number" in html and ">3<" in html.replace("\n", "").replace(" ", "")
     assert reverse("admin:cutter_cutterprofile_export_jm646", args=[profile.pk]) in html
     assert (
@@ -148,6 +153,10 @@ def test_layout_preview_returns_duplo_payload_and_updates_checks(
     ]
     assert duplo["layout"]["task_number"] == 3
     assert duplo["layout"]["barcode_value"] == "003"
+    assert duplo["settings"]["slots"]["2"]["module"] == "CPM Module"
+    assert duplo["settings"]["slots"]["2"]["tools"]["left"] == "Micro"
+    assert duplo["settings"]["machine"]["speed"] == "Fast"
+    assert duplo["layout"]["slitters"][0]["channel"] == 1
     checks = {check["name"]: check for check in duplo["checks"]}
     assert checks["Task number valid (1–250)"]["ok"] is True
     assert checks["Barcode value matches task"]["ok"] is True
@@ -193,8 +202,8 @@ def test_export_jm646_download_matches_profile_and_blocks_invalid(
     assert job.longitudinal_cut_units == (95, 1619, 1682, 3206)
     assert job.transverse_cut_units == (95, 2381, 2444, 4730)
     assert job.crease_units == (1238, 3587)
-    assert response.content == synthetic_thankyou_bytes(
-        task_number=3, job_name="Stage3 Duplo Cutter"
+    assert response.content == synthetic_duplo_record(
+        job_number=3, job_name="Stage3 Duplo Cutter"
     )
 
     # Invalid task number blocks generation with an admin error message.
@@ -211,7 +220,7 @@ def test_export_jm646_download_matches_profile_and_blocks_invalid(
 
 def test_import_jm646_creates_and_populates_profile(client, django_user_model):
     _login(client, django_user_model)
-    raw = synthetic_thankyou_bytes(task_number=3, job_name="Stage3 Imported ThankYou")
+    raw = synthetic_duplo_record(job_number=3, job_name="Stage3 Synthetic Imported")
     import_url = reverse("admin:cutter_cutterprofile_import_jm646")
 
     response = client.get(import_url)
@@ -219,11 +228,11 @@ def test_import_jm646_creates_and_populates_profile(client, django_user_model):
     assert "read-only parsing" in response.content.decode()
 
     upload = SimpleUploadedFile(
-        "000313x19 ThankYou20240422.Jm646", raw, content_type="application/octet-stream"
+        "0003synthetic.Jm646", raw, content_type="application/octet-stream"
     )
     response = client.post(import_url, {"jm646_file": upload}, follow=True)
     assert response.status_code == 200
-    profile = CutterProfile.objects.get(name="Stage3 Imported ThankYou")
+    profile = CutterProfile.objects.get(name="Stage3 Synthetic Imported")
     assert profile.duplo_code == "003"
     assert profile.sheet_size.width == Decimal("936.000")
     assert profile.sheet_size.height == Decimal("1368.000")
@@ -238,6 +247,9 @@ def test_import_jm646_creates_and_populates_profile(client, django_user_model):
         {"position": 351.0, "source": "duplo_jm646"},
         {"position": 1017.0, "source": "duplo_jm646"},
     ]
+    from apps.cutter.duplo import write_duplo_file
+
+    assert write_duplo_file(profile) == raw
     html = response.content.decode()
     assert "Created cutter profile" in html
     assert "nothing was sent to the cutter" in html

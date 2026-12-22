@@ -144,6 +144,7 @@
         crease_lines: val('id_crease_lines'),
         slit_lines: val('id_slit_lines'),
         perforation_lines: val('id_perforation_lines'),
+        duplo_settings: val('id_duplo_settings'),
         print_barcode:
           el('id_print_barcode') && el('id_print_barcode').checked ? '1' : '0',
       });
@@ -241,7 +242,27 @@
       var body = el('cutter-duplo-layout-body');
       if (body) {
         if (layout) {
+          var settings = duplo.settings || {};
+          var slotItems = Object.keys(settings.slots || {}).map(function (slotKey) {
+            var slot = settings.slots[slotKey];
+            var tools = slot.tools || {};
+            return (
+              'Slot ' + slotKey + ': ' + (slot.module || '') +
+              ' — L ' + (tools.left || '—') + ', R ' + (tools.right || '—')
+            );
+          });
+          var machineItems = Object.keys(settings.machine || {}).map(function (key) {
+            return key + ': ' + settings.machine[key];
+          });
           body.innerHTML =
+            '<div class="cutter-duplo-block"><h3>Slitter channels (1–8, from right edge)</h3>' +
+            '<ul id="cutter-duplo-slitters"></ul></div>' +
+            '<div class="cutter-duplo-block"><h3>Slot modules &amp; tools</h3>' +
+            '<ul id="cutter-duplo-slots"></ul></div>' +
+            '<div class="cutter-duplo-block"><h3>Machine settings</h3>' +
+            '<ul id="cutter-duplo-machine"></ul></div>' +
+            '<div class="cutter-duplo-block"><h3>Marks, fold &amp; flags</h3>' +
+            '<ul id="cutter-duplo-jobmeta"></ul></div>' +
             '<div class="cutter-duplo-block"><h3>Longitudinal cuts/slits (from right edge)</h3>' +
             '<ul id="cutter-duplo-longitudinal"></ul></div>' +
             '<div class="cutter-duplo-block"><h3>Transverse cuts (from lead edge)</h3>' +
@@ -250,6 +271,46 @@
             '<ul id="cutter-duplo-creases"></ul></div>' +
             '<div class="cutter-duplo-block"><h3>Perforations</h3>' +
             '<ul id="cutter-duplo-perforations"></ul></div>';
+          renderDuploList(
+            'cutter-duplo-slitters',
+            layout.slitters || [],
+            'No slitter channels',
+            function (slitter) {
+              return (
+                'Slitter ' + slitter.channel + ': ' +
+                (slitter.unused
+                  ? 'unused'
+                  : String(slitter.in) + ' in / ' + String(slitter.mm) + ' mm')
+              );
+            }
+          );
+          renderDuploList(
+            'cutter-duplo-slots',
+            slotItems,
+            'No slot modules',
+            function (line) { return line; }
+          );
+          renderDuploList(
+            'cutter-duplo-machine',
+            machineItems,
+            'No machine settings',
+            function (line) { return line; }
+          );
+          var fold = settings.fold || {};
+          var flags = settings.flags || {};
+          renderDuploList(
+            'cutter-duplo-jobmeta',
+            [
+              'Side mark: ' + (settings.side_mark_units || 0) + ' units (0.1 mm)',
+              'Lead mark: ' + (settings.lead_mark_units || 0) + ' units (0.1 mm)',
+              'Fold: ' + (fold.fold_type || '—') + ' ' + (fold.folds || []),
+              'Header flags: c0=' + (flags.c0 !== undefined ? flags.c0 : '—') +
+                ', c1=' + (flags.c1 !== undefined ? flags.c1 : '—'),
+              'Opaque preserved bytes: ' + Object.keys(settings.opaque || {}).length,
+            ],
+            'No marks or flags',
+            function (line) { return line; }
+          );
           renderDuploList(
             'cutter-duplo-longitudinal',
             layout.longitudinal_cuts,
@@ -348,6 +409,7 @@
       'id_gutter_horizontal', 'id_gutter_vertical',
       'id_barcode_x', 'id_barcode_y', 'id_barcode_width', 'id_barcode_height',
       'id_crease_lines', 'id_slit_lines', 'id_perforation_lines',
+      'id_duplo_settings',
       'id_print_barcode',
     ];
     watched.forEach(function (id) {

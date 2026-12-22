@@ -77,7 +77,7 @@ def _full_paired_template():
     sheet = _size(936, 1368, "Stage3 Full 13 × 19 in")
     cut = _size(432, 648, "Stage3 Full 6 × 9 in")
     profile = CutterProfile.objects.create(
-        name="Stage3 Full 13x19 ThankYou",
+        name="Stage3 Full 13x19 Synthetic",
         duplo_code="003",
         sheet_size=sheet,
         cut_size=cut,
@@ -101,7 +101,7 @@ def _full_paired_template():
         name="Stage3 Full 13x19 Printer", paper_stock=stock
     )
     template = ImpositionTemplate.objects.create(
-        name="Stage3 Full 13x19 ThankYou",
+        name="Stage3 Full 13x19 Synthetic",
         cutter_profile=profile,
         printer_profile=profile_obj,
         paper_stock=stock,
@@ -206,7 +206,7 @@ def test_upload_impose_barcode_and_jm646_parity_for_templates_26_28(
     assert parsed.crease_units == layout.crease_units
 
     if code == "049":
-        # Template 26 reproduces the known 13×19 ThankYou sample geometry.
+        # Template 26 reproduces the known 13×19 sample geometry.
         assert parsed.longitudinal_cut_units == (95, 1619, 1682, 3206)
         assert parsed.transverse_cut_units == (95, 2381, 2444, 4730)
         assert parsed.crease_units == (1238, 3587)
