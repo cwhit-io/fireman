@@ -46,11 +46,6 @@ class RoutingPresetAdmin(ImportExportAdminMixin, admin.ModelAdmin):
         return {
             "name": obj.name,
             "printer_queue": obj.printer_queue,
-            "media_type": obj.media_type,
-            "media_size": obj.media_size,
-            "duplex": obj.duplex,
-            "color_mode": obj.color_mode,
-            "tray": obj.tray,
             "copies": obj.copies,
             "fiery_options": obj.fiery_options,
             "extra_lpr_options": obj.extra_lpr_options,
@@ -63,11 +58,6 @@ class RoutingPresetAdmin(ImportExportAdminMixin, admin.ModelAdmin):
             return ("error", "Skipped entry with missing name.")
         fields = {
             "printer_queue": d.get("printer_queue", "fiery"),
-            "media_type": d.get("media_type", ""),
-            "media_size": d.get("media_size", ""),
-            "duplex": d.get("duplex", RoutingPreset.DuplexMode.SIMPLEX),
-            "color_mode": d.get("color_mode", RoutingPreset.ColorMode.COLOR),
-            "tray": d.get("tray", ""),
             "copies": int(d.get("copies") or 1),
             "fiery_options": d.get("fiery_options") or {},
             "extra_lpr_options": d.get("extra_lpr_options", ""),

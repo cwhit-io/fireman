@@ -7,7 +7,7 @@ from ninja.files import UploadedFile
 
 router = Router(tags=["jobs"])
 
-# Exact model enums: RoutingPreset.DuplexMode / PrintJob.FitMode.
+# Per-job option values: duplex override and PrintJob.FitMode.
 DuplexMode = Literal["simplex", "duplex_long", "duplex_short"]
 FitMode = Literal["cover", "center"]
 

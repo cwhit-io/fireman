@@ -61,8 +61,14 @@ def test_exact_reconciliation(count):
         patch.object(reconcile, "get_printer_jobs") as ipp,
         patch.object(fiery_api, "get_pooled_fiery_client") as pool,
     ):
-        pool.return_value.get_job.return_value = {"id": "0", "jobStatus": "printed"}
-        pool.return_value.list_jobs.return_value = [{"id": "0", "jobStatus": "printed"}]
+        live_printed = {
+            "id": "0",
+            "status": "done printing",
+            "state": "completed",
+            "pqm queue": "printed",
+        }
+        pool.return_value.get_job.return_value = live_printed
+        pool.return_value.list_jobs.return_value = [live_printed]
         result = reconcile.reconcile_sent_jobs()
         assert result["printed"] == 1 and result["unmatched"] == count - 1
         ipp.assert_not_called()
@@ -92,14 +98,35 @@ def test_held_operations(settings, django_user_model):
         job.owner = user
         job.save()
         client = pool.return_value
-        client.get_job.return_value = {"id": "abc", "jobStatus": "printing"}
+        client.get_job.return_value = {
+            "id": "abc",
+            "status": "done printing",
+            "state": "completed",
+            "pqm queue": "printed",
+        }
         data = api.AttributesIn(attributes={"copies": 2})
         with pytest.raises(HttpError):
             api.edit_attributes(req, job.pk, data)
         client.update_job_attributes.assert_not_called()
-        client.get_job.return_value = {"id": "abc", "jobStatus": "held"}
+        # Old status vocabulary (hold/held) is not what live held jobs report.
+        client.get_job.return_value = {"id": "abc", "status": "held"}
+        with pytest.raises(HttpError):
+            api.edit_attributes(req, job.pk, data)
+        client.update_job_attributes.assert_not_called()
+        client.get_job.return_value = {
+            "id": "abc",
+            "status": "done ripping",
+            "state": "processed",
+            "pqm queue": "hold",
+        }
         api.edit_attributes(req, job.pk, data)
         client.update_job_attributes.assert_called_once_with("abc", {"copies": 2})
+        client.get_job.return_value = {
+            "id": "abc",
+            "status": "done spooling",
+            "state": "done spooling",
+            "pqm queue": "hold",
+        }
         api.delete_job(req, job.pk)
         client.delete_job.assert_called_once_with("abc")
         job.refresh_from_db()

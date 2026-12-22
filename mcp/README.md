@@ -133,7 +133,7 @@ Cursor **Add MCP** URL: **`https://ember.bhm.li/mcp`**. Cursor registers via OAu
 
 | Param | Values | Tools | Fireman field |
 |---|---|---|---|
-| `duplex` | `simplex`, `duplex_long`, `duplex_short` | upload, impose, send, upload_and_print | `RoutingPreset.DuplexMode`; sets `PrintJob.is_double_sided` for imposition and the per-send `duplex_override` (EFDuplex / `sides=`) |
+| `duplex` | `simplex`, `duplex_long`, `duplex_short` | upload, impose, send, upload_and_print | API duplex override values; sets `PrintJob.is_double_sided` for imposition and the per-send `duplex_override` (EFDuplex / `sides=`) |
 | `fit_mode` | `cover` (stretch to trim + bleed, default), `center` (actual size, centred in cut size) | upload, impose, upload_and_print | `PrintJob.FitMode` (applied at imposition; the send path always prints actual size, `fit-to-page=false` + `EFScaleToFit=OFF`) |
 
 Fireman (Django Ninja) silently ignores unknown query parameters, so the MCP

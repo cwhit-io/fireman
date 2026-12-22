@@ -9,15 +9,17 @@ Authentication: POST /login  → returns a session cookie.
 Job log:        GET  /jobs   → paginated list of completed jobs.
 
 Relevant fields returned per job:
-  id, title, userName, jobStatus, colorMode,
-  colorPages, bwPages, copies, mediaSize, mediaType,
-  isDuplex, jobSubmitTime, jobCompleteTime
+  id, title, username, status, state, pqm queue,
+  timestamp done printing, creation time,
+  num color pages, num bw pages, num copies,
+  total color pages printed, total bw pages printed,
+  media size, media type, EFDuplex, InputSlot, printed tray
 
 Reference: Fiery API Programmer Guide v5 (EFI).
 """
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from apps.routing.fiery_api import FieryApiError, get_pooled_fiery_client
@@ -27,42 +29,199 @@ from .models import CostRate, PrintLog
 logger = logging.getLogger(__name__)
 
 
-def _parse_fiery_dt(value: str | None) -> datetime | None:
-    """Parse ISO-8601 datetime string from Fiery, return UTC-aware datetime."""
-    if not value:
+def _parse_fiery_dt(value) -> datetime | None:
+    """Parse ISO-8601 or Fiery epoch timestamp into a UTC-aware datetime.
+
+    Fiery v5 job rows use Unix timestamps, often formatted as
+    ``"<seconds>:<microseconds>"`` (for example ``"1797882655:051336"``).
+    Legacy/accounting entries may use ISO-8601 strings, so both are accepted.
+    """
+    if value is None or value == "":
         return None
+    if isinstance(value, datetime):
+        dt = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+        return dt.astimezone(UTC)
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        try:
+            return datetime.fromtimestamp(float(value), tz=UTC)
+        except (ValueError, OverflowError, OSError):
+            return None
+
+    text = str(value).strip()
+    if not text:
+        return None
+
+    # Fiery v5 timestamp format: "<unix seconds>:<fractional seconds>".
+    if text.count(":") == 1 and "T" not in text and " " not in text:
+        seconds_text, _, fraction_text = text.partition(":")
+        if seconds_text.lstrip("-").isdigit() and fraction_text.isdigit():
+            try:
+                seconds = int(seconds_text)
+                micros = int(fraction_text.ljust(6, "0")[:6])
+                return datetime.fromtimestamp(seconds, tz=UTC) + timedelta(
+                    microseconds=micros
+                )
+            except (ValueError, OverflowError, OSError):
+                pass
+
+    # Plain Unix seconds (live `creation time` and similar fields).
     try:
-        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return datetime.fromtimestamp(float(text), tz=UTC)
+    except (ValueError, OverflowError, OSError):
+        pass
+
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=UTC)
-        return dt
-    except (ValueError, AttributeError):
+        return dt.astimezone(UTC)
+    except (ValueError, TypeError):
         return None
+
+
+def _first_value(entry: dict, *keys: str):
+    """Return the first non-empty value among *keys*."""
+    for key in keys:
+        value = entry.get(key)
+        if value is not None and str(value).strip() != "":
+            return value
+    return None
+
+
+def _as_int(value) -> int | None:
+    """Parse a Fiery counter value, treating None/empty as missing."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int | float):
+        return int(value)
+    text = str(value).strip()
+    if not text or text.lower() in {"none", "null"}:
+        return None
+    try:
+        return int(float(text))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _per_copy_from_total(total: int | None, copies: int) -> int | None:
+    """Derive a per-copy counter from a `total ... printed` value."""
+    if total is None:
+        return None
+    if copies <= 1:
+        return total
+    if total % copies == 0:
+        return total // copies
+    return round(total / copies)
+
+
+def _parse_duplex(value) -> bool:
+    """Read Fiery EFDuplex values such as TopTop, TopBottom, False."""
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    text = str(value).strip().lower()
+    if text in {
+        "",
+        "false",
+        "none",
+        "null",
+        "simplex",
+        "off",
+        "0",
+        "no",
+        "one-sided",
+        "onesided",
+    }:
+        return False
+    if text in {
+        "true",
+        "toptop",
+        "topbottom",
+        "duplex",
+        "on",
+        "1",
+        "yes",
+        "two-sided",
+    }:
+        return True
+    return False
 
 
 def _color_mode(raw: str) -> str:
     raw = (raw or "").lower()
-    if raw in ("color", "colour"):
+    if raw in ("color", "colour", "cmyk", "rgb"):
         return PrintLog.ColorMode.COLOR
-    if raw in ("grayscale", "bw", "black and white", "black&white", "monochrome"):
+    if raw in (
+        "grayscale",
+        "gray",
+        "bw",
+        "black and white",
+        "black&white",
+        "monochrome",
+    ):
         return PrintLog.ColorMode.BW
     return PrintLog.ColorMode.MIXED
+
+
+def _entry_timestamp(entry: dict) -> datetime | None:
+    value = _first_value(
+        entry,
+        "timestamp done printing",
+        "timestamp joblog",
+        "creation time",
+        "jobCompleteTime",
+        "jobSubmitTime",
+    )
+    return _parse_fiery_dt(value)
 
 
 def _build_print_log(entry: dict, rate: CostRate | None) -> tuple[PrintLog | None, str]:
     """Build an unsaved PrintLog from a raw Fiery job dict, or return (None, reason)."""
     fiery_id = str(entry.get("id") or "")
-    printed_at = _parse_fiery_dt(
-        entry.get("jobCompleteTime") or entry.get("jobSubmitTime")
-    )
+    printed_at = _entry_timestamp(entry)
     if printed_at is None:
         return (None, f"No timestamp for job {fiery_id!r}")
 
-    username = (entry.get("userName") or "unknown").strip() or "unknown"
-    color_pages = int(entry.get("colorPages") or 0)
-    bw_pages = int(entry.get("bwPages") or 0)
-    copies = max(int(entry.get("copies") or 1), 1)
-    color_mode = _color_mode(entry.get("colorMode") or "")
+    username = (
+        str(_first_value(entry, "username", "userName") or "unknown").strip()
+        or "unknown"
+    )
+    copies = max(
+        _as_int(_first_value(entry, "num copies", "copies printed", "copies")) or 1,
+        1,
+    )
+    color_pages = _as_int(_first_value(entry, "num color pages", "colorPages"))
+    bw_pages = _as_int(_first_value(entry, "num bw pages", "bwPages"))
+    if color_pages is None:
+        color_pages = _per_copy_from_total(
+            _as_int(_first_value(entry, "total color pages printed")), copies
+        )
+    if bw_pages is None:
+        bw_pages = _per_copy_from_total(
+            _as_int(_first_value(entry, "total bw pages printed")), copies
+        )
+    color_pages = max(color_pages or 0, 0)
+    bw_pages = max(bw_pages or 0, 0)
+
+    if color_pages and bw_pages:
+        color_mode = PrintLog.ColorMode.MIXED
+    elif color_pages:
+        color_mode = PrintLog.ColorMode.COLOR
+    elif bw_pages:
+        color_mode = PrintLog.ColorMode.BW
+    else:
+        color_mode = _color_mode(
+            str(_first_value(entry, "colorMode", "EFColorMode") or "")
+        )
+
+    duplex_value = _first_value(entry, "EFDuplex", "duplex printed")
+    if duplex_value is None:
+        duplex = bool(entry.get("isDuplex") or False)
+    else:
+        duplex = _parse_duplex(duplex_value)
 
     log = PrintLog(
         fiery_job_id=fiery_id,
@@ -73,9 +232,11 @@ def _build_print_log(entry: dict, rate: CostRate | None) -> tuple[PrintLog | Non
         bw_pages=bw_pages,
         copies=copies,
         color_mode=color_mode,
-        media_size=(entry.get("mediaSize") or "")[:100],
-        media_type=(entry.get("mediaType") or "")[:100],
-        duplex=bool(entry.get("isDuplex") or False),
+        media_size=str(_first_value(entry, "media size", "mediaSize") or "")[:100],
+        media_type=str(_first_value(entry, "media type", "mediaType") or "")[:100],
+        input_slot=str(_first_value(entry, "InputSlot", "input slot") or "")[:100],
+        printed_tray=str(_first_value(entry, "printed tray") or "")[:100],
+        duplex=duplex,
         raw_data=entry,
     )
 
@@ -117,13 +278,21 @@ def sync_fiery_logs(limit: int = 500) -> dict:
     summary = {"created": 0, "skipped": 0, "errors": 0}
 
     try:
-        jobs = get_pooled_fiery_client().list_jobs(
-            params={"jobstatus": "printed", "limit": limit}
-        )
+        jobs = get_pooled_fiery_client().list_jobs(params={"status": "done printing"})
         if not isinstance(jobs, list):
             return {"error": "Unexpected Fiery jobs response"}
     except FieryApiError:
         return {"error": "Could not fetch Fiery jobs"}
+
+    if limit and len(jobs) > limit:
+        oldest = datetime.min.replace(tzinfo=UTC)
+
+        def _sort_key(entry):
+            if not isinstance(entry, dict):
+                return oldest
+            return _entry_timestamp(entry) or oldest
+
+        jobs = sorted(jobs, key=_sort_key, reverse=True)[:limit]
 
     candidate_ids = {
         str(entry.get("id") or "")

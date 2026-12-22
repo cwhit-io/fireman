@@ -285,3 +285,145 @@ def test_language_tagged_names_are_decoded():
     [job] = parse_get_jobs_response(_response(group))
     assert job.name == "my flyer.pdf"
     assert job.user == "bob"
+
+
+# ── exact-ID reconciliation against live Fiery v5 job payloads ───────────────
+
+
+def _live_fiery_job(**overrides):
+    row = {
+        "id": "A00244361.6B297B89.1287",
+        "title": "tgp5_v10_yk_leader_guide.pdf",
+        "status": "done printing",
+        "state": "completed",
+        "pqm queue": "printed",
+        "username": "aakers",
+        "timestamp done printing": "1797882655:051336",
+        "creation time": "1797880713",
+        "num color pages": "139",
+        "num bw pages": "0",
+        "total color pages printed": "556",
+        "total bw pages printed": "0",
+        "media size": "Letter",
+        "media type": "Any",
+        "EFDuplex": "TopTop",
+        "InputSlot": "Tray1",
+        "printed tray": "None",
+        "num pages": "140",
+        "num copies": "4",
+    }
+    row.update(overrides)
+    return row
+
+
+@pytest.mark.django_db
+def test_api_done_printing_marks_job_printed():
+    job = _sent_job("13x19 Cover_flyer", fiery_job_id="A00244361.6B297B89.1287")
+    from apps.routing import fiery_api
+
+    with mock.patch.object(fiery_api, "get_pooled_fiery_client") as factory:
+        factory.return_value.get_job.return_value = _live_fiery_job()
+        with _printer([]) as get_printer:
+            summary = reconcile.reconcile_sent_jobs()
+    job.refresh_from_db()
+    assert summary["printed"] == 1
+    assert summary["failed"] == 0
+    assert job.status == PrintJob.Status.PRINTED
+    assert job.printer_state == "done printing"
+    assert job.printed_at is not None
+    get_printer.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "live_status,live_state,expected_state",
+    [
+        ("done spooling", "done spooling", "done spooling"),
+        ("done ripping", "processed", "done ripping"),
+    ],
+)
+def test_api_held_jobs_stay_sent(live_status, live_state, expected_state):
+    job = _sent_job("13x19 Cover_flyer", fiery_job_id="A00244361.6B297B89.1287")
+    from apps.routing import fiery_api
+
+    with mock.patch.object(fiery_api, "get_pooled_fiery_client") as factory:
+        factory.return_value.get_job.return_value = _live_fiery_job(
+            status=live_status,
+            state=live_state,
+            **{"pqm queue": "hold"},
+        )
+        summary = reconcile.reconcile_sent_jobs()
+    job.refresh_from_db()
+    assert summary["printed"] == 0
+    assert summary["failed"] == 0
+    assert job.status == PrintJob.Status.SENT
+    assert job.printer_state == expected_state
+
+
+@pytest.mark.django_db
+def test_api_freeform_master_closes_job():
+    job = _sent_job("13x19 Cover_flyer", fiery_job_id="A00244361.6B297B89.1287")
+    from apps.routing import fiery_api
+
+    with mock.patch.object(fiery_api, "get_pooled_fiery_client") as factory:
+        factory.return_value.get_job.return_value = _live_fiery_job(
+            status="freeform master",
+            state="master",
+            **{"pqm queue": "freeform master"},
+        )
+        summary = reconcile.reconcile_sent_jobs()
+    job.refresh_from_db()
+    assert summary["printed"] == 1
+    assert job.status == PrintJob.Status.PRINTED
+    assert job.printer_state == "freeform master"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("live_state", ["canceled", "errored"])
+def test_api_canceled_or_errored_done_printing_marks_error(live_state):
+    job = _sent_job("13x19 Cover_flyer", fiery_job_id="A00244361.6B297B89.1287")
+    from apps.routing import fiery_api
+
+    with mock.patch.object(fiery_api, "get_pooled_fiery_client") as factory:
+        factory.return_value.get_job.return_value = _live_fiery_job(state=live_state)
+        summary = reconcile.reconcile_sent_jobs()
+    job.refresh_from_db()
+    assert summary["failed"] == 1
+    assert job.status == PrintJob.Status.ERROR
+    assert job.printer_state == live_state
+    assert live_state in job.error_message
+    assert job.printed_at is None
+
+
+@pytest.mark.django_db
+def test_api_missing_job_404_counted_explicitly():
+    job = _sent_job("13x19 Cover_flyer", fiery_job_id="A00244361.6B297B89.1287")
+    from apps.routing import fiery_api
+
+    with mock.patch.object(fiery_api, "get_pooled_fiery_client") as factory:
+        factory.return_value.get_job.side_effect = fiery_api.FieryApiError(
+            "Fiery API GET /live/api/v5/jobs/... failed (HTTP 404)", status_code=404
+        )
+        summary = reconcile.reconcile_sent_jobs()
+    job.refresh_from_db()
+    assert summary["not_found"] == 1
+    assert summary["unmatched"] == 1
+    assert job.status == PrintJob.Status.SENT
+    assert job.printer_state == ""
+
+
+@pytest.mark.django_db
+def test_api_unmatched_id_is_counted_without_closing_job():
+    job = _sent_job("13x19 Cover_flyer", fiery_job_id="A00244361.6B297B89.1287")
+    from apps.routing import fiery_api
+
+    with mock.patch.object(fiery_api, "get_pooled_fiery_client") as factory:
+        factory.return_value.get_job.return_value = _live_fiery_job(
+            id="A00244361.6B297B89.9999"
+        )
+        summary = reconcile.reconcile_sent_jobs()
+    job.refresh_from_db()
+    assert summary["unmatched"] == 1
+    assert summary["not_found"] == 0
+    assert summary["printed"] == 0
+    assert job.status == PrintJob.Status.SENT

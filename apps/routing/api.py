@@ -2,15 +2,28 @@ from typing import Literal
 from uuid import UUID
 
 from django.shortcuts import get_object_or_404
-from ninja import Router, Schema
+from ninja import Field, Router, Schema
 from ninja.errors import HttpError
 
 from .fiery_api import FieryApiError, FieryValidationError, get_pooled_fiery_client
 
 router = Router(tags=["routing"])
 
-# Exact model enum: RoutingPreset.DuplexMode.
+# Per-send duplex overrides accepted by send_job.
 DuplexMode = Literal["simplex", "duplex_long", "duplex_short"]
+
+_HELD_JOB_STATUSES = frozenset({"done spooling", "done ripping"})
+
+_PRINTER_QUEUE_DESCRIPTION = (
+    "CUPS/LPD queue name or IPP URI. Used only by the CUPS transport; the "
+    "Fiery API transport always submits to the Hold queue and ignores this value."
+)
+
+_FIERY_OPTIONS_DESCRIPTION = (
+    "Fiery PPD options as key=value strings (for example "
+    "{'EFMediaType': 'Plain', 'InputSlot': 'Tray1'}). See "
+    "GET /api/routing/presets/options for available keys and values."
+)
 
 
 class RoutingPresetOut(Schema):
@@ -18,10 +31,10 @@ class RoutingPresetOut(Schema):
 
     id: int
     name: str
-    printer_queue: str
-    duplex: str
-    color_mode: str
+    printer_queue: str = Field(description=_PRINTER_QUEUE_DESCRIPTION)
     copies: int
+    fiery_options: dict[str, str] = Field(description=_FIERY_OPTIONS_DESCRIPTION)
+    extra_lpr_options: str
     active: bool
 
     class Config:
@@ -32,29 +45,97 @@ class RoutingPresetIn(Schema):
     """Fields required to create a routing preset."""
 
     name: str
-    printer_queue: str = "fiery"
-    media_type: str = ""
-    media_size: str = ""
-    duplex: str = "simplex"
-    color_mode: str = "color"
-    tray: str = ""
-    copies: int = 1
+    printer_queue: str = Field(default="fiery", description=_PRINTER_QUEUE_DESCRIPTION)
+    copies: int = Field(default=1, ge=1)
+    fiery_options: dict[str, str] = Field(
+        default_factory=dict, description=_FIERY_OPTIONS_DESCRIPTION
+    )
     extra_lpr_options: str = ""
+    active: bool = True
+
+
+class FieryOptionChoiceOut(Schema):
+    value: str
+    label: str
+
+
+class FieryOptionOut(Schema):
+    key: str
+    label: str
+    choices: list[FieryOptionChoiceOut]
+
+
+class FieryOptionSectionOut(Schema):
+    title: str
+    options: list[FieryOptionOut]
+
+
+class RoutingPresetOptionsOut(Schema):
+    """Option metadata for building RoutingPreset.fiery_options."""
+
+    sections: list[FieryOptionSectionOut]
+    notes: list[str]
 
 
 @router.get(
     "/presets", response=list[RoutingPresetOut], summary="List active routing presets"
 )
 def list_presets(request):
-    """Return all active routing presets."""
+    """Return all active routing presets.
+
+    ``printer_queue`` is the CUPS queue; the Fiery API transport always
+    submits to Hold.
+    """
     from apps.routing.models import RoutingPreset
 
     return list(RoutingPreset.objects.filter(active=True))
 
 
+@router.get(
+    "/presets/options",
+    response=RoutingPresetOptionsOut,
+    summary="List Fiery option metadata for routing presets",
+)
+def preset_options(request):
+    """Return option keys, labels, and choices used in ``fiery_options``.
+
+    The Fiery API transport always submits to the Hold queue; ``printer_queue``
+    applies only to the CUPS transport.
+    """
+    from .fiery_options import FIERY_OPTION_SECTIONS
+
+    return {
+        "sections": [
+            {
+                "title": section_title,
+                "options": [
+                    {
+                        "key": key,
+                        "label": label,
+                        "choices": [
+                            {"value": value, "label": choice_label}
+                            for value, choice_label in choices
+                        ],
+                    }
+                    for key, label, choices in options
+                ],
+            }
+            for section_title, options in FIERY_OPTION_SECTIONS
+        ],
+        "notes": [
+            "fiery_options values are sent as Fiery PPD/API attributes; omit a key to use the printer default.",
+            "printer_queue is used only by the CUPS transport. The Fiery API transport always submits to Hold and ignores printer_queue.",
+        ],
+    }
+
+
 @router.post("/presets", response=RoutingPresetOut, summary="Create a routing preset")
 def create_preset(request, data: RoutingPresetIn):
-    """Create and persist a new routing preset."""
+    """Create and persist a new routing preset.
+
+    Use ``fiery_options`` for printer settings. ``printer_queue`` is stored for
+    the CUPS transport; the Fiery API transport always submits to Hold.
+    """
     from apps.routing.models import RoutingPreset
 
     return RoutingPreset.objects.create(**data.dict())
@@ -131,13 +212,16 @@ def _held_job(request, job_id):
         raise HttpError(409, "An existing Fiery job is required")
     client = get_pooled_fiery_client()
     item = client.get_job(job.fiery_job_id)
-    state = str(
-        item.get("jobStatus") or item.get("status") or item.get("state") or ""
-    ).lower()
+    status = (
+        str(item.get("status") or item.get("jobStatus") or item.get("state") or "")
+        .strip()
+        .lower()
+    )
+    queue = str(item.get("pqm queue") or item.get("queue") or "").strip().lower()
     if (
         str(item.get("id")) != job.fiery_job_id
-        or state not in {"hold", "held"}
-        or str(item.get("queue", "hold")).lower() != "hold"
+        or queue != "hold"
+        or status not in _HELD_JOB_STATUSES
     ):
         raise HttpError(409, "Exact held job required")
     return job, client
