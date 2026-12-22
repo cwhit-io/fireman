@@ -144,28 +144,24 @@
   </div>
   {% endif %}
 
-  {# ── Disk usage donut ────────────────────────────────────────────────────── #}
+  {# ── Storage usage (same meter style as toner) ─────────────────────────── #}
   {% if disk_total %}
-  <div class="shrink-0 px-3 py-2.5 border-t border-base-300/60">
-    <div class="flex items-center gap-3">
-      {# Donut — stroke-current inherits color from Tailwind text-* classes #}
-      <div class="shrink-0" style="transform:rotate(-90deg)">
-        <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
-          <circle cx="18" cy="18" r="15.9155" fill="none"
-                  class="text-base-content/15 stroke-current" stroke-width="3.8"
-                  pathLength="100"/>
-          <circle cx="18" cy="18" r="15.9155" fill="none"
-                  class="text-primary stroke-current"
-                  stroke-width="3.8"
-                  pathLength="100"
-                  stroke-dasharray="{{ disk_pct }} 100"
-                  stroke-linecap="round"/>
-        </svg>
+  <div class="shrink-0 px-3 py-2.5 border-t border-base-300/60" aria-label="Storage usage">
+    <div class="flex items-center gap-2"
+         title="Disk storage: {{ disk_used_human }} of {{ disk_total_human }} used ({{ disk_pct|floatformat:0 }}%)">
+      <svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3 shrink-0 text-base-content/60" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M21.75 17.25v-.228a4.5 4.5 0 00-.12-1.03l-2.268-9.64a3.375 3.375 0 00-3.285-2.602H7.923a3.375 3.375 0 00-3.285 2.602l-2.268 9.64a4.5 4.5 0 00-.12 1.03v.228m19.5 0a3 3 0 01-3 3H5.25a3 3 0 01-3-3m19.5 0a3 3 0 00-3-3H5.25a3 3 0 00-3 3m16.5 0h.008v.008h-.008v-.008zm-3 0h.008v.008h-.008v-.008z"/>
+      </svg>
+      <div class="h-1 flex-1 overflow-hidden rounded-full bg-base-300/50"
+           role="meter"
+           aria-label="Disk storage used"
+           aria-valuemin="0"
+           aria-valuemax="100"
+           aria-valuenow="{{ disk_pct|floatformat:0 }}"
+           aria-valuetext="{{ disk_pct|floatformat:0 }} percent, {{ disk_used_human }} of {{ disk_total_human }} used">
+        <div class="h-full rounded-full" style="width: {{ disk_pct }}%; background-color: var(--color-primary);"></div>
       </div>
-      <div class="min-w-0 flex-1">
-        <p class="text-xs font-medium text-base-content leading-tight truncate">{{ disk_used_human }} used</p>
-        <p class="text-xs text-base-content/50 leading-tight truncate">of {{ disk_total_human }}</p>
-      </div>
+      <span class="w-8 shrink-0 text-right text-[11px] tabular-nums text-base-content/50">{{ disk_pct|floatformat:0 }}%</span>
     </div>
   </div>
   {% endif %}
