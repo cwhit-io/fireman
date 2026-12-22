@@ -396,6 +396,9 @@ def test_resolver_rejects_grid_overflow_from_cutter_profile():
 
 def test_resolver_validates_live_fiery_v4_property_constraints():
     stock = PaperStock.objects.get(key="13x19-60-omnilux")
+    # Exercise the raw print preset options as the media-attribute source;
+    # a catalog-linked stock's fiery_media_type overrides them in send.
+    stock.fiery_media_type = ""
     stock.fiery_options = {"EFMediaType": "Plain", "EFPrintSize": "13x19"}
     stock.save()
     profile = _make_profile(name="Property Validation Profile", duplo="003")

@@ -17,20 +17,24 @@ pytestmark = pytest.mark.django_db
 
 
 MAPPED_KEYS = {
+    "11x17-60-omnilux",
     "12x18-80-blazer-text",
+    "12x18-80-blazer-cover",
     "13x19-100-blazer-text",
     "13x19-130-finch-cover",
+    "13x19-60-omnilux",
     "13x19-80-blazer-text",
+    "8.5x11-60-omnilux",
     "env-9-24-wove",
     "env-a9-24-wove",
 }
 
 
-def test_migration_backfills_30_stocks_with_stable_keys_and_pricing():
+def test_migration_backfills_stocks_with_stable_keys_and_pricing():
     rows = {row.key: row for row in PaperStock.objects.all()}
     rate_sheet = load_rate_sheet()
     assert set(rows) == {item["key"] for item in rate_sheet}
-    assert len(rows) == 30
+    assert len(rows) == 18
 
     for item in rate_sheet:
         row = rows[item["key"]]
@@ -65,6 +69,7 @@ def test_migration_backfills_30_stocks_with_stable_keys_and_pricing():
     assert rows["env-10-window"].price_per_m is None
     assert rows["13x19-60-omnilux"].sheet_width == Decimal("936.000")
     assert rows["13x19-60-omnilux"].sheet_height == Decimal("1368.000")
+    assert rows["13x19-60-omnilux"].fiery_pcmid == "1017"
     assert rows["13x19-80-blazer-text"].fiery_pcmid == "123691"
     assert rows["13x19-80-blazer-text"].sheet_width == Decimal("936.000")
     assert rows["13x19-80-blazer-text"].fiery_weight_gsm == Decimal("118.00")

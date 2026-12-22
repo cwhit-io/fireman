@@ -237,7 +237,7 @@ def test_shadow_matching_reports_matches_ambiguity_and_possible_candidates():
     catalog = _sample_catalog()
     report = build_match_report(list(PaperStock.objects.order_by("key")), catalog)
     summary = report["summary"]
-    assert summary["paper_stocks"] == 30
+    assert summary["paper_stocks"] == 18
     assert summary["catalog_entries"] == len(catalog)
     assert summary["matched_pairs"] == 6
 
@@ -281,13 +281,11 @@ def test_shadow_matching_reports_matches_ambiguity_and_possible_candidates():
         for candidate in omnilux["possible_candidates"]
         for reason in candidate["reasons"]
     )
-    # Colored stocks never match white catalog entries.
-    eagle = unmatched["8.5x11-20-eagle-canary"]
-    assert any(
-        "color canary vs white" in reason
-        for candidate in eagle["possible_candidates"]
-        for reason in candidate["reasons"]
-    )
+    # Unused Boise/Eagle/Astrobrights rows were retired from the catalog.
+    assert "8.5x11-20-boise" not in unmatched
+    assert "8.5x11-20-eagle-canary" not in unmatched
+    assert "8.5x11-astro-martian-green" not in unmatched
+    assert "8.5x11-astro-solar-yellow" not in unmatched
 
     unmatched_catalog = {
         item["catalog_id"]: item for item in report["unmatched_catalog"]
