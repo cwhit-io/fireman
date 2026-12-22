@@ -8,6 +8,7 @@ from apps.impose.preview import build_preview_payload
 
 from .duplo import merged_profile_duplo_settings
 from .duplo_geometry import validate_duplo_profile
+from .forms import GEOMETRY_FIELDS
 
 
 def _resolve_size(raw):
@@ -49,7 +50,7 @@ def _text(value):
     return f"{value:g}"
 
 
-def build_cutter_preview_payload(values) -> dict:
+def build_cutter_preview_payload(values, *, geometry_changed=False) -> dict:
     """Return ``{"svg", "metrics", "warnings"}`` for CutterProfile form state."""
     sheet = _resolve_size(values.get("sheet_size"))
     cut = _resolve_size(values.get("cut_size"))
@@ -119,7 +120,11 @@ def build_cutter_preview_payload(values) -> dict:
                 payload["warnings"].append(message)
             payload["metrics"]["fits"] = False
     payload["duplo"] = build_duplo_preview_payload(
-        values, sheet=sheet, cut=cut, print_barcode=print_barcode
+        values,
+        sheet=sheet,
+        cut=cut,
+        print_barcode=print_barcode,
+        geometry_changed=geometry_changed,
     )
     return payload
 
@@ -152,6 +157,7 @@ def build_duplo_preview_payload(
     sheet=None,
     cut=None,
     print_barcode=None,
+    geometry_changed=False,
 ) -> dict:
     """Return the derived Duplo layout + consistency checks for form values."""
     from .models import CutterProfile
@@ -184,6 +190,16 @@ def build_duplo_preview_payload(
                 line_errors.append("duplo_settings: must be a JSON object.")
     elif duplo_settings_raw not in (None, ""):
         line_errors.append("duplo_settings: must be a JSON object.")
+
+    if geometry_changed and duplo_settings:
+        # Mirror CutterProfileAdmin.save_model: when geometry fields change,
+        # imported exact line arrays are dropped so the codec re-derives them
+        # from the edited geometry while preserving marks/modules/machine.
+        duplo_settings = {
+            key: value
+            for key, value in duplo_settings.items()
+            if key not in {"slitters", "cuts", "creases"}
+        }
 
     if print_barcode is None:
         raw_print = values.get("print_barcode")
@@ -270,5 +286,6 @@ def preview_payload_from_cutter_form(form) -> dict:
     if form.is_bound:
         values = form.data.copy()
         values["print_barcode"] = "1" if form.data.get("print_barcode") else "0"
-        return build_cutter_preview_payload(values)
+        geometry_changed = any(field in form.changed_data for field in GEOMETRY_FIELDS)
+        return build_cutter_preview_payload(values, geometry_changed=geometry_changed)
     return build_cutter_preview_payload(form.initial)

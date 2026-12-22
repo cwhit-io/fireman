@@ -2196,7 +2196,7 @@ def duplo_job_to_profile_fields(job: DuploJob) -> dict[str, Any]:
     return fields
 
 
-def _get_or_create_size(width_pt: float, height_pt: float):
+def _get_or_create_size(width_pt: float, height_pt: float, *, size_type: str = "both"):
     from apps.impose.models import Size
 
     width = Decimal(f"{round(float(width_pt), 3):.3f}")
@@ -2210,6 +2210,8 @@ def _get_or_create_size(width_pt: float, height_pt: float):
         name=f"{w_in:g} × {h_in:g} in",
         width=width,
         height=height,
+        size_type=size_type,
+        is_published=False,
     )
 
 
@@ -2246,8 +2248,12 @@ def apply_duplo_job_to_profile(
     if job.task_number == 0:
         raise DuploGeometryError("Cannot apply an empty Duplo record.")
     fields = duplo_job_to_profile_fields(job)
-    sheet = _get_or_create_size(fields["sheet_width_pt"], fields["sheet_height_pt"])
-    cut = _get_or_create_size(fields["cut_width_pt"], fields["cut_height_pt"])
+    sheet = _get_or_create_size(
+        fields["sheet_width_pt"], fields["sheet_height_pt"], size_type="sheet"
+    )
+    cut = _get_or_create_size(
+        fields["cut_width_pt"], fields["cut_height_pt"], size_type="cut"
+    )
 
     is_new = profile is None
     if is_new:

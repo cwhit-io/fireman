@@ -1,3 +1,4 @@
+import json
 from decimal import Decimal
 
 import pytest
@@ -382,3 +383,116 @@ def test_template_admin_pairs_profiles_and_duplicate_copies_pairing(
     assert copy.cutter_profile_id == cutter_profile.pk
     assert copy.printer_profile_id == printer_profile.pk
     assert copy.paper_stock_id == stock.pk
+
+
+def test_cutter_profile_admin_validates_template_sheet_and_strips_stale_arrays(
+    client, django_user_model
+):
+    _login(client, django_user_model, "pairing-guard-admin")
+    sheet, cut = _geometry()
+    stock = PaperStock.objects.get(key="13x19-130-finch-cover")
+    printer = PrinterProfile.objects.create(
+        name="Pairing Guard Printer", paper_stock=stock
+    )
+    template = ImpositionTemplate.objects.create(
+        name="Pairing Guard Template",
+        printer_profile=printer,
+        paper_stock=stock,
+    )
+    other_sheet, _ = Size.objects.get_or_create(
+        width=Decimal("864.000"),
+        height=Decimal("1296.000"),
+        defaults={"name": "Guard 12 × 18 in"},
+    )
+    add_url = reverse("admin:cutter_cutterprofile_add")
+
+    # Quick-pairing a 12x18 profile into a 13x19 template is rejected.
+    response = client.post(
+        add_url,
+        _profile_post(
+            name="Mismatched Guard Profile",
+            sheet_size=str(other_sheet.pk),
+            cut_size=str(cut.pk),
+            columns="2",
+            rows="4",
+            pair_template=str(template.pk),
+        ),
+    )
+    assert response.status_code == 200
+    assert "does not match cutter profile sheet size" in response.content.decode()
+    assert not CutterProfile.objects.filter(name="Mismatched Guard Profile").exists()
+    template.refresh_from_db()
+    assert template.cutter_profile_id is None
+
+    # A matching sheet pairs successfully.
+    response = client.post(
+        add_url,
+        _profile_post(
+            name="Matching Guard Profile",
+            sheet_size=str(sheet.pk),
+            cut_size=str(cut.pk),
+            pair_template=str(template.pk),
+        ),
+    )
+    assert response.status_code == 302
+    profile = CutterProfile.objects.get(name="Matching Guard Profile")
+    template.refresh_from_db()
+    assert template.cutter_profile_id == profile.pk
+
+    # Resizing that profile to 12x18 would invalidate the template pairing.
+    response = client.post(
+        reverse("admin:cutter_cutterprofile_change", args=[profile.pk]),
+        _profile_post(
+            name=profile.name,
+            sheet_size=str(other_sheet.pk),
+            cut_size=str(cut.pk),
+            columns="2",
+            rows="4",
+            pair_template="",
+        ),
+    )
+    assert response.status_code == 200
+    assert "does not match cutter profile sheet size" in response.content.decode()
+    profile.refresh_from_db()
+    assert profile.sheet_size_id == sheet.pk
+
+    # Duplicating an imported profile and editing geometry drops stale exact
+    # line arrays so the codec re-derives them from the new geometry.
+    source = CutterProfile.objects.create(
+        name="Imported Duplicate Source",
+        duplo_code="003",
+        sheet_size=sheet,
+        cut_size=cut,
+        bleed=Decimal("9.000"),
+        columns=3,
+        rows=8,
+        barcode_x=Decimal("18.000"),
+        barcode_y=Decimal("18.000"),
+        duplo_settings={
+            "job_name": "BINARY_NAME",
+            "side_mark_units": 30,
+            "slitters": [95, 1619],
+            "cuts": [10, 20],
+            "creases": [5],
+        },
+    )
+    response = client.post(
+        add_url + f"?duplicate={source.pk}",
+        _profile_post(
+            name="Imported Duplicate Edited",
+            duplo_code="003",
+            sheet_size=str(sheet.pk),
+            cut_size=str(cut.pk),
+            columns="2",
+            rows="4",
+            duplo_settings=json.dumps(source.duplo_settings),
+            pair_template="",
+        ),
+    )
+    assert response.status_code == 302
+    duplicate = CutterProfile.objects.get(name="Imported Duplicate Edited")
+    assert "slitters" not in duplicate.duplo_settings
+    assert "cuts" not in duplicate.duplo_settings
+    assert "creases" not in duplicate.duplo_settings
+    assert duplicate.duplo_settings["job_name"] == "BINARY_NAME"
+    assert duplicate.duplo_settings["side_mark_units"] == 30
