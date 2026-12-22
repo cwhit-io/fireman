@@ -33,7 +33,11 @@ from .duplo import (
 )
 from .duplo_geometry import DuploGeometryError
 from .models import CutterProfile
-from .preview import build_cutter_preview_payload
+from .preview import (
+    build_cutter_preview_payload,
+    geometry_values_changed,
+    profile_preview_values,
+)
 
 
 @admin.action(description="Import a .Jm646/.Am646 job file")
@@ -258,6 +262,11 @@ class CutterProfileAdmin(admin.ModelAdmin):
                 name="cutter_cutterprofile_layout_preview",
             ),
             path(
+                "<int:pk>/layout-preview/",
+                self.admin_site.admin_view(self.layout_preview_view),
+                name="cutter_cutterprofile_layout_preview_profile",
+            ),
+            path(
                 "import-jm646/",
                 self.admin_site.admin_view(self.import_jm646_view),
                 name="cutter_cutterprofile_import_jm646",
@@ -275,22 +284,51 @@ class CutterProfileAdmin(admin.ModelAdmin):
         ]
         return custom + super().get_urls()
 
-    def layout_preview_view(self, request):
+    def _preview_profile(self, values, pk=None):
+        if pk is not None:
+            return get_object_or_404(CutterProfile, pk=pk)
+        raw = None
+        for key in (
+            "profile_id",
+            "profile",
+            "cutter_profile",
+            "cutter_profile_id",
+        ):
+            if values.get(key):
+                raw = values.get(key)
+                break
+        if raw is None:
+            return None
+        try:
+            profile_pk = int(str(raw).strip())
+        except (TypeError, ValueError):
+            return None
+        return CutterProfile.objects.filter(pk=profile_pk).first()
+
+    def layout_preview_view(self, request, pk=None):
         if not self.has_view_permission(request):
             raise PermissionDenied
         values = request.POST.copy() if request.method == "POST" else request.GET.copy()
+        profile = self._preview_profile(values, pk)
         if request.method == "POST":
-            values["print_barcode"] = "1" if request.POST.get("print_barcode") else "0"
-        elif "print_barcode" not in values:
+            if "print_barcode" in request.POST:
+                values["print_barcode"] = (
+                    "1" if request.POST.get("print_barcode") else "0"
+                )
+            elif profile is None:
+                values["print_barcode"] = "0"
+        elif "print_barcode" not in values and profile is None:
             values["print_barcode"] = "1"
         geometry_changed = str(values.get("geometry_changed", "")).strip().lower() in {
             "1",
             "true",
             "on",
             "yes",
-        }
+        } or geometry_values_changed(profile, values)
         return JsonResponse(
-            build_cutter_preview_payload(values, geometry_changed=geometry_changed)
+            build_cutter_preview_payload(
+                values, geometry_changed=geometry_changed, profile=profile
+            )
         )
 
     def export_jm646_view(self, request, pk):
@@ -408,32 +446,7 @@ class CutterProfileAdmin(admin.ModelAdmin):
 
     def _preview_values_from_profile(self, profile):
         """Form-style values dict so the preview builders read the instance."""
-        return {
-            "name": profile.name,
-            "duplo_code": profile.duplo_code or "",
-            "sheet_width": points_to_inches_text(profile.sheet_width),
-            "sheet_height": points_to_inches_text(profile.sheet_height),
-            "cut_width": points_to_inches_text(profile.cut_width),
-            "cut_height": points_to_inches_text(profile.cut_height),
-            "bleed": points_to_inches_text(profile.bleed),
-            "margin_top": points_to_inches_text(profile.margin_top),
-            "margin_right": points_to_inches_text(profile.margin_right),
-            "margin_bottom": points_to_inches_text(profile.margin_bottom),
-            "margin_left": points_to_inches_text(profile.margin_left),
-            "gutter_horizontal": points_to_inches_text(profile.gutter_horizontal),
-            "gutter_vertical": points_to_inches_text(profile.gutter_vertical),
-            "columns": profile.columns,
-            "rows": profile.rows,
-            "print_barcode": "1" if profile.print_barcode else "0",
-            "barcode_x": points_to_inches_text(profile.barcode_x),
-            "barcode_y": points_to_inches_text(profile.barcode_y),
-            "barcode_width": points_to_inches_text(profile.barcode_width),
-            "barcode_height": points_to_inches_text(profile.barcode_height),
-            "crease_lines": profile.crease_lines,
-            "slit_lines": profile.slit_lines,
-            "perforation_lines": profile.perforation_lines,
-            "duplo_settings": profile.duplo_settings,
-        }
+        return profile_preview_values(profile)
 
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
         extra_context = extra_context or {}
@@ -453,4 +466,5 @@ class CutterProfileAdmin(admin.ModelAdmin):
                 context["preview_metrics"] = payload["metrics"]
                 context["preview_warnings"] = payload["warnings"]
                 context["preview_duplo"] = payload.get("duplo")
+                context["preview_line_source"] = payload.get("line_source")
         return response

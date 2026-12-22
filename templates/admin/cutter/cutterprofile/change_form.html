@@ -29,9 +29,10 @@
         method="post"
         id="cutterprofile_form">
     {% csrf_token %}
-    {% for hidden in adminform.form.hidden_fields %}{{ hidden }}{% endfor %}
+        {% for hidden in adminform.form.hidden_fields %}{{ hidden }}{% endfor %}
     {% if is_popup %}<input type="hidden" name="{{ is_popup_var }}" value="1">{% endif %}
     {% if to_field %}<input type="hidden" name="{{ to_field_var }}" value="{{ to_field }}">{% endif %}
+    {% if original %}<input type="hidden" name="profile_id" value="{{ original.pk }}">{% endif %}
 
     {% if errors %}
       <div class="alert alert-error tpl-error-summary" role="alert">
@@ -88,11 +89,23 @@
       </div>
 
       <aside class="tpl-admin-aside">
-        <section id="cutter-layout-preview" class="tpl-card tpl-preview">
+        <section id="cutter-layout-preview"
+                 class="tpl-card tpl-preview"
+                 data-preview-url="{{ layout_preview_url }}"
+                 {% if original %}data-profile-id="{{ original.pk }}"{% endif %}>
           <header class="tpl-card-head">
             <h2>Geometry preview</h2>
             <span class="tpl-muted">from the uploaded job</span>
           </header>
+          <p id="cutter-preview-line-source" class="tpl-line-source">
+            {% if preview_line_source == "derived_geometry" %}
+              Cutter lines re-derived from geometry
+            {% elif preview_line_source == "cut_file" %}
+              Cutter lines from the saved Duplo cut file
+            {% else %}
+              Cutter lines from the Duplo layout
+            {% endif %}
+          </p>
           <div id="cutter-preview-svg" class="tpl-preview-svg">
             {% if preview_svg %}
               {{ preview_svg|safe }}
@@ -120,6 +133,10 @@
               <span class="tpl-metric-value" data-metric="grid">{{ preview_metrics.grid|default:"—" }}</span>
             </div>
             <div class="tpl-metric">
+              <span class="tpl-metric-label">Gutters</span>
+              <span class="tpl-metric-value" data-metric="gutters">{{ preview_metrics.gutters|default:"—" }}</span>
+            </div>
+            <div class="tpl-metric">
               <span class="tpl-metric-label">Sheet use</span>
               <span class="tpl-metric-value" data-metric="utilization">{{ preview_metrics.utilization|default:"—" }}</span>
             </div>
@@ -132,8 +149,9 @@
             {% endfor %}
           </div>
           <p class="tpl-legend">
-            Blue = trim · Orange = barcode. Geometry only: no paper, tray, or
-            routing settings live on a cutter profile.
+            Blue = trim · Orange = barcode · Red = cut · Teal = slitter ·
+            Amber = crease · Pink = perforation. Geometry only: no paper, tray,
+            or routing settings live on a cutter profile.
           </p>
         </section>
 

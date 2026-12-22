@@ -58,6 +58,12 @@ def _margins_label(left, right, top, bottom):
     return f"L {_fmt(left)} · R {_fmt(right)} · T {_fmt(top)} · B {_fmt(bottom)} in"
 
 
+def _gutters_label(horizontal, vertical):
+    if abs(horizontal) < 1e-6 and abs(vertical) < 1e-6:
+        return "none"
+    return f"H {_fmt(horizontal)} · V {_fmt(vertical)} in"
+
+
 def _placeholder_svg(message):
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="60">'
@@ -89,6 +95,8 @@ def build_preview_payload(values, *, lines=None) -> dict:
     margin_right = _to_float(values.get("margin_right")) or 0.0
     margin_top = _to_float(values.get("margin_top")) or 0.0
     margin_bottom = _to_float(values.get("margin_bottom")) or 0.0
+    gutter_h = _to_float(values.get("gutter_horizontal")) or 0.0
+    gutter_v = _to_float(values.get("gutter_vertical")) or 0.0
 
     print_barcode = _to_bool(values.get("print_barcode"), True)
     barcode_x = _to_float(values.get("barcode_x"))
@@ -102,6 +110,7 @@ def build_preview_payload(values, *, lines=None) -> dict:
         "sheet": _dims_label(sheet_w, sheet_h),
         "cell": "—",
         "grid": f"{columns} × {rows} ({columns * rows} cells)",
+        "gutters": _gutters_label(gutter_h, gutter_v),
         "margins": "—",
         "utilization": "—",
         "fits": True,
@@ -124,8 +133,8 @@ def build_preview_payload(values, *, lines=None) -> dict:
 
     cell_w = cut_w + 2 * bleed
     cell_h = cut_h + 2 * bleed
-    grid_w = columns * cell_w
-    grid_h = rows * cell_h
+    grid_w = columns * cell_w + max(0, columns - 1) * gutter_h
+    grid_h = rows * cell_h + max(0, rows - 1) * gutter_v
     fits_w = grid_w <= sheet_w + 1e-6
     fits_h = grid_h <= sheet_h + 1e-6
     fits = fits_w and fits_h
@@ -197,6 +206,8 @@ def build_preview_payload(values, *, lines=None) -> dict:
         "margin_right": _text(margin_right),
         "margin_bottom": _text(margin_bottom),
         "margin_left": _text(margin_left),
+        "gutter_horizontal": _text(gutter_h),
+        "gutter_vertical": _text(gutter_v),
         "grid_offset_x": _text(offset_x),
         "grid_offset_y": _text(offset_y),
         "lines": list(lines or []),
@@ -212,26 +223,49 @@ def build_preview_payload(values, *, lines=None) -> dict:
     }
 
 
-def lines_from_duplo_layout(layout: dict | None, *, keys=("creases",)) -> list[dict]:
+_DUPLO_LAYOUT_KINDS = {
+    "longitudinal_cuts": "slitter",
+    "transverse_cuts": "cut",
+    "creases": "crease",
+    "perforations": "perforation",
+    "slitters": "slitter",
+    "cuts": "cut",
+    "slits": "slitter",
+    "perfs": "perforation",
+}
+
+_DEFAULT_DUPLO_LAYOUT_KEYS = (
+    "longitudinal_cuts",
+    "transverse_cuts",
+    "creases",
+    "perforations",
+)
+
+
+def lines_from_duplo_layout(layout: dict | None, *, keys=None) -> list[dict]:
     """Flatten derived Duplo layout lines into SVG overlay specs.
 
     Positions keep the derivation conventions: transverse lines are inches
     from the lead (top) edge, longitudinal lines inches from the right edge.
+    By default every cutter line type from the Duplo layout is returned:
+    longitudinal slits/slitters, transverse cuts, creases, and perforations.
     """
     specs: list[dict] = []
     if not layout:
         return specs
-    for key in keys:
-        kind = key.rstrip("s")
+    for key in keys or _DEFAULT_DUPLO_LAYOUT_KEYS:
+        kind = _DUPLO_LAYOUT_KINDS.get(key, key.rstrip("s"))
         for entry in layout.get(key) or []:
             position_in = entry.get("position_in")
             if position_in is None:
                 continue
-            specs.append(
-                {
-                    "kind": kind,
-                    "orientation": entry.get("orientation") or "transverse",
-                    "position_in": float(position_in),
-                }
-            )
+            spec = {
+                "kind": kind,
+                "orientation": entry.get("orientation") or "transverse",
+                "position_in": float(position_in),
+            }
+            for extra in ("position_mm", "units", "source", "label"):
+                if entry.get(extra) is not None:
+                    spec[extra] = entry[extra]
+            specs.append(spec)
     return specs

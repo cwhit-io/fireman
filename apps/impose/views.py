@@ -199,6 +199,8 @@ def _build_preview_svg(data: dict) -> str:
     margin_right = _f("margin_right")
     margin_top = _f("margin_top")
     margin_bottom = _f("margin_bottom")
+    gutter_h = _f("gutter_horizontal")
+    gutter_v = _f("gutter_vertical")
 
     if sheet_w <= 0 or sheet_h <= 0:
         return '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60"><text x="10" y="30" fill="#999" font-size="14">Enter sheet dimensions to preview.</text></svg>'
@@ -228,8 +230,8 @@ def _build_preview_svg(data: dict) -> str:
         # Cell size = cut size + bleed on all sides
         cell_w = cut_w + 2 * bleed
         cell_h = cut_h + 2 * bleed
-        grid_w = cols * cell_w
-        grid_h = rows * cell_h
+        grid_w = cols * cell_w + max(0, cols - 1) * gutter_h
+        grid_h = rows * cell_h + max(0, rows - 1) * gutter_v
         if offset_x_override is not None and offset_y_override is not None:
             offset_x = offset_x_override
             offset_y = offset_y_override
@@ -242,8 +244,14 @@ def _build_preview_svg(data: dict) -> str:
             offset_x = 0.0
             offset_y = 0.0
     else:
-        cell_w = max(0.0, (sheet_w - margin_left - margin_right) / cols)
-        cell_h = max(0.0, (sheet_h - margin_top - margin_bottom) / rows)
+        cell_w = max(
+            0.0,
+            (sheet_w - margin_left - margin_right - max(0, cols - 1) * gutter_h) / cols,
+        )
+        cell_h = max(
+            0.0,
+            (sheet_h - margin_top - margin_bottom - max(0, rows - 1) * gutter_v) / rows,
+        )
         offset_x = margin_left
         offset_y = margin_top
 
@@ -253,44 +261,11 @@ def _build_preview_svg(data: dict) -> str:
         f'<rect width="{svg_w:.1f}" height="{svg_h:.1f}" fill="#f9fafb" stroke="#d1d5db" stroke-width="1.5"/>',
     ]
 
-    # Derived cutter-line overlays (e.g. creases) at absolute sheet positions.
-    # Conventions match the Duplo derivation: transverse lines are measured
-    # from the lead (top) edge, longitudinal lines from the right edge.
-    drawn_kinds: list[str] = []
-    for overlay in data.get("lines") or []:
-        try:
-            position_in = float(overlay.get("position_in"))
-        except (TypeError, ValueError):
-            continue
-        orientation = overlay.get("orientation")
-        kind = str(overlay.get("kind") or "line")
-        if orientation == "transverse":
-            if not 0.0 <= position_in <= sheet_h:
-                continue
-            y = position_in * scale
-            lines.append(
-                f'<line x1="0" y1="{y:.2f}" x2="{svg_w:.2f}" y2="{y:.2f}" '
-                'stroke="#d97706" stroke-width="1.2" stroke-dasharray="6,3"/>'
-            )
-        elif orientation == "longitudinal":
-            x_in = sheet_w - position_in
-            if not 0.0 <= x_in <= sheet_w:
-                continue
-            x = x_in * scale
-            lines.append(
-                f'<line x1="{x:.2f}" y1="0" x2="{x:.2f}" y2="{svg_h:.2f}" '
-                'stroke="#d97706" stroke-width="1.2" stroke-dasharray="6,3"/>'
-            )
-        else:
-            continue
-        if kind not in drawn_kinds:
-            drawn_kinds.append(kind)
-
     # Draw cells
     for r in range(rows):
         for c in range(cols):
-            cx = offset_x + c * cell_w
-            cy = offset_y + r * cell_h
+            cx = offset_x + c * (cell_w + gutter_h)
+            cy = offset_y + r * (cell_h + gutter_v)
             # Cell outer (including bleed)
             cell_x = cx * scale
             cell_y = cy * scale
@@ -315,6 +290,113 @@ def _build_preview_svg(data: dict) -> str:
                 f'<text x="{label_x:.1f}" y="{label_y:.1f}" text-anchor="middle" dominant-baseline="middle" font-size="{max(6, min(11, cell_w * scale / 4)):.0f}" fill="#6b7280">{label}</text>'
             )
 
+    # Cutter-line overlays at absolute sheet positions. Conventions match the
+    # Duplo derivation: transverse lines are measured from the lead (top) edge,
+    # longitudinal lines from the right edge. Each kind has its own style so
+    # cuts, slitters, creases, and perforations are distinguishable.
+    line_styles = {
+        "cut": {
+            "stroke": "#dc2626",
+            "width": "1.4",
+            "dash": "none",
+            "label": "cut",
+        },
+        "cuts": {
+            "stroke": "#dc2626",
+            "width": "1.4",
+            "dash": "none",
+            "label": "cut",
+        },
+        "slitter": {
+            "stroke": "#0f766e",
+            "width": "1.2",
+            "dash": "3,2",
+            "label": "slitter",
+        },
+        "slitters": {
+            "stroke": "#0f766e",
+            "width": "1.2",
+            "dash": "3,2",
+            "label": "slitter",
+        },
+        "slit": {
+            "stroke": "#0f766e",
+            "width": "1.2",
+            "dash": "3,2",
+            "label": "slitter",
+        },
+        "crease": {
+            "stroke": "#d97706",
+            "width": "1.2",
+            "dash": "6,3",
+            "label": "crease",
+        },
+        "creases": {
+            "stroke": "#d97706",
+            "width": "1.2",
+            "dash": "6,3",
+            "label": "crease",
+        },
+        "perforation": {
+            "stroke": "#db2777",
+            "width": "1.2",
+            "dash": "1.5,2.5",
+            "label": "perforation",
+        },
+        "perforations": {
+            "stroke": "#db2777",
+            "width": "1.2",
+            "dash": "1.5,2.5",
+            "label": "perforation",
+        },
+        "perf": {
+            "stroke": "#db2777",
+            "width": "1.2",
+            "dash": "1.5,2.5",
+            "label": "perforation",
+        },
+    }
+    default_style = {
+        "stroke": "#d97706",
+        "width": "1.2",
+        "dash": "6,3",
+        "label": "line",
+    }
+    drawn_kinds: list[str] = []
+    for overlay in data.get("lines") or []:
+        try:
+            position_in = float(overlay.get("position_in"))
+        except (TypeError, ValueError):
+            continue
+        orientation = overlay.get("orientation")
+        raw_kind = str(overlay.get("kind") or "line")
+        style = line_styles.get(raw_kind, default_style)
+        legend_kind = style["label"]
+        if orientation == "transverse":
+            if not 0.0 <= position_in <= sheet_h:
+                continue
+            y = position_in * scale
+            coords = f'x1="0" y1="{y:.2f}" x2="{svg_w:.2f}" y2="{y:.2f}"'
+        elif orientation == "longitudinal":
+            x_in = sheet_w - position_in
+            if not 0.0 <= x_in <= sheet_w:
+                continue
+            x = x_in * scale
+            coords = f'x1="{x:.2f}" y1="0" x2="{x:.2f}" y2="{svg_h:.2f}"'
+        else:
+            continue
+        dash_attr = (
+            "" if style["dash"] == "none" else f' stroke-dasharray="{style["dash"]}"'
+        )
+        lines.append(
+            f"<line {coords} "
+            f'stroke="{style["stroke"]}" stroke-width="{style["width"]}"'
+            f'{dash_attr} class="cutter-line cutter-line-{legend_kind}" '
+            f'data-kind="{legend_kind}"/>'
+        )
+        if legend_kind not in drawn_kinds:
+            drawn_kinds.append(legend_kind)
+
     # Draw barcode marker if position is set
     # DC-646 Code 39 specs: configurable width × height (default 1.25" × 0.35")
     # Detect barcode overlap with any cell's trim area.
@@ -328,8 +410,8 @@ def _build_preview_svg(data: dict) -> str:
         bc_bottom = sheet_h - barcode_y  # from top of sheet
         for r in range(rows):
             for c in range(cols):
-                cx = offset_x + c * cell_w
-                cy = offset_y + r * cell_h
+                cx = offset_x + c * (cell_w + gutter_h)
+                cy = offset_y + r * (cell_h + gutter_v)
                 trim_left = cx + bleed
                 trim_right = cx + cell_w - bleed
                 trim_top = cy + bleed
@@ -380,13 +462,25 @@ def _build_preview_svg(data: dict) -> str:
 
     if drawn_kinds:
         legend = "   ".join(f"– – {kind}" for kind in drawn_kinds)
+        legend_width = max(72.0, len(legend) * 4.8 + 8)
         lines.append(
-            f'<rect x="2" y="2" width="{max(64.0, len(legend) * 4.8):.0f}" height="13" '
-            'fill="#fffbeb" fill-opacity="0.9" stroke="#fcd34d" stroke-width="0.5"/>'
+            f'<rect x="2" y="2" width="{legend_width:.0f}" height="13" '
+            'fill="#ffffff" fill-opacity="0.92" stroke="#d1d5db" stroke-width="0.5"/>'
         )
-        lines.append(
-            f'<text x="6" y="11.5" font-size="8" fill="#b45309">{legend}</text>'
-        )
+        cursor_x = 6.0
+        for kind in drawn_kinds:
+            kind_label = kind
+            kind_color = default_style["stroke"]
+            for style in line_styles.values():
+                if style["label"] == kind:
+                    kind_color = style["stroke"]
+                    break
+            lines.append(
+                f'<text x="{cursor_x:.1f}" y="11.5" font-size="8" '
+                f'fill="{kind_color}" class="cutter-legend-{kind_label}">'
+                f"– – {kind_label}</text>"
+            )
+            cursor_x += len(f"– – {kind_label}") * 4.8 + 6
 
     lines.append("</svg>")
     svg = "\n".join(lines)
