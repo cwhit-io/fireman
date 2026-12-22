@@ -1,4 +1,9 @@
-"""Verify the MCP client/server speak the Option A product-option API."""
+"""Verify the MCP client/server speak the Option A product-option API.
+
+Retired ImpositionTemplate/PrinterProfile names survive only as deprecated
+aliases (lane G compat): old list/read paths map onto products/stock presets,
+and retired action parameters produce clear guidance errors, never 500s.
+"""
 
 import importlib.util
 from pathlib import Path
@@ -74,15 +79,44 @@ def test_client_uses_product_option_paths_and_params(monkeypatch):
     assert send == {"duplex": "simplex"}
 
 
-def test_server_exposes_product_tools_not_retired_model_fields():
+def test_client_deprecated_aliases_hit_stock_preset_path(monkeypatch):
+    module = _load_client_module()
+    client = module.FiremanClient(base_url="http://example.test")
+    calls = []
+
+    def fake_get(path, params=None):
+        calls.append(path)
+        return []
+
+    client.get = fake_get
+
+    client.list_stock_presets()
+    client.list_printer_profiles()
+    client.list_presets()
+
+    assert calls == [
+        "/api/routing/printer-profiles",
+        "/api/routing/printer-profiles",
+        "/api/routing/printer-profiles",
+    ]
+
+
+def test_server_exposes_product_tools_and_deprecated_aliases():
     server = (ROOT / "mcp" / "fireman_mcp" / "server.py").read_text()
+    # Option A tools.
     assert "def fireman_list_products" in server
-    assert "def fireman_list_imposition_templates" not in server
-    assert "def fireman_list_printer_profiles" not in server
-    assert "def fireman_list_presets" not in server
-    assert "printer_profile_id" not in server
-    assert "template_id" not in server
-    assert "routing_preset_id" not in server
     assert "product_id" in server
     assert "cutter_profile_id" in server
     assert "paper_stock_id" in server
+    # Deprecated aliases kept for old clients (lane G compat).
+    assert "def fireman_list_imposition_templates" in server
+    assert "def fireman_list_printer_profiles" in server
+    assert "def fireman_list_presets" in server
+    # Retired action parameters are accepted but refused with guidance.
+    assert "_retired_param_error" in server
+    assert "template_id: int = 0" in server
+    assert "printer_profile_id: int = 0" in server
+    assert "impose_template_id: int = 0" in server
+    assert '"side_effects": "none"' in server
+    # No active code path may still send retired params to the API.
+    assert "routing_preset_id" not in server

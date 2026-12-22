@@ -299,6 +299,18 @@ class FiremanClient:
             }
         return out
 
+    def list_stock_presets(self) -> Any:
+        """GET /api/routing/printer-profiles (deprecated path returning presets)."""
+        return self.get("/api/routing/printer-profiles")
+
+    def list_printer_profiles(self) -> Any:
+        """Deprecated alias for :meth:`list_stock_presets` (PrinterProfile retired)."""
+        return self.list_stock_presets()
+
+    def list_presets(self) -> Any:
+        """Deprecated alias for :meth:`list_stock_presets`."""
+        return self.list_stock_presets()
+
     def send_job(
         self,
         job_id: str,

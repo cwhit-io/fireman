@@ -106,6 +106,30 @@ def _product_type_note(product_type: str) -> str | None:
     return None
 
 
+_RETIRED_PARAM_GUIDANCE = (
+    "ImpositionTemplate and PrinterProfile are retired (Option A). Pass "
+    "product_id + cutter_profile_id + paper_stock_id (ids from "
+    "fireman_list_products) to select a derived product option; print "
+    "settings come from the paper stock's preset."
+)
+
+
+def _retired_param_error(**retired_params) -> dict[str, Any] | None:
+    """Clear deprecation error if a caller still passes retired parameters."""
+    used = {k: v for k, v in retired_params.items() if v}
+    if not used:
+        return None
+    return {
+        "ok": False,
+        "error": (
+            f"Retired parameter(s) {sorted(used)} are no longer accepted. "
+            + _RETIRED_PARAM_GUIDANCE
+        ),
+        "retired_params": sorted(used),
+        "side_effects": "none",
+    }
+
+
 def _poll_job(
     client: FiremanClient, job_id: str, wait_seconds: float, poll_interval: float
 ) -> tuple[dict[str, Any], bool]:
@@ -201,6 +225,54 @@ def fireman_list_products() -> dict[str, Any]:
 
 
 @mcp.tool()
+def fireman_list_imposition_templates() -> dict[str, Any]:
+    """DEPRECATED alias for fireman_list_products (ImpositionTemplate retired).
+
+    Returns products with their derived options — pass a product id plus one
+    option's cutter_profile_id and paper_stock_id to upload/impose/send.
+    """
+    result = fireman_list_products()
+    if result.get("ok"):
+        result["deprecated"] = (
+            "fireman_list_imposition_templates is deprecated; use "
+            "fireman_list_products (ImpositionTemplate is retired)."
+        )
+    return result
+
+
+@mcp.tool()
+def fireman_list_printer_profiles() -> dict[str, Any]:
+    """DEPRECATED alias listing PaperStock print presets (PrinterProfile retired).
+
+    Print presets now live on each PaperStock; this returns the active stocks
+    with their preset fields.
+    """
+    try:
+        presets = _client().list_stock_presets()
+        count = len(presets) if isinstance(presets, list) else None
+        return {
+            "ok": True,
+            "count": count,
+            "printer_profiles": presets,
+            "deprecated": (
+                "fireman_list_printer_profiles is deprecated; print presets "
+                "live on PaperStock (PrinterProfile is retired)."
+            ),
+        }
+    except Exception as exc:
+        return error_payload(exc)
+
+
+@mcp.tool()
+def fireman_list_presets() -> dict[str, Any]:
+    """DEPRECATED alias for fireman_list_printer_profiles (stock presets)."""
+    result = fireman_list_printer_profiles()
+    if result.get("ok") and "printer_profiles" in result:
+        result = {**result, "presets": result["printer_profiles"]}
+    return result
+
+
+@mcp.tool()
 def fireman_upload(
     file_path: str = "",
     pdf_base64: str = "",
@@ -212,6 +284,8 @@ def fireman_upload(
     file_url: str = "",
     duplex: DuplexArg = None,
     fit_mode: FitArg = None,
+    template_id: int = 0,
+    printer_profile_id: int = 0,
 ) -> dict[str, Any]:
     """Upload a PDF and create a PrintJob (POST /api/jobs/upload). No print.
 
@@ -237,6 +311,11 @@ def fireman_upload(
     This tool never sends to the printer.
     """
     try:
+        retired = _retired_param_error(
+            template_id=template_id, printer_profile_id=printer_profile_id
+        )
+        if retired:
+            return retired
         client = _client()
         client.require_params("post", UPLOAD_PATH, _option_params(duplex, fit_mode))
         filename, content, source = load_pdf_source(
@@ -298,6 +377,7 @@ def fireman_impose(
     fit_mode: FitArg = None,
     wait_seconds: float = 30.0,
     poll_interval: float = 1.0,
+    template_id: int = 0,
 ) -> dict[str, Any]:
     """Impose an existing job through its product option. Does NOT print.
 
@@ -318,6 +398,9 @@ def fireman_impose(
     """
     client = _client()
     try:
+        retired = _retired_param_error(template_id=template_id)
+        if retired:
+            return retired
         client.require_params("post", IMPOSE_PATH, _option_params(duplex, fit_mode))
         option_ids = {
             "product_id": product_id or None,
@@ -370,6 +453,7 @@ def fireman_impose(
 def fireman_send(
     job_id: str,
     duplex: DuplexArg = None,
+    printer_profile_id: int = 0,
 ) -> dict[str, Any]:
     """Queue a job to the Fiery via Fireman (POST /api/routing/{job_id}/send).
 
@@ -387,6 +471,9 @@ def fireman_send(
     This submits a real print path. Confirm with an operator before use.
     """
     try:
+        retired = _retired_param_error(printer_profile_id=printer_profile_id)
+        if retired:
+            return retired
         client = _client()
         client.require_params("post", SEND_PATH, _option_params(duplex, None))
         result = client.send_job(job_id, duplex=duplex)
@@ -420,6 +507,8 @@ def fireman_upload_and_print(
     file_url: str = "",
     duplex: DuplexArg = None,
     fit_mode: FitArg = None,
+    impose_template_id: int = 0,
+    printer_profile_id: int = 0,
 ) -> dict[str, Any]:
     """Upload a PDF then queue send-to-printer on the live Fireman API.
 
@@ -460,6 +549,12 @@ def fireman_upload_and_print(
     client = _client()
     notes: list[str] = []
     try:
+        retired = _retired_param_error(
+            impose_template_id=impose_template_id,
+            printer_profile_id=printer_profile_id,
+        )
+        if retired:
+            return retired
         # Capability checks first: refuse before any side effect.
         client.require_params("post", UPLOAD_PATH, _option_params(duplex, fit_mode))
         client.require_params("post", SEND_PATH, _option_params(duplex, None))

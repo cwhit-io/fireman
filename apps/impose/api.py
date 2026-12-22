@@ -94,6 +94,59 @@ def get_product(request, product_id: int):
     return _product_out(product)
 
 
+# ── Deprecated template-path aliases (lane G compat) ──────────────────────
+# ImpositionTemplate is retired. List/read map cleanly onto Product + derived
+# options; create cannot map and returns 410 with guidance. Old paths never
+# 500 and never dangle.
+
+_TEMPLATE_DEPRECATION = (
+    "ImpositionTemplate is retired (Option A). Products with derived options "
+    "replace templates: GET /api/impose/products lists products with their "
+    "options; pass product_id + cutter_profile_id + paper_stock_id to "
+    "POST /api/jobs/upload or POST /api/impose/{job_id}/impose."
+)
+
+
+@router.get(
+    "/templates",
+    response=list[ProductOut],
+    summary="DEPRECATED alias: list products with derived options",
+    include_in_schema=False,
+    openapi_extra={"deprecated": True},
+)
+def list_templates_deprecated(request):
+    """Deprecated alias for GET /api/impose/products (templates retired)."""
+    return list_products(request)
+
+
+@router.get(
+    "/templates/{template_id}",
+    response=ProductOut,
+    summary="DEPRECATED alias: read one product with derived options",
+    include_in_schema=False,
+    openapi_extra={"deprecated": True},
+)
+def get_template_deprecated(request, template_id: int):
+    """Deprecated alias for GET /api/impose/products/{id} (templates retired)."""
+    from apps.impose.models import Product
+
+    product = Product.objects.filter(pk=template_id, is_active=True).first()
+    if product is None:
+        raise HttpError(404, _TEMPLATE_DEPRECATION)
+    return _product_out(product)
+
+
+@router.post(
+    "/templates",
+    summary="DEPRECATED: template creation is retired (410 with guidance)",
+    include_in_schema=False,
+    openapi_extra={"deprecated": True},
+)
+def create_template_deprecated(request):
+    """Template creation cannot map onto Option A; returns 410 with guidance."""
+    raise HttpError(410, _TEMPLATE_DEPRECATION)
+
+
 @router.post("/{job_id}/impose", summary="Queue imposition for a job")
 def impose_job(
     request,

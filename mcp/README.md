@@ -128,6 +128,22 @@ Cursor **Add MCP** URL: **`https://ember.bhm.li/mcp`**. Cursor registers via OAu
 | `fireman_send` | `POST /api/routing/{job_id}/send` | queues `send_job_task` → Fiery via CUPS |
 | `fireman_upload_and_print` | upload, poll, send | same as upload + send |
 
+### Deprecated aliases (lane G compat)
+
+`ImpositionTemplate` and `PrinterProfile` are retired (Option A). Old tool
+names and API paths keep working as deprecated aliases so existing clients
+never see a 500 or a dangling endpoint:
+
+| Deprecated name | Behavior |
+|---|---|
+| `fireman_list_imposition_templates` | Alias of `fireman_list_products` (returns products + derived options, with a deprecation note) |
+| `fireman_list_printer_profiles`, `fireman_list_presets` | List active PaperStock print presets via `GET /api/routing/printer-profiles` |
+| `GET /api/impose/templates`, `GET /api/impose/templates/{id}` | Alias of the product list/read endpoints; unknown id → 404 with guidance |
+| `POST /api/impose/templates` | 410 with guidance (template creation cannot map onto Option A) |
+| `GET /api/routing/printer-profiles`, `GET /api/routing/presets` | List active PaperStock print presets |
+| `POST /api/routing/printer-profiles` | 410 with guidance |
+| `template_id` / `printer_profile_id` / `impose_template_id` params on `fireman_upload`, `fireman_impose`, `fireman_send`, `fireman_upload_and_print` | Accepted but refused with a clear error payload (`ok: false`, `side_effects: "none"`) pointing at `product_id` + `cutter_profile_id` + `paper_stock_id`; no side effects |
+
 ### Per-job options (exact Fireman enums)
 
 | Param | Values | Tools | Fireman field |
