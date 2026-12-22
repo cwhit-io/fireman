@@ -12,6 +12,11 @@ urlpatterns = [
         views.print_size_template_pdf,
         name="template_pdf",
     ),
+    path(
+        "products/<int:pk>/download/<str:orientation>/",
+        views.print_product_template_pdf,
+        name="product_template_pdf",
+    ),
     path("new/", RedirectView.as_view(url="/", permanent=False), name="create"),
     path(
         "export-all/", RedirectView.as_view(url="/", permanent=False), name="export_all"
