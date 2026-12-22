@@ -11,7 +11,7 @@ from reportlab.pdfgen.canvas import Canvas
 
 from apps.cutter.models import CutterProfile
 from apps.impose import services
-from apps.impose.models import ImpositionTemplate, Size
+from apps.impose.services import profile_imposition_target
 from core.pdf_utils import validate_pdf_file
 
 from . import preflight
@@ -26,20 +26,22 @@ def pdf(w):
     return out.getvalue()
 
 
-def _unsaved_template(sheet_w=500, sheet_h=500, cut_w=None, cut_h=None, **kwargs):
-    sheet = Size(name="Unsaved Sheet", width=sheet_w, height=sheet_h)
-    cut = None
-    if cut_w is not None and cut_h is not None:
-        cut = Size(name="Unsaved Cut", width=cut_w, height=cut_h)
-    profile = CutterProfile(
+def _unsaved_profile(sheet_w=500, sheet_h=500, cut_w=None, cut_h=None, **kwargs):
+    return CutterProfile(
         name="Unsaved Cutter",
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=sheet_w,
+        sheet_height=sheet_h,
+        cut_width=cut_w,
+        cut_height=cut_h,
         bleed=0,
         columns=kwargs.pop("columns", 1),
         rows=kwargs.pop("rows", 1),
     )
-    return ImpositionTemplate(cutter_profile=profile, **kwargs)
+
+
+def _unsaved_target(**kwargs):
+    """Unsaved CutterProfile exposed through the option-impose target shim."""
+    return profile_imposition_target(_unsaved_profile(**kwargs))
 
 
 def test_empty():
@@ -47,7 +49,7 @@ def test_empty():
     assert not validate_pdf_file(BytesIO(data))[0]
     with pytest.raises(ValueError, match="Input PDF contains no pages"):
         services.impose_from_template(
-            _unsaved_template(),
+            _unsaved_target(),
             BytesIO(data),
             BytesIO(),
         )
@@ -118,7 +120,8 @@ def test_replace(fail):
     w = PdfWriter()
     w.add_blank_page(400, 200)
     job = Mock(fit_mode="cover")
-    job.imposition_template = _unsaved_template(
+    job.cutter_profile_id = 1
+    job.cutter_profile = _unsaved_profile(
         sheet_w=936, sheet_h=1368, cut_w=200, cut_h=400
     )
     job.file.name = "old.pdf"

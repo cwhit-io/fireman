@@ -7,7 +7,7 @@ from django.urls import reverse
 
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
-from apps.impose.models import Product, ProductCategory, Size
+from apps.impose.models import Product, ProductCategory
 
 pytestmark = pytest.mark.django_db
 
@@ -21,20 +21,11 @@ def _staff(client, django_user_model, username="product-admin"):
 
 
 def _geometry():
-    sheet = Size.objects.filter(
-        width=Decimal("936.000"), height=Decimal("1368.000")
-    ).first()
-    if sheet is None:
-        sheet = Size.objects.create(
-            name="13 × 19 in", width=Decimal("936.000"), height=Decimal("1368.000")
-        )
-    cut = Size.objects.filter(
-        width=Decimal("252.000"), height=Decimal("144.000")
-    ).first()
-    if cut is None:
-        cut = Size.objects.create(
-            name="3.5 × 2 in", width=Decimal("252.000"), height=Decimal("144.000")
-        )
+    """Dimension values in points: 13 × 19 in sheet, 3.5 × 2 in cut."""
+    from types import SimpleNamespace
+
+    sheet = SimpleNamespace(width=Decimal("936.000"), height=Decimal("1368.000"))
+    cut = SimpleNamespace(width=Decimal("252.000"), height=Decimal("144.000"))
     return sheet, cut
 
 
@@ -44,12 +35,16 @@ def _product_with_options():
     profile = CutterProfile.objects.create(
         name="Admin Option Profile",
         duplo_code="003",
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=sheet.width,
+        sheet_height=sheet.height,
+        cut_width=cut.width,
+        cut_height=cut.height,
         columns=2,
         rows=2,
     )
-    stock = PaperStock.objects.filter(sheet_size=sheet, active=True).first()
+    stock = PaperStock.objects.filter(
+        sheet_width=sheet.width, sheet_height=sheet.height, active=True
+    ).first()
     category = ProductCategory.objects.create(name="Admin Category")
     product = Product.objects.create(
         name="Admin Business Card",

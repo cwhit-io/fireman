@@ -1,9 +1,10 @@
 """Mail-merge cutover tests: Product + derived-option selection (Option A).
 
-Covers the picker rows, upload/edit POST handling, gang-up generation through
-the option's cutter profile, send-to-Fiery JobSpec resolution via
-resolve_product_job_spec, and the legacy template fallback. All fixtures are
-local; isolated test DB/media via pytest-django and conftest.
+Covers the picker rows (Product.allow_mailmerge eligibility), upload/edit POST
+handling, gang-up generation through the option's cutter profile, send-to-Fiery
+JobSpec resolution via resolve_product_job_spec, and the legacy-job product
+backfill. All fixtures are local; isolated test DB/media via pytest-django and
+conftest.
 """
 
 import io
@@ -17,17 +18,15 @@ from pypdf import PageObject, PdfReader, PdfWriter
 
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
-from apps.impose.models import ImpositionTemplate, Product, ProductCategory, Size
+from apps.impose.models import Product, ProductCategory
 from apps.mailmerge.models import MailMergeJob
 from apps.mailmerge.options import (
     job_layout_source,
     mailmerge_option_rows,
-    map_template_to_option,
     resolve_mailmerge_job_spec,
     resolve_option_choice,
 )
 from apps.mailmerge.tasks import process_mail_merge_task
-from apps.routing.models import PrinterProfile
 
 pytestmark = pytest.mark.django_db
 
@@ -46,22 +45,14 @@ def _pdf_bytes(width=288, height=432):
 
 @pytest.fixture
 def mm_setup(db):
-    """A mail-merge eligible Product with one derived option on 13×19 stock."""
+    """A mail-merge eligible Product with derived options on 13×19 stock."""
     category, _ = ProductCategory.objects.get_or_create(name="Postcard")
-    sheet, _ = Size.objects.get_or_create(
-        width=SHEET_W,
-        height=SHEET_H,
-        defaults={"name": "13 × 19 in", "size_type": Size.SizeType.SHEET},
-    )
-    cut, _ = Size.objects.get_or_create(
-        width=CUT_W,
-        height=CUT_H,
-        defaults={"name": "4 × 6 in", "size_type": Size.SizeType.CUT},
-    )
     profile = CutterProfile.objects.create(
         name="MM 4x6 6up",
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=SHEET_W,
+        sheet_height=SHEET_H,
+        cut_width=CUT_W,
+        cut_height=CUT_H,
         bleed=Decimal("0"),
         columns=3,
         rows=2,
@@ -75,22 +66,14 @@ def mm_setup(db):
         final_width=CUT_W,
         final_height=CUT_H,
         category=category,
-    )
-    stock = PaperStock.objects.get(key=STOCK_KEY)
-    template = ImpositionTemplate.objects.create(
-        name="MM 4x6 Template",
-        product_category=category,
-        cutter_profile=profile,
         allow_mailmerge=True,
     )
+    stock = PaperStock.objects.get(key=STOCK_KEY)
     return {
         "category": category,
-        "sheet": sheet,
-        "cut": cut,
         "profile": profile,
         "product": product,
         "stock": stock,
-        "template": template,
     }
 
 
@@ -145,9 +128,16 @@ class TestPickerRows:
         assert row["product_id"] == mm_setup["product"].pk
         assert mm_setup["profile"].name in row["label"]
 
-    def test_profiles_without_allow_mailmerge_are_excluded(self, mm_setup):
-        mm_setup["template"].allow_mailmerge = False
-        mm_setup["template"].save(update_fields=["allow_mailmerge"])
+    def test_products_without_allow_mailmerge_are_excluded(self, mm_setup):
+        mm_setup["product"].allow_mailmerge = False
+        mm_setup["product"].save(update_fields=["allow_mailmerge"])
+        products, options = mailmerge_option_rows()
+        assert products == []
+        assert options == []
+
+    def test_inactive_products_are_excluded(self, mm_setup):
+        mm_setup["product"].is_active = False
+        mm_setup["product"].save(update_fields=["is_active"])
         products, options = mailmerge_option_rows()
         assert products == []
         assert options == []
@@ -164,6 +154,17 @@ class TestResolveOptionChoice:
         assert profile.pk == mm_setup["profile"].pk
         assert stock.pk == mm_setup["stock"].pk
 
+    def test_not_mailmerge_eligible_product_is_rejected(self, mm_setup):
+        mm_setup["product"].allow_mailmerge = False
+        mm_setup["product"].save(update_fields=["allow_mailmerge"])
+        assert (
+            resolve_option_choice(
+                mm_setup["product"].pk,
+                f"{mm_setup['profile'].pk}:{mm_setup['stock'].pk}",
+            )
+            is None
+        )
+
     def test_mismatched_stock_is_rejected(self, mm_setup):
         other = PaperStock.objects.get(key="8.5x11-60-omnilux")
         assert (
@@ -175,7 +176,10 @@ class TestResolveOptionChoice:
 
     def test_mismatched_product_is_rejected(self, mm_setup):
         other_product = Product.objects.create(
-            name="Other", final_width=Decimal("100"), final_height=Decimal("100")
+            name="Other",
+            final_width=Decimal("100"),
+            final_height=Decimal("100"),
+            allow_mailmerge=True,
         )
         assert (
             resolve_option_choice(
@@ -211,7 +215,6 @@ class TestUploadView:
         assert job.product_id == mm_setup["product"].pk
         assert job.cutter_profile_id == mm_setup["profile"].pk
         assert job.paper_stock_id == mm_setup["stock"].pk
-        assert job.impose_template_id is None
         delay.assert_called_once_with(str(job.pk))
 
     def test_post_with_invalid_option_returns_400(
@@ -246,51 +249,6 @@ class TestUploadView:
         assert response.status_code == 400
         assert MailMergeJob.objects.count() == 0
 
-    def test_legacy_template_post_maps_to_option(
-        self, client, django_user_model, mm_setup
-    ):
-        # The legacy template's profile + stock fully resolve to a product
-        # option, so the job is stored on the Option A path.
-        mm_setup["template"].paper_stock = mm_setup["stock"]
-        mm_setup["template"].save(update_fields=["paper_stock"])
-        _staff(client, django_user_model)
-        with mock.patch("apps.mailmerge.views.process_mail_merge_task.delay"):
-            response = client.post(
-                reverse("mailmerge:upload"),
-                {
-                    "artwork_file": _artwork_upload(),
-                    "csv_file": _csv_upload(),
-                    "name": "Legacy Mapped",
-                    "impose_template_id": str(mm_setup["template"].pk),
-                },
-            )
-        assert response.status_code == 302
-        job = MailMergeJob.objects.get(name="Legacy Mapped")
-        assert job.product_id == mm_setup["product"].pk
-        assert job.cutter_profile_id == mm_setup["profile"].pk
-        assert job.impose_template_id is None
-
-    def test_legacy_template_post_keeps_template_when_unmapped(
-        self, client, django_user_model, mm_setup
-    ):
-        # No Product matches → the legacy template stays as the fallback.
-        mm_setup["product"].delete()
-        _staff(client, django_user_model)
-        with mock.patch("apps.mailmerge.views.process_mail_merge_task.delay"):
-            response = client.post(
-                reverse("mailmerge:upload"),
-                {
-                    "artwork_file": _artwork_upload(),
-                    "csv_file": _csv_upload(),
-                    "name": "Legacy Kept",
-                    "impose_template_id": str(mm_setup["template"].pk),
-                },
-            )
-        assert response.status_code == 302
-        job = MailMergeJob.objects.get(name="Legacy Kept")
-        assert job.impose_template_id == mm_setup["template"].pk
-        assert job.product_id is None
-
     def test_upload_page_renders_product_picker(
         self, client, django_user_model, mm_setup
     ):
@@ -298,6 +256,7 @@ class TestUploadView:
         body = client.get(reverse("mailmerge:upload")).content.decode()
         assert f'value="{mm_setup["product"].pk}"' in body
         assert f"{mm_setup['profile'].pk}:{mm_setup['stock'].pk}" in body
+        assert "impose_template_id" not in body
 
 
 class TestEditView:
@@ -367,23 +326,16 @@ class TestGangupThroughOption:
         assert float(addresses.width) == pytest.approx(936.0)
         assert float(addresses.height) == pytest.approx(1368.0)
 
-    def test_layout_source_prefers_option_over_template(self, mm_setup):
+    def test_layout_source_uses_option_cutter_profile(self, mm_setup):
         job = MailMergeJob.objects.create(
             name="Both",
             product=mm_setup["product"],
             cutter_profile=mm_setup["profile"],
             paper_stock=mm_setup["stock"],
-            impose_template=mm_setup["template"],
         )
         source = job_layout_source(job)
         assert source is not None
         assert source.cutter_profile.pk == mm_setup["profile"].pk
-
-    def test_layout_source_falls_back_to_template(self, mm_setup):
-        job = MailMergeJob.objects.create(
-            name="Legacy", impose_template=mm_setup["template"]
-        )
-        assert job_layout_source(job) is mm_setup["template"]
 
     def test_layout_source_none_without_selection(self):
         job = MailMergeJob.objects.create(name="Bare")
@@ -406,9 +358,6 @@ class TestSendJobspec:
     def test_option_send_resolves_product_job_spec(
         self, client, django_user_model, mm_setup
     ):
-        printer = PrinterProfile.objects.create(
-            name="MM Option Printer", paper_stock=mm_setup["stock"], copies=2
-        )
         _staff(client, django_user_model)
         job = self._job_with_file(mm_setup, "gangup_file")
         with mock.patch(
@@ -421,31 +370,44 @@ class TestSendJobspec:
         send.assert_called_once()
         _args, kwargs = send.call_args
         spec = kwargs["job_spec"]
-        assert spec.print.source == "printer_profile"
-        assert spec.print.printer_profile_id == printer.pk
+        assert spec.print.source == "paper_stock"
         assert spec.media.paper_stock_key == STOCK_KEY
         assert kwargs["extra_attributes"] == {"EFCreateMaster": "formC1"}
 
-    def test_option_send_without_mapped_printer_profile_is_blocked(
+    def test_option_send_uses_stock_preset(self, client, django_user_model, mm_setup):
+        # The send resolves through the PaperStock's own print preset fields
+        # (source "paper_stock").
+        _staff(client, django_user_model)
+        job = self._job_with_file(mm_setup, "gangup_file")
+        with mock.patch(
+            "apps.routing.services.send_to_fiery", return_value={"fiery_job_id": "X"}
+        ) as send:
+            response = client.post(
+                reverse("mailmerge:send_gangup_to_fiery", kwargs={"pk": job.pk})
+            )
+        assert response.status_code == 302
+        send.assert_called_once()
+        _args, kwargs = send.call_args
+        assert kwargs["job_spec"].print.source == "paper_stock"
+
+    def test_send_without_product_option_is_blocked(
         self, client, django_user_model, mm_setup
     ):
         _staff(client, django_user_model)
-        job = self._job_with_file(mm_setup, "gangup_file")
+        job = MailMergeJob.objects.create(
+            name="No option", status=MailMergeJob.Status.DONE
+        )
+        job.gangup_file.save("out.pdf", ContentFile(_pdf_bytes()), save=True)
         with mock.patch("apps.routing.services.send_to_fiery") as send:
             response = client.post(
                 reverse("mailmerge:send_gangup_to_fiery", kwargs={"pk": job.pk}),
                 follow=True,
             )
         assert response.status_code == 200
-        assert "No PrinterProfile is mapped to this paper stock" in (
-            response.content.decode()
-        )
+        assert "Could not resolve job specification" in response.content.decode()
         send.assert_not_called()
 
     def test_address_send_uses_option_path(self, client, django_user_model, mm_setup):
-        PrinterProfile.objects.create(
-            name="MM Addr Printer", paper_stock=mm_setup["stock"]
-        )
         _staff(client, django_user_model)
         job = self._job_with_file(mm_setup, "address_pdf_file")
         with mock.patch(
@@ -460,27 +422,16 @@ class TestSendJobspec:
         assert kwargs["job_spec"].media.paper_stock_key == STOCK_KEY
         assert kwargs["extra_attributes"] == {"EFUseMaster": "formC1"}
 
-    def test_resolve_mailmerge_job_spec_prefers_option(self, mm_setup):
-        PrinterProfile.objects.create(
-            name="MM Spec Printer", paper_stock=mm_setup["stock"]
-        )
+    def test_resolve_mailmerge_job_spec_option_path(self, mm_setup):
         job = MailMergeJob.objects.create(
             name="Spec",
             product=mm_setup["product"],
             cutter_profile=mm_setup["profile"],
             paper_stock=mm_setup["stock"],
-            impose_template=mm_setup["template"],
         )
         spec = resolve_mailmerge_job_spec(job)
         assert spec.media.paper_stock_key == STOCK_KEY
-        assert spec.template_id is None  # option path, not the template
-
-    def test_resolve_mailmerge_job_spec_legacy_template(self, mm_setup):
-        job = MailMergeJob.objects.create(
-            name="Legacy spec", impose_template=mm_setup["template"]
-        )
-        spec = resolve_mailmerge_job_spec(job)
-        assert spec.template_id == mm_setup["template"].pk
+        assert spec.template_id is None  # option path
 
     def test_resolve_mailmerge_job_spec_requires_a_selection(self):
         job = MailMergeJob.objects.create(name="No selection")
@@ -489,38 +440,24 @@ class TestSendJobspec:
 
 
 class TestModelProperties:
-    def test_printer_display_name_from_mapped_profile(self, mm_setup):
-        PrinterProfile.objects.create(
-            name="MM Display Printer", paper_stock=mm_setup["stock"]
-        )
+    def test_printer_display_name_from_paper_stock(self, mm_setup):
         job = MailMergeJob.objects.create(
             name="Display",
             product=mm_setup["product"],
             cutter_profile=mm_setup["profile"],
             paper_stock=mm_setup["stock"],
         )
-        assert job.printer_display_name == "MM Display Printer"
+        assert job.printer_display_name == mm_setup["stock"].name
         assert job.has_printer_target
 
-    def test_printer_display_name_empty_without_mapped_profile(self, mm_setup):
+    def test_printer_display_name_empty_without_paper_stock(self, mm_setup):
         job = MailMergeJob.objects.create(
             name="No printer",
             product=mm_setup["product"],
             cutter_profile=mm_setup["profile"],
-            paper_stock=mm_setup["stock"],
         )
         assert job.printer_display_name == ""
         assert not job.has_printer_target
-
-    def test_legacy_template_printer_display_unchanged(self, mm_setup):
-        printer = PrinterProfile.objects.create(name="Legacy Printer")
-        mm_setup["template"].printer_profile = printer
-        mm_setup["template"].save(update_fields=["printer_profile"])
-        job = MailMergeJob.objects.create(
-            name="Legacy display", impose_template=mm_setup["template"]
-        )
-        assert job.printer_display_name == "Legacy Printer"
-        assert job.has_printer_target
 
     def test_option_label(self, mm_setup):
         job = MailMergeJob.objects.create(
@@ -534,15 +471,9 @@ class TestModelProperties:
         assert mm_setup["profile"].name in label
         assert mm_setup["stock"].name in label
 
-    def test_map_template_to_option(self, mm_setup):
-        mm_setup["template"].paper_stock = mm_setup["stock"]
-        mm_setup["template"].save(update_fields=["paper_stock"])
-        mapped = map_template_to_option(mm_setup["template"])
-        assert mapped is not None
-        product, profile, stock = mapped
-        assert product.pk == mm_setup["product"].pk
-        assert profile.pk == mm_setup["profile"].pk
-        assert stock.pk == mm_setup["stock"].pk
+    def test_option_label_empty_without_selection(self):
+        job = MailMergeJob.objects.create(name="Bare")
+        assert job.option_label == ""
 
     def test_detail_page_shows_option_label(self, client, django_user_model, mm_setup):
         _staff(client, django_user_model)

@@ -1,5 +1,6 @@
 from dataclasses import FrozenInstanceError
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
@@ -9,12 +10,13 @@ from apps.impose.jobspec import (
     JOB_SPEC_VERSION,
     JobSpec,
     JobSpecError,
-    resolve_geometry,
-    resolve_job_spec,
+    resolve_option_job_spec,
+    resolve_profile_geometry,
 )
-from apps.impose.models import ImpositionTemplate, Size
-from apps.impose.services import get_template_effective_margins
-from apps.routing.models import PrinterProfile
+from apps.impose.services import (
+    get_template_effective_margins,
+    profile_imposition_target,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -279,17 +281,13 @@ LIVE_17_TEMPLATES = [
 
 
 def _size(name, width, height):
-    size, _ = Size.objects.get_or_create(
-        width=Decimal(str(width)),
-        height=Decimal(str(height)),
-        defaults={"name": name},
-    )
+    size = SimpleNamespace(width=Decimal(str(width)), height=Decimal(str(height)))
     return size
 
 
-def _make_template(
+def _make_profile(
     *,
-    name="Spec Template",
+    name="Spec Profile",
     sheet=(936, 1368),
     cut=(252, 144),
     bleed=9,
@@ -300,17 +298,16 @@ def _make_template(
     print_barcode=True,
     gutters=(0, 0),
     margins=(0, 0, 0, 0),
-    stock=None,
-    printer_profile=None,
-    profile_name=None,
 ):
     sheet_size = _size(f"{sheet[0]}x{sheet[1]}", *sheet)
     cut_size = _size(f"{cut[0]}x{cut[1]}", *cut)
-    profile = CutterProfile.objects.create(
-        name=profile_name or f"Profile {name}",
+    return CutterProfile.objects.create(
+        name=name,
         duplo_code=duplo,
-        sheet_size=sheet_size,
-        cut_size=cut_size,
+        sheet_width=sheet_size.width,
+        sheet_height=sheet_size.height,
+        cut_width=cut_size.width,
+        cut_height=cut_size.height,
         bleed=Decimal(str(bleed)),
         margin_left=Decimal(str(margins[0])),
         margin_right=Decimal(str(margins[1])),
@@ -326,13 +323,6 @@ def _make_template(
         barcode_height=Decimal(str(barcode[3])),
         print_barcode=print_barcode,
     )
-    template = ImpositionTemplate.objects.create(
-        name=name,
-        cutter_profile=profile,
-        printer_profile=printer_profile,
-        paper_stock=stock,
-    )
-    return template, profile
 
 
 def test_job_spec_is_immutable_and_round_trips_dict():
@@ -342,19 +332,16 @@ def test_job_spec_is_immutable_and_round_trips_dict():
     stock.fiery_media_weight = "81_91"
     stock.fiery_media_color = "White"
     stock.fiery_print_size = "13x19"
+    stock.duplex = "duplex_long"
     stock.save()
-    printer = PrinterProfile.objects.create(
-        name="Roundtrip Profile", paper_stock=stock, copies=2, duplex="duplex_long"
-    )
-    template, _profile = _make_template(
-        name="Roundtrip Template", stock=stock, printer_profile=printer
-    )
-    spec = resolve_job_spec(template)
+    profile = _make_profile(name="Roundtrip Cutter Profile")
+    spec = resolve_option_job_spec(cutter_profile=profile, paper_stock=stock)
     assert isinstance(spec, JobSpec)
     assert spec.version == JOB_SPEC_VERSION
     assert spec.media.pcmid == "123"
     assert spec.media.paper_stock_key == "13x19-60-omnilux"
-    assert spec.print.source == "printer_profile"
+    assert spec.print.source == "paper_stock"
+    assert spec.print.duplex == "duplex_long"
     assert spec.geometry.duplo_code == "003"
     with pytest.raises(FrozenInstanceError):
         spec.geometry.sheet_width = 1
@@ -363,62 +350,61 @@ def test_job_spec_is_immutable_and_round_trips_dict():
 
 
 def test_resolver_uses_stock_override_and_validates_sheet_match():
-    template, _profile = _make_template(name="Override Template")
+    profile = _make_profile(name="Override Profile")
     matching = PaperStock.objects.get(key="13x19-60-omnilux")
     wrong = PaperStock.objects.get(key="8.5x11-60-omnilux")
-    spec = resolve_job_spec(template, paper_stock_override=matching)
+    spec = resolve_option_job_spec(cutter_profile=profile, paper_stock=matching)
     assert spec.media.paper_stock_key == matching.key
     with pytest.raises(JobSpecError, match="does not match cutter profile sheet"):
-        resolve_job_spec(template, paper_stock_override=wrong)
+        resolve_option_job_spec(cutter_profile=profile, paper_stock=wrong)
     envelope = PaperStock.objects.get(key="env-a9-24-wove")
     with pytest.raises(JobSpecError, match="no press sheet size"):
-        resolve_job_spec(template, paper_stock_override=envelope)
+        resolve_option_job_spec(cutter_profile=profile, paper_stock=envelope)
 
 
 def test_resolver_rejects_grid_overflow_from_cutter_profile():
-    template, profile = _make_template(
+    profile = _make_profile(
         name="Overflow Profile", cut=(432, 432), columns=3, rows=1, bleed=0
     )
     with pytest.raises(JobSpecError, match="does not fit"):
-        resolve_job_spec(template)
+        resolve_profile_geometry(profile)
     assert profile.grid_fits_sheet is False
 
 
 def test_resolver_validates_live_fiery_v4_property_constraints():
-    valid_profile = PrinterProfile.objects.create(
-        name="Valid Property Profile",
-        fiery_options={"EFMediaType": "Plain", "EFPrintSize": "13x19"},
-    )
-    template, _profile = _make_template(
-        name="Property Validation Profile", duplo="003", printer_profile=valid_profile
-    )
+    stock = PaperStock.objects.get(key="13x19-60-omnilux")
+    stock.fiery_options = {"EFMediaType": "Plain", "EFPrintSize": "13x19"}
+    stock.save()
+    profile = _make_profile(name="Property Validation Profile", duplo="003")
     properties = [
         {"id": "EFMediaType", "values": ["Plain", "CoatedMatteOffset"]},
         {"id": "EFPrintSize", "values": ["13x19"]},
     ]
-    spec = resolve_job_spec(template, fiery_properties=properties)
+    spec = resolve_option_job_spec(
+        cutter_profile=profile,
+        paper_stock=stock,
+        fiery_properties=properties,
+    )
     assert spec.print.attributes["EFMediaType"] == "Plain"
 
-    bad_profile = PrinterProfile.objects.create(
-        name="Bad Property Profile",
-        fiery_options={"EFMediaType": "BogusMedia"},
-    )
-    template2, _ = _make_template(
-        name="Bad Property Template", printer_profile=bad_profile
-    )
+    stock.fiery_options = {"EFMediaType": "BogusMedia"}
+    stock.save()
+    profile2 = _make_profile(name="Bad Property Cutter Profile")
     with pytest.raises(JobSpecError, match="EFMediaType"):
-        resolve_job_spec(template2, fiery_properties=properties)
+        resolve_option_job_spec(
+            cutter_profile=profile2,
+            paper_stock=stock,
+            fiery_properties=properties,
+        )
 
 
 def test_resolver_carries_cutter_line_lists_and_profile_duplo():
-    template, profile = _make_template(
-        name="Lines Template", duplo="049", print_barcode=False
-    )
+    profile = _make_profile(name="Lines Profile", duplo="049", print_barcode=False)
     profile.crease_lines = [{"x": 100, "y1": 0, "y2": 100}]
     profile.slit_lines = [{"x": 50}]
     profile.perforation_lines = [{"y": 200}]
     profile.save()
-    spec = resolve_job_spec(template)
+    spec = resolve_option_job_spec(cutter_profile=profile)
     assert spec.geometry.duplo_code == "049"
     assert spec.geometry.print_barcode is False
     assert spec.geometry.crease_lines == ({"x": 100, "y1": 0, "y2": 100},)
@@ -426,14 +412,16 @@ def test_resolver_carries_cutter_line_lists_and_profile_duplo():
     assert spec.geometry.perforation_lines == ({"y": 200},)
 
 
-def test_template_26_cut_size_works_through_cutter_profile_size_without_printsize():
+def test_profile_cut_dimensions_drive_job_spec_geometry():
     sheet_size = _size("13x19", 936, 1368)
     cut_size = _size("6x9", 432, 648)
     profile = CutterProfile.objects.create(
-        name="Template 26 Profile",
+        name="S13_6x9_4up_Half_Crease_Bleed Profile",
         duplo_code="049",
-        sheet_size=sheet_size,
-        cut_size=cut_size,
+        sheet_width=sheet_size.width,
+        sheet_height=sheet_size.height,
+        cut_width=cut_size.width,
+        cut_height=cut_size.height,
         bleed=Decimal("9"),
         columns=2,
         rows=2,
@@ -442,30 +430,29 @@ def test_template_26_cut_size_works_through_cutter_profile_size_without_printsiz
         barcode_width=Decimal("57.6"),
         barcode_height=Decimal("18"),
     )
-    template = ImpositionTemplate.objects.create(
-        name="S13_6x9_4up_Half_Crease_Bleed",
-        cutter_profile=profile,
-    )
-    assert template.cut_size.pk == cut_size.pk
-    assert cut_size.name == "6x9"
-    spec = resolve_job_spec(template)
+    assert profile.cut_width == Decimal("432")
+    assert profile.cut_height == Decimal("648")
+    spec = resolve_option_job_spec(cutter_profile=profile)
     assert spec.geometry.cut_width == 432.0
     assert spec.geometry.cut_height == 648.0
     assert spec.geometry.duplo_code == "049"
-    layout = get_template_effective_margins(template)
+    target = profile_imposition_target(profile, name="S13_6x9_4up_Half_Crease_Bleed")
+    layout = get_template_effective_margins(target)
     assert layout["cell_w"] == pytest.approx(450.0)
     assert layout["cell_h"] == pytest.approx(666.0)
 
 
 @pytest.mark.parametrize("row", LIVE_17_TEMPLATES, ids=lambda r: r["name"])
-def test_17_live_shaped_templates_resolved_geometry_matches_legacy(row):
+def test_17_live_shaped_profiles_resolved_geometry_matches_legacy(row):
     sheet_size = _size(f"{row['sheet'][0]}x{row['sheet'][1]}", *row["sheet"])
     cut_size = _size(f"{row['cut'][0]}x{row['cut'][1]}", *row["cut"])
     profile = CutterProfile.objects.create(
         name=f"Live Profile {row['name']}",
         duplo_code=row["template_duplo"],
-        sheet_size=sheet_size,
-        cut_size=cut_size,
+        sheet_width=sheet_size.width,
+        sheet_height=sheet_size.height,
+        cut_width=cut_size.width,
+        cut_height=cut_size.height,
         bleed=Decimal(str(row["bleed"])),
         margin_left=Decimal(str(row["profile_margins"][0])),
         margin_right=Decimal(str(row["profile_margins"][1])),
@@ -485,12 +472,8 @@ def test_17_live_shaped_templates_resolved_geometry_matches_legacy(row):
         barcode_height=Decimal(str(row["barcode"][3])),
         print_barcode=row["print_barcode"],
     )
-    template = ImpositionTemplate.objects.create(
-        name=row["name"],
-        cutter_profile=profile,
-    )
 
-    geometry, warnings = resolve_geometry(template)
+    geometry, warnings = resolve_profile_geometry(profile)
     assert warnings == []
     assert geometry.source == "cutter_profile"
     assert geometry.sheet_width == pytest.approx(row["sheet"][0])
@@ -521,8 +504,8 @@ def test_17_live_shaped_templates_resolved_geometry_matches_legacy(row):
 
 
 def test_gutters_are_reflected_in_cell_rects():
-    template, _profile = _make_template(
-        name="Gutter Template",
+    profile = _make_profile(
+        name="Gutter Profile",
         sheet=(1000, 1000),
         cut=(300, 300),
         bleed=0,
@@ -530,7 +513,7 @@ def test_gutters_are_reflected_in_cell_rects():
         rows=2,
         gutters=(100, 50),
     )
-    geometry, _warnings = resolve_geometry(template)
+    geometry, _warnings = resolve_profile_geometry(profile)
     assert geometry.cell_width == pytest.approx(300)
     first = geometry.cells[0]
     second_col = geometry.cells[1]

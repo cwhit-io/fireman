@@ -9,9 +9,9 @@ urlpatterns = [
     path("upload/", views.JobUploadView.as_view(), name="upload"),
     path("<uuid:pk>/", views.JobDetailView.as_view(), name="detail"),
     path(
-        "<uuid:pk>/apply-template/",
-        views.JobApplyTemplateView.as_view(),
-        name="apply_template",
+        "<uuid:pk>/apply-option/",
+        views.JobApplyOptionView.as_view(),
+        name="apply_option",
     ),
     path(
         "<uuid:pk>/paper-stock/",

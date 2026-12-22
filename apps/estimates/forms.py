@@ -4,8 +4,8 @@ from django import forms
 from django.forms import formset_factory
 
 from apps.cutter.models import CutterProfile
-from apps.impose.forms import SizeSelect
-from apps.impose.models import ImpositionTemplate, Product, ProductCategory
+from apps.impose.forms import InchesDecimalField, points_to_inches_text
+from apps.impose.models import Product, ProductCategory
 
 from .models import PaperStock
 from .pricing import (
@@ -33,7 +33,6 @@ SPEC_KEYS = (
     "job_type",
     "quantity",
     "category",
-    "template",
     "product",
     "option",
     "stock_key",
@@ -97,7 +96,14 @@ class EstimateHeaderForm(forms.Form):
 
 
 class PaperStockAdminForm(forms.ModelForm):
-    """Admin form for local paper identity + pricing (Fiery attrs are readonly)."""
+    """Admin form for local paper identity + pricing (Fiery attrs are readonly).
+
+    Press sheet dimensions are entered in inches and stored as point columns
+    (the Size FK picker is retired).
+    """
+
+    sheet_width = InchesDecimalField(label="Sheet width (in)")
+    sheet_height = InchesDecimalField(label="Sheet height (in)")
 
     class Meta:
         model = PaperStock
@@ -106,7 +112,8 @@ class PaperStockAdminForm(forms.ModelForm):
             "name",
             "kind",
             "active",
-            "sheet_size",
+            "sheet_width",
+            "sheet_height",
             "core",
             "cmp_item",
             "carton",
@@ -123,14 +130,14 @@ class PaperStockAdminForm(forms.ModelForm):
         self.fields[
             "kind"
         ].help_text = "Sheets need a press sheet size; envelopes leave it blank."
-        self.fields["sheet_size"].widget = SizeSelect()
-        self.fields["sheet_size"].widget.choices = self.fields["sheet_size"].choices
-        self.fields["sheet_size"].label = "Sheet size"
-        self.fields[
-            "sheet_size"
-        ].help_text = (
-            "Press sheet geometry in points. Must match a paired cutter profile."
-        )
+        for name in ("sheet_width", "sheet_height"):
+            # Stored values are points; show inches in the input.
+            value = self.initial.get(name)
+            if value is not None and not self.is_bound:
+                self.initial[name] = points_to_inches_text(value)
+            self.fields[
+                name
+            ].help_text = "Press sheet geometry. Must match a paired cutter profile."
         self.fields["price_per_m"].label = "Price per 1,000"
         self.fields[
             "price_per_m"
@@ -138,47 +145,6 @@ class PaperStockAdminForm(forms.ModelForm):
         self.fields["carton"].widget.attrs.setdefault("step", "1")
         self.fields["price_per_m"].widget.attrs.setdefault("step", "0.01")
         self.fields["notes"].widget.attrs.setdefault("rows", 2)
-
-
-DIM_TOLERANCE_PT = Decimal("0.01")
-
-
-def map_template_to_product_option(template_pk):
-    """Map a legacy ImpositionTemplate reference to ``(product_pk, cutter_pk)``.
-
-    Saved estimate lines created before the Option A cutover reference an
-    ImpositionTemplate in their ``template`` key. The template's paired cutter
-    profile maps to the Product whose final dimensions equal the profile's cut
-    dimensions (exact, then 0.01 pt tolerance), and to that profile as the
-    derived option. Returns ``(None, cutter_pk)`` when no active Product
-    matches (the caller keeps the legacy template path as fallback) and
-    ``(None, None)`` when the template or its profile is gone.
-    """
-    from apps.impose.options import cutter_cut_dims
-
-    template = (
-        ImpositionTemplate.objects.select_related("cutter_profile__cut_size")
-        .filter(pk=template_pk)
-        .first()
-    )
-    if template is None or template.cutter_profile_id is None:
-        return (None, None)
-    profile = template.cutter_profile
-    dims = cutter_cut_dims(profile)
-    product = None
-    if dims is not None:
-        product = Product.objects.filter(
-            is_active=True, final_width=dims[0], final_height=dims[1]
-        ).first()
-        if product is None:
-            for candidate in Product.objects.filter(is_active=True):
-                if (
-                    abs(candidate.final_width - dims[0]) <= DIM_TOLERANCE_PT
-                    and abs(candidate.final_height - dims[1]) <= DIM_TOLERANCE_PT
-                ):
-                    product = candidate
-                    break
-    return (product.pk if product is not None else None, profile.pk)
 
 
 class EstimateLineForm(forms.Form):
@@ -209,13 +175,6 @@ class EstimateLineForm(forms.Form):
         initial=1,
         label="Pieces per sheet",
         widget=forms.NumberInput(attrs={**INPUT, "min": 1, "max": 100}),
-    )
-    # Legacy Size select (ImpositionTemplate). Kept so saved lines created
-    # before the Product cutover still resolve; new lines use product+option.
-    template = forms.ChoiceField(
-        required=False,
-        label="Size",
-        widget=forms.Select(attrs={**SELECT, "x-model": "size", "x-ref": "size"}),
     )
     product = forms.ChoiceField(
         required=False,
@@ -419,9 +378,6 @@ class EstimateLineForm(forms.Form):
                 ("custom", "Custom"),
             ]
         )
-        self.fields["template"].choices = [("", "Choose a size…")] + [
-            (str(t.pk), t.name) for t in ImpositionTemplate.objects.order_by("name")
-        ]
         self.fields["product"].choices = [("", "Choose a size…")] + [
             (str(p.pk), p.name)
             for p in Product.objects.filter(is_active=True).order_by("name")
@@ -464,41 +420,24 @@ class EstimateLineForm(forms.Form):
         elif not cleaned.get("job_type"):
             cleaned["job_type"] = "sheet"
         job = cleaned.get("job_type")
-        # Copies per sheet come from the product's layout option, from the
-        # legacy template (saved lines), or from the typed count for Custom.
+        # Copies per sheet come from the product's layout option, or from
+        # the typed count for Custom.
         is_custom = category == "custom"
         typed_pieces = cleaned.get("pieces_per_sheet") or 1
         cleaned["sheets_per_piece"] = 1
         cleaned["pieces_per_sheet"] = 1
         if is_custom:
-            cleaned["template"] = ""
             cleaned["product"] = ""
             cleaned["option"] = ""
             cleaned["pieces_per_sheet"] = typed_pieces
         elif job == "sheet" and cleaned.get("product"):
             # Option A path: Product + derived layout option.
-            cleaned["template"] = ""
             profile = self._resolve_product_option(
                 cleaned.get("product"), cleaned.get("option")
             )
             if profile is not None:
                 cleaned["option"] = str(profile.pk)
                 self._apply_option_geometry(profile, cleaned)
-        elif job == "sheet" and cleaned.get("template"):
-            # Legacy fallback: saved lines that still reference a template.
-            template = ImpositionTemplate.objects.filter(pk=cleaned["template"]).first()
-            if template:
-                from apps.impose.jobspec import resolve_geometry
-
-                geometry, _warnings = resolve_geometry(
-                    template, validate_fit=False, warn=False
-                )
-                cleaned["pieces_per_sheet"] = max(
-                    1, int(geometry.columns) * int(geometry.rows)
-                )
-                self._validate_stock_fit(
-                    geometry.sheet_width, geometry.sheet_height, cleaned
-                )
         elif job == "sheet":
             self.add_error("product", "Pick a size. Copies per sheet come from it.")
         # Staples are set by the kind: a booklet is saddle-stitched with two.
@@ -658,20 +597,6 @@ def initial_from_spec(spec: dict) -> dict:
         data["category"] = data["job_type"]
     if data.get("job_type") == "cut_9_5x13":
         data["cut_stock_key"] = data.get("stock_key") or DEFAULT_13X19_STOCK
-    # Saved lines from before the Product cutover reference a template; map it
-    # through the derived options so the new Size/Layout selects show it. When
-    # the mapped pairing is no longer a valid derived option (inactive profile,
-    # missing stock), the legacy template select stays as the fallback.
-    if not data.get("product") and data.get("template"):
-        product_pk, cutter_pk = map_template_to_product_option(data["template"])
-        if product_pk is not None and cutter_pk is not None:
-            from apps.impose.options import derive_option_groups
-
-            product = Product.objects.filter(pk=product_pk, is_active=True).first()
-            groups = derive_option_groups(product) if product is not None else []
-            if any(group.cutter_profile.pk == cutter_pk for group in groups):
-                data["product"] = str(product_pk)
-                data["option"] = str(cutter_pk)
     return data
 
 

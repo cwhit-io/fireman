@@ -24,11 +24,11 @@ def process_job_task(job_id: str) -> None:
     """
     Processing pipeline for a print job (steps 2–3 of the full workflow):
 
-    Upload  →  Preflight  →  Impose (Using Template Settings)  →  Send to Printer
+    Upload  →  Preflight  →  Impose (using the product option)  →  Send to Printer
 
     This task handles:
     1. Run preflight (when not already run) and extract PDF metadata
-    2. Impose the PDF using the template's settings (streaming I/O)
+    2. Impose the PDF using the product option's cutter profile (streaming I/O)
     3. Generate thumbnail (best-effort, after imposition so preview is not blocked)
 
     Sending to the printer is a manual operator action from the job detail page.
@@ -43,10 +43,6 @@ def process_job_task(job_id: str) -> None:
 
     try:
         job = PrintJob.objects.select_related(
-            "imposition_template__cutter_profile__sheet_size",
-            "imposition_template__cutter_profile__cut_size",
-            "imposition_template__printer_profile__paper_stock",
-            "printer_profile",
             "paper_stock",
             "product",
             "cutter_profile",

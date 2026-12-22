@@ -438,7 +438,7 @@ def map_job_spec_to_fiery_attributes(
 ) -> tuple[dict[str, str], list[str]]:
     """Map an immutable JobSpec to Fiery API attributes.
 
-    Print settings come from ``spec.print`` (PrinterProfile settings and raw
+    Print settings come from ``spec.print`` (PaperStock preset settings and raw
     Fiery options); media identity comes from ``spec.media`` (PaperStock
     ``pcmid`` plus catalog media attributes) and overrides legacy media options
     when present.  Returns ``(attributes, warnings)``; ``pcmid`` is included in
@@ -516,7 +516,7 @@ def map_job_spec_to_fiery_attributes(
 
     if not bool(getattr(print_spec, "hold", False)):
         warnings.append(
-            "PrinterProfile hold is false; the Fiery API transport is Hold-only "
+            "Print preset hold is false; the Fiery API transport is Hold-only "
             "and will still submit to the Hold queue."
         )
 

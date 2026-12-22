@@ -7,8 +7,8 @@ import pytest
 
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
-from apps.impose.jobspec import JobSpecError, resolve_job_spec
-from apps.impose.models import ImpositionTemplate, Product, Size
+from apps.impose.jobspec import JobSpecError
+from apps.impose.models import Product
 from apps.impose.options import (
     crease_label,
     cutter_cut_dims,
@@ -16,15 +16,9 @@ from apps.impose.options import (
     default_option,
     derive_option_groups,
     derive_options,
-    mapped_printer_profile,
     resolve_product_job_spec,
     stock_sheet_dims,
 )
-from apps.impose.product_backfill import (
-    backfill_cutter_profile_dimensions,
-    backfill_paper_stock_dimensions,
-)
-from apps.routing.models import PrinterProfile
 
 pytestmark = pytest.mark.django_db
 
@@ -35,26 +29,39 @@ NO_CREASE_SETTINGS = {
 
 
 def _size(width, height, name):
-    size, _ = Size.objects.get_or_create(
-        width=Decimal(str(width)),
-        height=Decimal(str(height)),
-        defaults={"name": name},
+    """Dimension values in points (the Size table is retired)."""
+    return SimpleNamespace(
+        width=Decimal(str(width)), height=Decimal(str(height)), name=name
     )
-    if size.name != name:
-        size.name = name
-        size.save(update_fields=["name"])
-    return size
+
+
+def _dims(size):
+    if size is None:
+        return {"width": None, "height": None}
+    return {"width": size.width, "height": size.height}
 
 
 def _profile(name, cut_size, sheet_size, **fields):
+    cut = _dims(cut_size)
+    sheet = _dims(sheet_size)
     return CutterProfile.objects.create(
-        name=name, cut_size=cut_size, sheet_size=sheet_size, **fields
+        name=name,
+        cut_width=cut["width"],
+        cut_height=cut["height"],
+        sheet_width=sheet["width"],
+        sheet_height=sheet["height"],
+        **fields,
     )
 
 
 def _stock(key, name, sheet_size, **fields):
+    sheet = _dims(sheet_size)
     return PaperStock.objects.create(
-        key=key, name=name, sheet_size=sheet_size, **fields
+        key=key,
+        name=name,
+        sheet_width=sheet["width"],
+        sheet_height=sheet["height"],
+        **fields,
     )
 
 
@@ -122,33 +129,24 @@ def world(db):
         name="6 × 9 in", final_width=Decimal("432.000"), final_height=Decimal("648.000")
     )
 
-    pp13 = PrinterProfile.objects.create(
-        name="Opt 13x19 Cover",
-        paper_stock=stock13c,
-        copies=2,
-        duplex="duplex_long",
-        color_mode="color",
-        finishing="trim",
-        fiery_options={"EFMediaType": "Plain", "EFPrintSize": "13x19"},
-        printer_queue="fiery_hold",
-        hold=True,
-    )
-    pp12 = PrinterProfile.objects.create(
-        name="Opt 12x18 Cover",
-        paper_stock=stock12a,
-        duplex="duplex_long",
-        fiery_options={"EFPrintSize": "TabloidExtra"},
-        printer_queue="fiery_hold",
-        hold=True,
-    )
-    pp_letter = PrinterProfile.objects.create(
-        name="Opt Letter BW",
-        paper_stock=stock_letter,
-        color_mode="bw",
-        fiery_options={"EFColorMode": "Grayscale"},
-        printer_queue="fiery_hold",
-        hold=True,
-    )
+    # Print presets live on the stocks themselves (PrinterProfile dropped).
+    stock13c.duplex = "duplex_long"
+    stock13c.color_mode = "color"
+    stock13c.finishing = "trim"
+    stock13c.fiery_options = {"EFMediaType": "Plain", "EFPrintSize": "13x19"}
+    stock13c.printer_queue = "fiery_hold"
+    stock13c.hold = True
+    stock13c.save()
+    stock12a.duplex = "duplex_long"
+    stock12a.fiery_options = {"EFPrintSize": "TabloidExtra"}
+    stock12a.printer_queue = "fiery_hold"
+    stock12a.hold = True
+    stock12a.save()
+    stock_letter.color_mode = "bw"
+    stock_letter.fiery_options = {"EFColorMode": "Grayscale"}
+    stock_letter.printer_queue = "fiery_hold"
+    stock_letter.hold = True
+    stock_letter.save()
 
     return SimpleNamespace(
         cut5x7=cut5x7,
@@ -174,9 +172,6 @@ def world(db):
         cp_nosheet=cp_nosheet,
         product5x7=product5x7,
         product6x9=product6x9,
-        pp13=pp13,
-        pp12=pp12,
-        pp_letter=pp_letter,
     )
 
 
@@ -249,27 +244,18 @@ def test_inactive_profiles_and_stocks_excluded_unless_requested(world):
     assert "opt-12x18-b" in keys
 
 
-def test_dimension_readers_prefer_columns_then_fall_back_to_fks(world):
-    # Created via the ORM the Stage 1 columns are NULL: FK fallback applies.
-    assert world.cp12_flat.cut_width is None
-    assert cutter_cut_dims(world.cp12_flat) == (Decimal("360.000"), Decimal("504.000"))
-    assert cutter_sheet_dims(world.cp12_flat) == (
-        Decimal("864.000"),
-        Decimal("1296.000"),
-    )
-    assert world.stock12a.sheet_width is None
-    assert stock_sheet_dims(world.stock12a) == (Decimal("864.000"), Decimal("1296.000"))
+def test_dimension_readers_are_column_only(world):
+    # Readers read the denormalized columns written at creation/import time.
+    assert cutter_cut_dims(world.cp12_flat) == (Decimal("360"), Decimal("504"))
+    assert cutter_sheet_dims(world.cp12_flat) == (Decimal("864"), Decimal("1296"))
+    assert stock_sheet_dims(world.stock12a) == (Decimal("864"), Decimal("1296"))
 
-    # After the backfill the columns carry the same values.
-    backfill_cutter_profile_dimensions(CutterProfile)
-    backfill_paper_stock_dimensions(PaperStock)
-    world.cp12_flat.refresh_from_db()
-    world.stock12a.refresh_from_db()
-    assert world.cp12_flat.cut_width == Decimal("360.000")
-    assert cutter_cut_dims(world.cp12_flat) == (Decimal("360.000"), Decimal("504.000"))
-    assert stock_sheet_dims(world.stock12a) == (Decimal("864.000"), Decimal("1296.000"))
-    # Pairing is unchanged whether dims come from columns or FKs.
-    assert len(derive_options(world.product5x7)) == 6
+    # Rows without columns (never imported/backfilled) read as no geometry.
+    bare = CutterProfile.objects.create(name="Bare Profile")
+    assert cutter_cut_dims(bare) is None
+    assert cutter_sheet_dims(bare) is None
+    bare_stock = PaperStock.objects.create(key="bare-stock", name="Bare Stock")
+    assert stock_sheet_dims(bare_stock) is None
 
 
 # ── Labels ─────────────────────────────────────────────────────────────────
@@ -358,86 +344,29 @@ def test_default_option_ignores_invalid_explicit_defaults(world):
     assert default_option(world.product5x7) is None
 
 
-# ── PrinterProfile mapping helper ──────────────────────────────────────────
-
-
-def test_mapped_printer_profile(world):
-    assert mapped_printer_profile(world.stock13c) == world.pp13
-    assert mapped_printer_profile(world.stock13d) is None
-    assert mapped_printer_profile(None) is None
-
-
-def test_mapped_printer_profile_ignores_debug_and_prefers_active(world):
-    PrinterProfile.objects.create(
-        name="Opt PDF Debug",
-        paper_stock=world.stock13d,
-        printer_queue="PDF",
-        hold=False,
-    )
-    assert mapped_printer_profile(world.stock13d) is None
-
-    inactive = PrinterProfile.objects.create(
-        name="Opt Inactive PP", paper_stock=world.stock13d, active=False
-    )
-    # Only inactive + debug map to the stock: the inactive one is the mapping.
-    assert mapped_printer_profile(world.stock13d) == inactive
-
-    active = PrinterProfile.objects.create(
-        name="Opt Active PP", paper_stock=world.stock13d, active=True
-    )
-    assert mapped_printer_profile(world.stock13d) == active
-
-
 # ── Resolver parity with template resolution ───────────────────────────────
 
 
-def _assert_same_spec(spec_a, spec_b):
-    assert spec_a.geometry.to_dict() == spec_b.geometry.to_dict()
-    assert spec_a.media.to_dict() == spec_b.media.to_dict()
-    assert spec_a.print.to_dict() == spec_b.print.to_dict()
-    assert list(spec_a.warnings) == list(spec_b.warnings)
-
-
-def test_resolve_product_job_spec_matches_template_with_explicit_profile(world):
-    template = ImpositionTemplate.objects.create(
-        name="Opt T13",
-        cutter_profile=world.cp13_flat,
-        paper_stock=world.stock13c,
-        printer_profile=world.pp13,
-    )
-    spec_template = resolve_job_spec(template, validate_fiery=False)
-    spec_option = resolve_product_job_spec(
+def test_resolve_product_job_spec_uses_stock_preset(world):
+    spec = resolve_product_job_spec(
         world.product5x7,
         world.cp13_flat,
         world.stock13c,
-        printer_profile=world.pp13,
         validate_fiery=False,
     )
-    _assert_same_spec(spec_option, spec_template)
-    assert spec_option.template_id is None
-    assert spec_option.template_name == "5 × 7 in"
-    # copies comes from the PrinterProfile on both paths.
-    assert spec_option.print.copies == 2
+    assert spec.template_id is None
+    assert spec.template_name == "5 × 7 in"
+    assert spec.print.source == "paper_stock"
+    assert spec.print.printer_profile_name == world.stock13c.name
+    assert spec.print.duplex == "duplex_long"
+    assert spec.print.color_mode == "color"
+    assert spec.print.finishing == "trim"
+    assert spec.media.paper_stock_key == world.stock13c.key
+    assert spec.geometry.sheet_width == 936.0
+    assert spec.geometry.sheet_height == 1368.0
 
 
-def test_resolve_product_job_spec_default_uses_mapped_profile(world):
-    template = ImpositionTemplate.objects.create(
-        name="Opt T13",
-        cutter_profile=world.cp13_flat,
-        paper_stock=world.stock13c,
-        printer_profile=world.pp13,
-    )
-    spec_template = resolve_job_spec(template, validate_fiery=False)
-    # No explicit printer_profile: the stock-mapped profile is found.
-    spec_option = resolve_product_job_spec(
-        world.product5x7, world.cp13_flat, world.stock13c, validate_fiery=False
-    )
-    _assert_same_spec(spec_option, spec_template)
-    assert spec_option.print.source == "printer_profile"
-    assert spec_option.print.printer_profile_id == world.pp13.pk
-
-
-def test_resolve_product_job_spec_falls_back_to_stock_preset(world):
+def test_resolve_product_job_spec_reads_all_stock_preset_fields(world):
     stock = world.stock13d
     stock.duplex = "simplex"
     stock.color_mode = "bw"
@@ -482,80 +411,43 @@ def test_resolve_product_job_spec_rejects_sheet_mismatch(world):
         )
 
 
-def test_job_spec_parity_across_template_archetypes(world):
-    """Every current template archetype resolves identically via the option path."""
+def test_job_spec_resolution_across_option_archetypes(world):
+    """Every option archetype resolves through the option path."""
     stock13d = world.stock13d
     stock13d.duplex = "duplex_short"
     stock13d.fiery_options = {"EFPrintSize": "13x19"}
     stock13d.save()
 
-    templates = [
-        # 12×18 cover: profile mapped to the template's stock.
-        ImpositionTemplate.objects.create(
-            name="Opt T12",
-            cutter_profile=world.cp12_flat,
-            paper_stock=world.stock12a,
-            printer_profile=world.pp12,
-        ),
-        # 13×19 cover.
-        ImpositionTemplate.objects.create(
-            name="Opt T13",
-            cutter_profile=world.cp13_flat,
-            paper_stock=world.stock13c,
-            printer_profile=world.pp13,
-        ),
-        # Letter, black & white.
-        ImpositionTemplate.objects.create(
-            name="Opt TLetter",
-            cutter_profile=world.cp_letter,
-            paper_stock=world.stock_letter,
-            printer_profile=world.pp_letter,
-        ),
-        # Creased 5×7 on 13×19 with no PrinterProfile paired.
-        ImpositionTemplate.objects.create(
-            name="Opt TNoPP",
-            cutter_profile=world.cp13_creased,
-            paper_stock=stock13d,
-        ),
+    archetypes = [
+        (world.cp12_flat, world.stock12a),
+        (world.cp13_flat, world.stock13c),
+        (world.cp_letter, world.stock_letter),
+        (world.cp13_creased, stock13d),
     ]
 
-    for template in templates:
-        cut_size = template.cutter_profile.cut_size
+    for profile, stock in archetypes:
+        cut_dims = cutter_cut_dims(profile)
         product, _ = Product.objects.get_or_create(
-            final_width=cut_size.width,
-            final_height=cut_size.height,
-            defaults={"name": f"Product for {template.name}"},
+            final_width=cut_dims[0],
+            final_height=cut_dims[1],
+            defaults={"name": f"Product for {profile.name}"},
         )
-        spec_template = resolve_job_spec(template, validate_fiery=False)
-
-        # Explicit profile: full parity including print settings.
-        spec_option = resolve_product_job_spec(
+        spec = resolve_product_job_spec(
             product,
-            template.cutter_profile,
-            template.paper_stock,
-            printer_profile=template.printer_profile,
+            profile,
+            stock,
             validate_fiery=False,
         )
-        assert spec_option.geometry.to_dict() == spec_template.geometry.to_dict()
-        assert spec_option.media.to_dict() == spec_template.media.to_dict()
-        if template.printer_profile_id:
-            assert spec_option.print.to_dict() == spec_template.print.to_dict()
-            assert list(spec_option.warnings) == list(spec_template.warnings)
+        sheet_dims = cutter_sheet_dims(profile)
+        assert spec.geometry.sheet_width == float(sheet_dims[0])
+        assert spec.geometry.sheet_height == float(sheet_dims[1])
+        assert spec.media.paper_stock_key == stock.key
+        assert spec.print.source == "paper_stock"
 
-        # Default resolution: geometry/media always parity; print follows the
-        # stock-mapped profile when one exists, else the stock's folded preset.
+        # Resolution is deterministic: same option, same spec.
         spec_default = resolve_product_job_spec(
-            product,
-            template.cutter_profile,
-            template.paper_stock,
-            validate_fiery=False,
+            product, profile, stock, validate_fiery=False
         )
-        assert spec_default.geometry.to_dict() == spec_template.geometry.to_dict()
-        assert spec_default.media.to_dict() == spec_template.media.to_dict()
-        if template.printer_profile_id and (
-            mapped_printer_profile(template.paper_stock) is not None
-        ):
-            assert spec_default.print.to_dict() == spec_template.print.to_dict()
-        elif template.printer_profile_id is None:
-            assert spec_default.print.source == "paper_stock"
-            assert spec_default.print.duplex == "duplex_short"
+        assert spec_default.geometry.to_dict() == spec.geometry.to_dict()
+        assert spec_default.media.to_dict() == spec.media.to_dict()
+        assert spec_default.print.to_dict() == spec.print.to_dict()

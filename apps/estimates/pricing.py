@@ -115,11 +115,7 @@ def active_paper_stocks() -> list:
     """Return active PaperStock rows in stable legacy order."""
     from .models import PaperStock
 
-    return list(
-        PaperStock.objects.filter(active=True)
-        .select_related("sheet_size")
-        .order_by("id")
-    )
+    return list(PaperStock.objects.filter(active=True).order_by("id"))
 
 
 def active_stocks() -> list[Stock]:
@@ -131,7 +127,7 @@ def _stock_by_key(key: str) -> Stock | None:
     """Resolve any PaperStock key (including historical inactive rows)."""
     from .models import PaperStock
 
-    row = PaperStock.objects.select_related("sheet_size").filter(key=key).first()
+    row = PaperStock.objects.filter(key=key).first()
     if row is None:
         return None
     return stock_from_paper_stock(row)

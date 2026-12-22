@@ -1,12 +1,59 @@
-# Ember Print Engine — Target Model and Stage 1 Foundation
+# Ember Print Engine — Final Model (Option A, lane G complete)
 
-This document captures the target structure/engine proposed in the
-2026-12-22 Ember cutter/press/template proposal and the **Stage 1** additive
-foundation shipped in this repository. Stage 1 deliberately keeps every
-existing runtime path working (dual-read / old fields retained) while building
-the new data foundation, backfills, admin, and Fiery paper-catalog sync.
+> **Final state (2026-12-22, lane G retirement complete).** The print engine
+> is now exactly four tables — **Product**, **ProductCategory**,
+> **CutterProfile**, **PaperStock** — plus the PrintJob/MailMergeJob reference
+> fields and JobSpec snapshots. The legacy `ImpositionTemplate`, `Size`,
+> `PrinterProfile`, `PrintSize`, `CutterProgram`, and `RoutingPreset` tables
+> are dropped. Everything below the "Final state" marker is the historical
+> stage-by-stage design record, kept for context.
+>
+> ## Final state summary
+>
+> - **`Product`** (`apps/impose/models.py`) — one row per final cut size:
+>   `name`, `final_width`/`final_height` (points), `category` FK, thumbnail,
+>   Canva URL, `is_published`/`is_active`, `allow_mailmerge`, and optional
+>   `default_cutter_profile` / `default_paper_stock`. The public `/templates/`
+>   page, upload picker, estimates, and mail-merge all read Products.
+> - **`ProductCategory`** — grouping for the public page and admin.
+> - **`CutterProfile`** (`apps/cutter/models.py`) — geometry only: sheet/cut
+>   dimensions as **point columns** (`sheet_width`/`sheet_height`/
+>   `cut_width`/`cut_height`; the Size FKs are dropped), bleed, margins,
+>   gutters, grid, barcode rect, crease/slit/perforation line lists,
+>   `duplo_code`, `duplo_settings`. Populated by `.Jm646`/`.Am646` upload
+>   (admin is upload-only; geometry is read-only in the UI).
+> - **`PaperStock`** (`apps/estimates/models.py`) — paper identity + local
+>   pricing + Fiery media identity (pcmid/catalog attrs) + the **print preset**
+>   columns (`duplex`, `color_mode`, `finishing`, `fiery_options`,
+>   `extra_lpr_options`, `fiery_preset_id`, `printer_queue`, `hold`) folded
+>   from the retired PrinterProfile. Sheet dimensions are point columns
+>   (`sheet_width`/`sheet_height`).
+> - **Derived options** (`apps/impose/options.py`) pair a Product with the
+>   CutterProfiles whose cut dimensions equal the product's final size and the
+>   PaperStocks whose sheet dimensions match the cutter's sheet (0.01 pt
+>   tolerance). Upload/estimates/mail-merge pick one derived option
+>   (cutter_profile + paper_stock).
+> - **JobSpec** (`apps/impose/jobspec.py`) — the immutable resolution
+>   contract: geometry from the CutterProfile, media from the PaperStock,
+>   print settings from the stock's preset (`PrintSpec.source ==
+>   "paper_stock"`; older snapshots with `source == "printer_profile"` still
+>   replay). Persisted on `PrintJob.job_spec` and replayed on resend.
+> - **Retired-URL redirects** (`core/admin_site.py`, `config/urls.py`,
+>   `apps/routing/urls.py`, `apps/impose/urls.py`) keep bookmarked legacy
+>   admin/template/preset URLs resolving to the Option A screens.
+> - **MCP** (`mcp/`) speaks the product-option API: `fireman_list_products`,
+>   upload/impose/send take `product_id` + `cutter_profile_id` +
+>   `paper_stock_id`.
 
 ---
+
+## Historical design record (stages 1–3, pre-retirement)
+
+This document originally captured the target structure/engine proposed in the
+2026-12-22 Ember cutter/press/template proposal and the **Stage 1** additive
+foundation shipped in this repository. Stage 1 deliberately kept every
+existing runtime path working (dual-read / old fields retained) while building
+the new data foundation, backfills, admin, and Fiery paper-catalog sync.
 
 ## Target model (end state)
 

@@ -78,7 +78,6 @@
   function estimateLine(dataset) {
     return {
       category: dataset.category || "",
-      size: dataset.size || "",
       product: dataset.product || "",
       option: dataset.option || "",
       // Booklet sizes print on this press sheet; the stock lists follow it.
@@ -119,36 +118,10 @@
         return ["booklet", "envelope", "cut_9_5x13"].includes(this.category) ? this.category : "sheet";
       },
       upFor() {
-        // Derived layout option first, legacy template select as fallback.
-        for (const ref of ["option", "size"]) {
-          const sel = this.$refs[ref];
-          const value = ref === "option" ? this.option : this.size;
-          const opt = sel && [...sel.options].find((o) => o.value === value);
-          if (opt && opt.dataset.up) return opt.dataset.up;
-        }
+        const sel = this.$refs.option;
+        const opt = sel && [...sel.options].find((o) => o.value === this.option);
+        if (opt && opt.dataset.up) return opt.dataset.up;
         return "";
-      },
-      filterSizes() {
-        // Legacy template select (saved lines that did not map to a product).
-        const sel = this.$refs.size;
-        if (!sel) return;
-        const cat = this.category;
-        const isSheet = cat !== "" && this.job === "sheet";
-        for (const opt of sel.options) {
-          if (!opt.value) {
-            opt.hidden = false;
-            opt.disabled = false;
-            continue;
-          }
-          const hide = !isSheet || opt.dataset.category !== cat;
-          opt.hidden = hide;
-          opt.disabled = hide;
-        }
-        const current = sel.options[sel.selectedIndex];
-        if (!current || current.disabled) {
-          this.size = "";
-          sel.value = "";
-        }
       },
       filterProducts() {
         const sel = this.$refs.product;
@@ -224,12 +197,10 @@
         this.$nextTick(() => {
           this.filterProducts();
           this.filterOptions();
-          this.filterSizes();
           this.filterStocks();
         });
         this.$watch("category", () => {
           this.filterProducts();
-          this.filterSizes();
         });
         this.$watch("job", () => {
           this.filterStocks();
@@ -240,18 +211,14 @@
           this.filterStocks();
         });
         this.$watch("option", () => this.filterStocks());
-        this.$watch("size", () => this.filterStocks());
         this.$watch("bookletSize", () => this.filterBookletStocks());
         this.$nextTick(() => this.filterBookletStocks());
       },
       // The stock size the chosen layout prints on ("8.5x11", "13x19"...), or "".
       stockSize() {
-        for (const ref of ["option", "size"]) {
-          const sel = this.$refs[ref];
-          const value = ref === "option" ? this.option : this.size;
-          const opt = sel && [...sel.options].find((o) => o.value === value);
-          if (opt && opt.dataset.stockSize) return opt.dataset.stockSize;
-        }
+        const sel = this.$refs.option;
+        const opt = sel && [...sel.options].find((o) => o.value === this.option);
+        if (opt && opt.dataset.stockSize) return opt.dataset.stockSize;
         return "";
       },
       filterStocks() {

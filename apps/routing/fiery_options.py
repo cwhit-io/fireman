@@ -1,5 +1,5 @@
 """
-Fiery PPD option definitions for the PrinterProfile form.
+Fiery PPD option definitions for the PaperStock print preset form.
 
 Each section is a tuple of (section_title, options_list).
 Each option is a tuple of (ppd_key, display_label, choices_list).

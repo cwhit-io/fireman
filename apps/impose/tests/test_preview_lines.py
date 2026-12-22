@@ -4,14 +4,13 @@ Covers the line-overlay data path (payload builders -> shared SVG builder)
 and the margin-aware grid placement that keeps overlays aligned with cells.
 """
 
+import json
+
 import pytest
 
-from apps.cutter.models import CutterProfile
 from apps.cutter.preview import build_cutter_preview_payload
-from apps.impose.models import Size
 from apps.impose.preview import (
     build_preview_payload,
-    build_template_preview_payload,
     lines_from_duplo_layout,
 )
 
@@ -40,37 +39,6 @@ def _base_values(**overrides):
     }
     values.update(overrides)
     return values
-
-
-def _make_sizes():
-    # Dimensions are unique-constrained and standard sizes are seeded by
-    # migrations, so reuse whatever row already exists for these dimensions.
-    sheet, _ = Size.objects.get_or_create(
-        width=936,
-        height=1368,
-        defaults={"name": "13x19 sheet", "size_type": Size.SizeType.SHEET},
-    )
-    cut, _ = Size.objects.get_or_create(
-        width=252,
-        height=144,
-        defaults={"name": "3.5x2 cut", "size_type": Size.SizeType.CUT},
-    )
-    return sheet, cut
-
-
-def _make_profile(**overrides):
-    sheet, cut = _make_sizes()
-    fields = {
-        "name": "Test profile",
-        "sheet_size": sheet,
-        "cut_size": cut,
-        "bleed": 9,  # 0.125 in, in points
-        "columns": 3,
-        "rows": 2,
-        "print_barcode": False,
-    }
-    fields.update(overrides)
-    return CutterProfile.objects.create(**fields)
 
 
 def test_transverse_crease_drawn_from_lead_edge():
@@ -144,39 +112,32 @@ def test_lines_from_duplo_layout_flattens_entries():
     assert lines_from_duplo_layout(None) == []
 
 
-def test_template_payload_draws_default_midpoint_creases():
-    profile = _make_profile()  # rows=2, no explicit crease_lines
-    payload = build_template_preview_payload({"cutter_profile": str(profile.pk)})
-    svg = payload["svg"]
-    cell_h = CUT_H_IN + 2 * BLEED_IN
-    offset_y = (SHEET_H_IN - 2 * cell_h) / 2  # zero margins -> centred
-    scale = _scale()
-    for row in range(2):
-        y_in = offset_y + row * cell_h + cell_h / 2
-        assert f'y1="{y_in * scale:.2f}"' in svg
-    assert svg.count("<line") == 2
-
-
-def test_template_payload_honours_explicit_crease_override():
-    profile = _make_profile(crease_lines=[{"position_in": 5.0}])
-    payload = build_template_preview_payload({"cutter_profile": profile.pk})
+def test_cutter_payload_honours_explicit_crease_override():
+    values = {
+        "name": "Cutter form",
+        "sheet_width": "13",
+        "sheet_height": "19",
+        "cut_width": "3.5",
+        "cut_height": "2",
+        "bleed": str(BLEED_IN),
+        "columns": "3",
+        "rows": "2",
+        "print_barcode": "0",
+        "crease_lines": json.dumps([{"position_in": 5.0}]),
+    }
+    payload = build_cutter_preview_payload(values)
     scale = _scale()
     assert f'y1="{5.0 * scale:.2f}"' in payload["svg"]
     assert payload["svg"].count("<line") == 1
 
 
-def test_template_payload_without_profile_shows_placeholder():
-    payload = build_template_preview_payload({})
-    assert "Choose a cutter profile" in payload["svg"]
-    assert "<line" not in payload["svg"]
-
-
 def test_cutter_payload_svg_includes_crease_overlays():
-    sheet, cut = _make_sizes()
     values = {
         "name": "Cutter form",
-        "sheet_size": str(sheet.pk),
-        "cut_size": str(cut.pk),
+        "sheet_width": "13",
+        "sheet_height": "19",
+        "cut_width": "3.5",
+        "cut_height": "2",
         "bleed": str(BLEED_IN),
         "columns": "3",
         "rows": "2",

@@ -1,4 +1,4 @@
-"""Stage 3 end-to-end: upload → template → impose → barcode → .Jm646 parity."""
+"""Stage 3 end-to-end: upload → product option → impose → barcode → .Jm646 parity."""
 
 from decimal import Decimal
 
@@ -15,11 +15,10 @@ from apps.cutter.duplo_geometry import (
 )
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
-from apps.impose.jobspec import resolve_job_spec
-from apps.impose.models import ImpositionTemplate, Size
+from apps.impose.jobspec import job_spec_from_job
+from apps.impose.models import Product
 from apps.jobs.models import PrintJob
 from apps.jobs.services import impose_job_to_storage
-from apps.routing.models import PrinterProfile
 
 pytestmark = pytest.mark.django_db
 
@@ -37,26 +36,25 @@ def _minimal_pdf_bytes():
 
 
 def _size(width, height, name):
-    size = Size.objects.filter(
+    """Dimension values in points (the Size table is retired)."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
         width=Decimal(f"{width:.3f}"), height=Decimal(f"{height:.3f}")
-    ).first()
-    if size is not None:
-        return size
-    return Size.objects.create(
-        name=name,
-        width=Decimal(f"{width:.3f}"),
-        height=Decimal(f"{height:.3f}"),
     )
 
 
-def _template_26_28(name, code, cut_w, cut_h):
+def _option_26_28(name, code, cut_w, cut_h):
+    """Product + cutter profile + stock for the template 26/28 geometries."""
     sheet = _size(936, 1368, "Stage3 13 × 19 in")
     cut = _size(cut_w, cut_h, f"Stage3 {cut_w / 72:g} × {cut_h / 72:g} in")
     profile = CutterProfile.objects.create(
         name=(f"Stage3 {name}")[:30],
         duplo_code=code,
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=sheet.width,
+        sheet_height=sheet.height,
+        cut_width=cut.width,
+        cut_height=cut.height,
         bleed=Decimal("9.000"),
         columns=2,
         rows=2,
@@ -66,21 +64,25 @@ def _template_26_28(name, code, cut_w, cut_h):
         barcode_height=Decimal("18.000"),
         print_barcode=True,
     )
-    template = ImpositionTemplate.objects.create(
+    product = Product.objects.create(
         name=f"Stage3 {name}",
-        cutter_profile=profile,
+        final_width=Decimal(f"{cut_w:.3f}"),
+        final_height=Decimal(f"{cut_h:.3f}"),
     )
-    return template, profile
+    stock = PaperStock.objects.get(key="13x19-60-omnilux")
+    return product, profile, stock
 
 
-def _full_paired_template():
+def _full_paired_option():
     sheet = _size(936, 1368, "Stage3 Full 13 × 19 in")
     cut = _size(432, 648, "Stage3 Full 6 × 9 in")
     profile = CutterProfile.objects.create(
         name="Stage3 Full 13x19 Synthetic",
         duplo_code="003",
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=sheet.width,
+        sheet_height=sheet.height,
+        cut_width=cut.width,
+        cut_height=cut.height,
         bleed=Decimal("0.000"),
         margin_top=Decimal("27.000"),
         margin_right=Decimal("27.000"),
@@ -97,19 +99,15 @@ def _full_paired_template():
         print_barcode=True,
     )
     stock = PaperStock.objects.get(key="13x19-60-omnilux")
-    profile_obj = PrinterProfile.objects.create(
-        name="Stage3 Full 13x19 Printer", paper_stock=stock
+    product = Product.objects.create(
+        name="Stage3 Full 6x9 Product",
+        final_width=Decimal("432.000"),
+        final_height=Decimal("648.000"),
     )
-    template = ImpositionTemplate.objects.create(
-        name="Stage3 Full 13x19 Synthetic",
-        cutter_profile=profile,
-        printer_profile=profile_obj,
-        paper_stock=stock,
-    )
-    return template, profile, stock
+    return product, profile, stock
 
 
-def _upload_job(client, user, template, monkeypatch):
+def _upload_job(client, user, product, profile, stock, monkeypatch):
     monkeypatch.setattr("apps.jobs.views.process_job_task.delay", lambda *a, **kw: None)
     client.force_login(user)
     pdf = SimpleUploadedFile(
@@ -117,7 +115,11 @@ def _upload_job(client, user, template, monkeypatch):
     )
     response = client.post(
         reverse("jobs:upload"),
-        {"file": pdf, "template_id": str(template.pk)},
+        {
+            "file": pdf,
+            "product_id": str(product.pk),
+            "option": f"{profile.pk}:{stock.pk}",
+        },
     )
     assert response.status_code == 302
     return PrintJob.objects.get()
@@ -135,11 +137,11 @@ def _imposed_pdf_bytes(job):
         ("5.5x8.5_Crease_A9_Wide", "056", 396, 612),
     ],
 )
-def test_upload_impose_barcode_and_jm646_parity_for_templates_26_28(
+def test_upload_impose_barcode_and_jm646_parity_for_options_26_28(
     client, user, monkeypatch, name, code, cut_w, cut_h
 ):
-    template, profile = _template_26_28(name, code, cut_w, cut_h)
-    job = _upload_job(client, user, template, monkeypatch)
+    product, profile, stock = _option_26_28(name, code, cut_w, cut_h)
+    job = _upload_job(client, user, product, profile, stock, monkeypatch)
 
     # Upload captured the CutterProfile geometry in the JobSpec snapshot.
     geometry = job.job_spec["geometry"]
@@ -152,11 +154,10 @@ def test_upload_impose_barcode_and_jm646_parity_for_templates_26_28(
     assert geometry["barcode_x"] == 14.184
     assert geometry["barcode_y"] == 14.184
     assert geometry["print_barcode"] is True
-    assert job.printer_profile_id is None
-    assert job.paper_stock_id is None
-    spec = resolve_job_spec(template, validate_fiery=False)
-    assert spec.print.has_target is False
-    assert spec.print.source == "none"
+    assert job.paper_stock_id == stock.pk
+    spec = job_spec_from_job(job, use_snapshot=False, validate_fiery=False)
+    assert spec.geometry.duplo_code == code
+    assert spec.geometry.cut_width == float(cut_w)
 
     # Imposition uses CutterProfile geometry and stamps the cutter barcode.
     impose_job_to_storage(job)
@@ -206,35 +207,19 @@ def test_upload_impose_barcode_and_jm646_parity_for_templates_26_28(
     assert parsed.crease_units == layout.crease_units
 
     if code == "049":
-        # Template 26 reproduces the known 13×19 sample geometry.
+        # The 6x9 4up option reproduces the known 13×19 sample geometry.
         assert parsed.longitudinal_cut_units == (95, 1619, 1682, 3206)
         assert parsed.transverse_cut_units == (95, 2381, 2444, 4730)
         assert parsed.crease_units == (1238, 3587)
-
-    # Templates 26/28 remain unsendable until staff pair a PrinterProfile.
-    monkeypatch.setattr(
-        "apps.routing.services.send_to_fiery",
-        lambda *a, **kw: (_ for _ in ()).throw(
-            AssertionError("unpaired template must not send")
-        ),
-    )
-    response = client.post(reverse("jobs:resend", args=[job.pk]), follow=True)
-    assert response.status_code == 200
-    assert (
-        "No print preset is paired with this product option or template."
-        in response.content.decode()
-    )
-    job.refresh_from_db()
-    assert job.imposed_file
 
 
 def test_fully_paired_upload_impose_barcode_matches_generated_jm646(
     client, user, monkeypatch
 ):
-    template, profile, stock = _full_paired_template()
-    job = _upload_job(client, user, template, monkeypatch)
+    product, profile, stock = _full_paired_option()
+    job = _upload_job(client, user, product, profile, stock, monkeypatch)
     assert job.paper_stock_id == stock.pk
-    assert job.printer_profile_id == template.printer_profile_id
+    assert job.job_spec["print"]["source"] == "paper_stock"
     geometry = job.job_spec["geometry"]
     assert geometry["duplo_code"] == "003"
     assert geometry["sheet_width"] == 936.0

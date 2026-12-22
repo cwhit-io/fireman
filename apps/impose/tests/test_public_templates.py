@@ -12,7 +12,7 @@ from django.core.files.base import ContentFile
 from django.urls import reverse
 
 from apps.cutter.models import CutterProfile
-from apps.impose.models import Product, ProductCategory, Size
+from apps.impose.models import Product, ProductCategory
 
 TINY_PNG = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
@@ -93,21 +93,13 @@ def test_unpublished_and_inactive_products_are_excluded(client):
 
 
 @pytest.mark.django_db
-def test_page_is_driven_by_products_not_size_rows(client):
-    # A published cut Size must not render: the page lists Products only.
-    Size.objects.create(
-        name="Legacy Published Size",
-        width=Decimal("288"),
-        height=Decimal("432"),
-        size_type=Size.SizeType.CUT,
-        is_published=True,
-    )
+def test_page_lists_products_only(client):
+    # The Size table is retired; the page renders Product rows only.
     make_product("Real Product", 4, 6)
 
     body = client.get(reverse("impose:print_templates")).content.decode()
 
     assert "Real Product" in body
-    assert "Legacy Published Size" not in body
 
 
 @pytest.mark.django_db

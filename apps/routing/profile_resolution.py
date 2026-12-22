@@ -157,9 +157,14 @@ def derive_local_media(stock) -> dict[str, str]:
     media_weight = _text(getattr(stock, "fiery_media_weight", ""))
     media_color = _text(getattr(stock, "fiery_media_color", ""))
     print_size = _text(getattr(stock, "fiery_print_size", ""))
-    sheet_size = getattr(stock, "sheet_size", None)
-    width = getattr(sheet_size, "width", None)
-    height = getattr(sheet_size, "height", None)
+    width = getattr(stock, "sheet_width", None)
+    height = getattr(stock, "sheet_height", None)
+    if width is None or height is None:
+        # Historical-migration fallback only (routing 0007 runs before the
+        # estimates 0005 column backfill); inert on live models post-Size-drop.
+        sheet_size = getattr(stock, "sheet_size", None)
+        width = getattr(sheet_size, "width", None)
+        height = getattr(sheet_size, "height", None)
     try:
         w, h = round(float(width)), round(float(height))
     except (TypeError, ValueError):

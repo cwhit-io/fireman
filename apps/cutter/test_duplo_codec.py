@@ -31,7 +31,6 @@ from apps.cutter.duplo_geometry import (
     validate_duplo_profile,
 )
 from apps.cutter.models import CutterProfile
-from apps.impose.models import Size
 
 pytestmark = pytest.mark.django_db
 
@@ -491,16 +490,13 @@ def test_apply_duplo_job_creates_and_populates_cutter_profile():
     name = "Stage3 Synthetic 13x19"
     raw = synthetic_duplo_record(job_number=3, job_name=name)
     job = parse_duplo_file(raw)
-    existing_sheet = Size.objects.get(
-        width=Decimal("936.000"), height=Decimal("1368.000")
-    )
-
     profile = apply_duplo_job_to_profile(job)
     assert profile.name == name
     assert profile.duplo_code == "003"
-    assert profile.sheet_size_id == existing_sheet.pk
-    assert profile.cut_size.width == Decimal("432.000")
-    assert profile.cut_size.height == Decimal("648.000")
+    assert profile.sheet_width == Decimal("936.000")
+    assert profile.sheet_height == Decimal("1368.000")
+    assert profile.cut_width == Decimal("432.000")
+    assert profile.cut_height == Decimal("648.000")
     assert profile.bleed == Decimal("0.000")
     assert profile.margin_top == Decimal("27.000")
     assert profile.margin_right == Decimal("27.000")

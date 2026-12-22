@@ -2,17 +2,11 @@ import re
 from io import BytesIO
 
 from django.http import Http404, HttpResponse
-from django.shortcuts import get_object_or_404, render
+from django.shortcuts import get_object_or_404, redirect, render
 from reportlab.lib.colors import HexColor, white
 from reportlab.pdfgen import canvas as rl_canvas
 
-from .models import Product, Size
-from .serialization import (
-    EXPORT_VERSION as _SERIALIZATION_EXPORT_VERSION,
-)
-from .serialization import template_to_dict
-
-EXPORT_VERSION = _SERIALIZATION_EXPORT_VERSION
+from .models import Product
 
 # Icon shown for a product category, matched by keyword against the category
 # name (case-insensitive, first match wins). Anything unmatched gets "default".
@@ -76,7 +70,7 @@ def _template_pdf_response(name, cut_w, cut_h, orientation):
 
     ``cut_w``/``cut_h`` are the final dimensions in points; ``orientation``
     picks which edge is treated as the width. Shared by the product-keyed
-    download (public templates page) and the legacy Size-keyed one (kept so
+    download (public templates page); the legacy Size-keyed URL now redirects
     existing bookmarks keep working).
     """
     if orientation not in ("portrait", "landscape"):
@@ -152,11 +146,12 @@ def _template_pdf_response(name, cut_w, cut_h, orientation):
 
 
 def print_size_template_pdf(request, pk, orientation):
-    """Legacy Size-keyed PDF download, kept so existing bookmarks keep working."""
-    size = get_object_or_404(Size, pk=pk)
-    return _template_pdf_response(
-        size.name, float(size.width), float(size.height), orientation
-    )
+    """Legacy Size-keyed PDF URL: redirect to the public products page.
+
+    The Size table is retired (lane G slice D); bookmarked download URLs keep
+    resolving here instead of 404ing.
+    """
+    return redirect("impose:print_templates")
 
 
 def print_product_template_pdf(request, pk, orientation):
@@ -170,12 +165,7 @@ def print_product_template_pdf(request, pk, orientation):
     )
 
 
-# ── JSON export / import helpers (backwards-compatible wrappers) ─────────────
-
-
-def _template_to_dict(tmpl) -> dict:
-    """Serialise one template to a plain dict (dimensions in inches)."""
-    return template_to_dict(tmpl)
+# ── Layout preview SVG builder ───────────────────────────────────────────────
 
 
 def _build_preview_svg(data: dict) -> str:

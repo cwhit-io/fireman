@@ -171,3 +171,31 @@ def backfill_all_jobs(
             for field in changed:
                 counts["fields"][field] = counts["fields"].get(field, 0) + 1
     return counts
+
+
+def backfill_job_spec_snapshots(job_model) -> dict:
+    """Persist a JobSpec snapshot on every job that lacks one (idempotent).
+
+    Runs before the legacy imposition_template FK is dropped so historical
+    jobs keep resolving through their persisted snapshot even when their
+    product-option reference fields are incomplete. Jobs that cannot resolve
+    are skipped and reported, never blocked.
+    """
+    from apps.jobs.services import resolve_job_spec_for_job
+
+    counts = {"jobs": 0, "snapshotted": 0, "skipped": 0, "errors": []}
+    for job in job_model.objects.all().iterator():
+        existing = getattr(job, "job_spec", None)
+        if isinstance(existing, dict) and existing.get("geometry"):
+            continue
+        counts["jobs"] += 1
+        try:
+            spec = resolve_job_spec_for_job(job, validate_fiery=False, warn=False)
+        except Exception as exc:  # resolution must never block the migration
+            counts["skipped"] += 1
+            counts["errors"].append(f"{job.pk}: {exc}")
+            continue
+        job.job_spec = spec.to_dict()
+        job.save(update_fields=["job_spec", "updated_at"])
+        counts["snapshotted"] += 1
+    return counts

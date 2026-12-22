@@ -18,10 +18,9 @@ from django.utils import timezone
 from apps.cutter.duplo import parse_duplo_file
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
-from apps.impose.models import ImpositionTemplate, ProductCategory, Size
+from apps.impose.models import Product, ProductCategory
 from apps.jobs.models import PrintJob
 from apps.mailmerge.models import AddressBlockConfig
-from apps.routing.models import PrinterProfile
 from apps.tracking.models import PrintLog
 
 pytestmark = pytest.mark.django_db
@@ -36,37 +35,27 @@ def _staff(client: Client):
 
 
 def _sample():
-    sheet, _ = Size.objects.get_or_create(
-        width=Decimal("936.000"),
-        height=Decimal("1368.000"),
-        defaults={
-            "name": "Admin 13 × 19 in",
-            "size_type": Size.SizeType.SHEET,
-            "is_published": True,
-        },
-    )
-    cut, _ = Size.objects.get_or_create(
-        width=Decimal("432.000"),
-        height=Decimal("648.000"),
-        defaults={
-            "name": "Admin 6 × 9 in",
-            "size_type": Size.SizeType.CUT,
-            "is_published": True,
-        },
-    )
+    from types import SimpleNamespace
+
+    # Dimension values in points (the Size table is retired).
+    sheet = SimpleNamespace(width=Decimal("936.000"), height=Decimal("1368.000"))
+    cut = SimpleNamespace(width=Decimal("432.000"), height=Decimal("648.000"))
     category = ProductCategory.objects.create(name="Smoke Category")
     stock = PaperStock.objects.create(
         key="smoke-stock",
         name="Smoke 13×19 Stock",
         kind=PaperStock.Kind.SHEET,
-        sheet_size=sheet,
+        sheet_width=sheet.width,
+        sheet_height=sheet.height,
         price_per_m=Decimal("42.00"),
     )
     cutter = CutterProfile.objects.create(
         name="Smoke Cutter",
         duplo_code="003",
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=sheet.width,
+        sheet_height=sheet.height,
+        cut_width=cut.width,
+        cut_height=cut.height,
         bleed=Decimal("0"),
         margin_top=Decimal("27.000"),
         margin_right=Decimal("27.000"),
@@ -82,16 +71,15 @@ def _sample():
         barcode_height=Decimal("18.000"),
         print_barcode=True,
     )
-    printer = PrinterProfile.objects.create(
-        name="Smoke Printer", paper_stock=stock, copies=2
-    )
-    template = ImpositionTemplate.objects.create(
-        name="Smoke Template",
-        product_category=category,
-        cutter_profile=cutter,
-        printer_profile=printer,
-        paper_stock=stock,
-        is_published=True,
+    product, _ = Product.objects.get_or_create(
+        final_width=cut.width,
+        final_height=cut.height,
+        defaults={
+            "name": "Smoke Product",
+            "category": category,
+            "default_cutter_profile": cutter,
+            "default_paper_stock": stock,
+        },
     )
     return {
         "sheet": sheet,
@@ -99,8 +87,7 @@ def _sample():
         "category": category,
         "stock": stock,
         "cutter": cutter,
-        "printer": printer,
-        "template": template,
+        "product": product,
     }
 
 
@@ -135,8 +122,8 @@ def test_every_admin_page_and_app_index_renders(client: Client):
     job = PrintJob.objects.create(
         name="Smoke Job",
         status=PrintJob.Status.ERROR,
-        imposition_template=sample["template"],
-        printer_profile=sample["printer"],
+        product=sample["product"],
+        cutter_profile=sample["cutter"],
         paper_stock=sample["stock"],
     )
 
@@ -184,7 +171,7 @@ def test_every_admin_page_and_app_index_renders(client: Client):
     job_page = client.get(reverse("admin:jobs_printjob_change", args=[job.pk]))
     assert job_page.status_code == 200
     job_html = job_page.content.decode()
-    assert "Imposition pairing &amp; print options" in job_html
+    assert "Product option &amp; print options" in job_html
     assert "When Ember handed the job to CUPS/the printer." in job_html
 
 
@@ -198,7 +185,12 @@ def test_custom_admin_view_and_action_flows(client: Client, monkeypatch):
     preview_url = reverse("admin:cutter_cutterprofile_layout_preview")
     response = client.get(
         preview_url,
-        {"sheet_size": str(sample["sheet"].pk), "cut_size": str(sample["cut"].pk)},
+        {
+            "sheet_width": "13",
+            "sheet_height": "19",
+            "cut_width": "6",
+            "cut_height": "9",
+        },
     )
     assert response.status_code == 200
     assert "svg" in response.json()
@@ -277,6 +269,10 @@ def test_jobs_reroute_action_name_and_apply(client: Client, monkeypatch):
         name="Reroute me",
         status=PrintJob.Status.ERROR,
         job_spec={"old": "spec"},
+        product=sample["product"],
+        cutter_profile=sample["cutter"],
+        paper_stock=sample["stock"],
+        uses_product_option=True,
     )
     calls = []
     monkeypatch.setattr(
@@ -302,14 +298,14 @@ def test_jobs_reroute_action_name_and_apply(client: Client, monkeypatch):
             "action": "reprocess_and_reroute",
             "_selected_action": [str(job.pk)],
             "apply": "1",
-            "printer_profile": str(sample["printer"].pk),
+            "paper_stock": str(sample["stock"].pk),
         },
     )
     assert response.status_code == 302
     job.refresh_from_db()
-    assert job.printer_profile_id == sample["printer"].pk
+    assert job.paper_stock_id == sample["stock"].pk
     assert job.status == PrintJob.Status.PENDING
-    assert job.job_spec == {}
+    assert job.job_spec["print"]["source"] == "paper_stock"
     assert calls == [str(job.pk)]
 
 

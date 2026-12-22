@@ -272,9 +272,9 @@ def parse_catalog_entry(raw: dict) -> CatalogEntry:
 
 def analyze_stock(stock: PaperStock) -> LocalStockProfile:
     width_pt = height_pt = None
-    if stock.sheet_size_id is not None:
-        width_pt = float(stock.sheet_size.width)
-        height_pt = float(stock.sheet_size.height)
+    if stock.sheet_width is not None and stock.sheet_height is not None:
+        width_pt = float(stock.sheet_width)
+        height_pt = float(stock.sheet_height)
     return LocalStockProfile(
         key=stock.key,
         name=stock.name,

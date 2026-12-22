@@ -1490,17 +1490,6 @@ def validate_duplo_profile(
     )
 
 
-def duplo_layout_for_template(template: Any) -> DuploLineLayout | None:
-    """Convenience helper for callers holding an ImpositionTemplate."""
-    profile = getattr(template, "cutter_profile", None)
-    if profile is None:
-        return None
-    try:
-        return derive_duplo_layout(profile)
-    except DuploGeometryError:
-        return None
-
-
 __all__ = [
     "DUPLO_MAX_CREASES",
     "DUPLO_MAX_INNER_LONGITUDINAL_SLITS",
@@ -1515,7 +1504,6 @@ __all__ = [
     "DuploValidation",
     "barcode_value_from_code",
     "derive_duplo_layout",
-    "duplo_layout_for_template",
     "duplo_units_to_clean_points",
     "duplo_units_to_inches",
     "duplo_units_to_mm",

@@ -1,21 +1,21 @@
 """Estimates cutover tests: Product + derived-option selection (Option A).
 
-Covers the new product/option path in the estimate line form, the legacy
-template fallback for saved lines, picker context rows, API acceptance, and
-pricing parity between the two paths. All fixtures are local; no customer
-data and an isolated test DB/media (pytest-django + conftest fixtures).
+Covers the product/option path in the estimate line form, picker context
+rows, and API acceptance. All fixtures are local; no customer data and an
+isolated test DB/media (pytest-django + conftest fixtures). Legacy
+template-keyed lines are rewritten to product/option keys by migration
+estimates/0006 (rehearsed on a dev-1 data copy).
 """
 
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 from django.urls import reverse
 
 from apps.cutter.models import CutterProfile
-from apps.estimates.forms import initial_from_spec, map_template_to_product_option
 from apps.estimates.models import Estimate
-from apps.estimates.pricing import price_estimate
-from apps.impose.models import ImpositionTemplate, Product, ProductCategory, Size
+from apps.impose.models import Product, ProductCategory
 
 pytestmark = pytest.mark.django_db
 
@@ -28,28 +28,24 @@ STOCK_KEY = "13x19-60-omnilux"
 def product_setup(db):
     """A Product with two derived layout options on 13×19 stock."""
     category, _ = ProductCategory.objects.get_or_create(name="Postcard")
-    sheet, _ = Size.objects.get_or_create(
-        width=SHEET_W,
-        height=SHEET_H,
-        defaults={"name": "13 × 19 in", "size_type": Size.SizeType.SHEET},
-    )
-    cut, _ = Size.objects.get_or_create(
-        width=CUT_W,
-        height=CUT_H,
-        defaults={"name": "4 × 6 in", "size_type": Size.SizeType.CUT},
-    )
+    sheet = SimpleNamespace(width=SHEET_W, height=SHEET_H)
+    cut = SimpleNamespace(width=CUT_W, height=CUT_H)
     profile_a = CutterProfile.objects.create(
         name="S13_4x6_6up_A",
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=sheet.width,
+        sheet_height=sheet.height,
+        cut_width=cut.width,
+        cut_height=cut.height,
         bleed=Decimal("0"),
         columns=3,
         rows=2,
     )
     profile_b = CutterProfile.objects.create(
         name="S13_4x6_4up_B",
-        sheet_size=sheet,
-        cut_size=cut,
+        sheet_width=sheet.width,
+        sheet_height=sheet.height,
+        cut_width=cut.width,
+        cut_height=cut.height,
         bleed=Decimal("0"),
         columns=2,
         rows=2,
@@ -89,7 +85,6 @@ def _post(**overrides):
         "form-0-side1": "color",
         "form-0-side2": "color",
         "form-0-sheets_per_piece": "1",
-        "form-0-template": "",
         "form-0-product": "",
         "form-0-option": "",
         "form-0-pieces_per_sheet": "1",
@@ -129,19 +124,17 @@ class TestProductOptionFormPath:
         assert line["pieces_per_sheet"] == 6  # 3 columns × 2 rows
         assert line["product"] == str(product_setup["product"].pk)
         assert line["option"] == str(product_setup["profile_a"].pk)
-        assert line["template"] == ""
+        assert "template" not in line
 
     def test_option_is_validated_against_the_product(self, client, user, product_setup):
         # A cutter profile whose cut dims do not match the product.
-        other_cut, _ = Size.objects.get_or_create(
-            width=Decimal("252"),
-            height=Decimal("144"),
-            defaults={"name": "3.5 × 2 in", "size_type": Size.SizeType.CUT},
-        )
+        other_cut = SimpleNamespace(width=Decimal("252"), height=Decimal("144"))
         other = CutterProfile.objects.create(
             name="Other Product Cutter",
-            sheet_size=product_setup["sheet"],
-            cut_size=other_cut,
+            sheet_width=product_setup["sheet"].width,
+            sheet_height=product_setup["sheet"].height,
+            cut_width=other_cut.width,
+            cut_height=other_cut.height,
             bleed=Decimal("0"),
             columns=1,
             rows=1,
@@ -218,20 +211,14 @@ class TestProductOptionFormPath:
 
     def test_product_without_options_is_rejected(self, client, user, product_setup):
         # A product whose cutter profiles share no sheet with any active stock.
-        lonely_sheet, _ = Size.objects.get_or_create(
-            width=Decimal("648"),
-            height=Decimal("864"),
-            defaults={"name": "9 × 12 in", "size_type": Size.SizeType.SHEET},
-        )
-        lonely_cut, _ = Size.objects.get_or_create(
-            width=Decimal("200"),
-            height=Decimal("300"),
-            defaults={"name": "Lonely cut", "size_type": Size.SizeType.CUT},
-        )
+        lonely_sheet = SimpleNamespace(width=Decimal("648"), height=Decimal("864"))
+        lonely_cut = SimpleNamespace(width=Decimal("200"), height=Decimal("300"))
         CutterProfile.objects.create(
             name="Lonely Cutter",
-            sheet_size=lonely_sheet,
-            cut_size=lonely_cut,
+            sheet_width=lonely_sheet.width,
+            sheet_height=lonely_sheet.height,
+            cut_width=lonely_cut.width,
+            cut_height=lonely_cut.height,
             bleed=Decimal("0"),
             columns=1,
             rows=1,
@@ -255,132 +242,6 @@ class TestProductOptionFormPath:
         assert response.status_code == 200
         assert b"no press layout" in response.content
         assert Estimate.objects.count() == 0
-
-
-class TestLegacyTemplateFallback:
-    def _legacy_template(self, product_setup):
-        return ImpositionTemplate.objects.create(
-            name="Legacy 4x6 Template",
-            product_category=product_setup["category"],
-            cutter_profile=product_setup["profile_a"],
-        )
-
-    def test_legacy_template_post_still_prices(self, client, user, product_setup):
-        template = self._legacy_template(product_setup)
-        client.force_login(user)
-        response = client.post(
-            reverse("estimates:new"),
-            _post(
-                **{
-                    "form-0-category": str(product_setup["category"].pk),
-                    "form-0-template": str(template.pk),
-                }
-            ),
-        )
-        assert response.status_code == 302
-        line = Estimate.objects.get().lines[0]
-        assert line["pieces_per_sheet"] == 6
-        assert line["template"] == str(template.pk)
-        assert line["product"] == ""
-
-    def test_saved_legacy_line_maps_to_product_option_initials(
-        self, client, user, product_setup
-    ):
-        template = self._legacy_template(product_setup)
-        product_pk, cutter_pk = map_template_to_product_option(template.pk)
-        assert product_pk == product_setup["product"].pk
-        assert cutter_pk == product_setup["profile_a"].pk
-
-        initial = initial_from_spec(
-            {
-                "job_type": "sheet",
-                "category": str(product_setup["category"].pk),
-                "template": str(template.pk),
-                "stock_key": STOCK_KEY,
-                "quantity": 200,
-            }
-        )
-        assert initial["product"] == str(product_setup["product"].pk)
-        assert initial["option"] == str(product_setup["profile_a"].pk)
-
-    def test_unmapped_legacy_line_keeps_the_template_fallback(
-        self, client, user, product_setup
-    ):
-        # No Product matches this template's cutter profile.
-        template = self._legacy_template(product_setup)
-        product_setup["product"].delete()
-        product_pk, cutter_pk = map_template_to_product_option(template.pk)
-        assert product_pk is None
-        assert cutter_pk == product_setup["profile_a"].pk
-        initial = initial_from_spec(
-            {"job_type": "sheet", "template": str(template.pk), "stock_key": STOCK_KEY}
-        )
-        assert "product" not in initial or not initial["product"]
-
-    def test_edit_page_shows_mapped_product_selection(
-        self, client, user, product_setup
-    ):
-        template = self._legacy_template(product_setup)
-        client.force_login(user)
-        # Save through the legacy path first.
-        response = client.post(
-            reverse("estimates:new"),
-            _post(
-                **{
-                    "form-0-category": str(product_setup["category"].pk),
-                    "form-0-template": str(template.pk),
-                }
-            ),
-        )
-        assert response.status_code == 302
-        estimate = Estimate.objects.get()
-        body = client.get(
-            reverse("estimates:edit", args=[estimate.pk])
-        ).content.decode()
-        assert f'value="{product_setup["product"].pk}"' in body
-        assert "Legacy 4x6 Template" not in body  # mapped, not the legacy select
-
-
-class TestPricingParity:
-    def test_product_path_and_template_path_quote_identically(
-        self, client, user, product_setup
-    ):
-        template = ImpositionTemplate.objects.create(
-            name="Parity Template",
-            product_category=product_setup["category"],
-            cutter_profile=product_setup["profile_a"],
-        )
-        client.force_login(user)
-        common = {
-            "form-0-category": str(product_setup["category"].pk),
-            "form-0-quantity": "500",
-            "form-0-sides": "2",
-        }
-        client.post(
-            reverse("estimates:new"),
-            _post(
-                **{
-                    **common,
-                    "form-0-product": str(product_setup["product"].pk),
-                    "form-0-option": str(product_setup["profile_a"].pk),
-                }
-            ),
-        )
-        client.post(
-            reverse("estimates:new"),
-            _post(**{**common, "form-0-template": str(template.pk)}),
-        )
-        quotes = list(Estimate.objects.order_by("pk"))
-        assert len(quotes) == 2
-        product_line, template_line = (e.lines[0] for e in quotes)
-        # Same geometry and stock → same pieces per sheet and same quote.
-        assert product_line["pieces_per_sheet"] == template_line["pieces_per_sheet"]
-        assert (
-            price_estimate([product_line]).total
-            == price_estimate([template_line]).total
-        )
-        assert quotes[0].total == quotes[1].total
-        assert quotes[0].result["one_line"] == quotes[1].result["one_line"]
 
 
 class TestPickerContext:
