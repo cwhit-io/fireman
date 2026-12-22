@@ -16,6 +16,7 @@ __all__ = [
     "extract_pdf_metadata",
     "generate_job_thumbnail",
     "impose_job_to_storage",
+    "printer_profile_override_for_job",
     "purge_unsaved_jobs",
     "resolve_and_persist_job_spec",
     "run_preflight_for_job",
@@ -24,16 +25,12 @@ __all__ = [
 ]
 
 
-def _routing_override_for_job(job, template):
-    """Return a job RoutingPreset when it intentionally differs from template."""
-    job_preset_id = getattr(job, "routing_preset_id", None)
-    template_preset_id = getattr(template, "routing_preset_id", None)
-    if (
-        job_preset_id is not None
-        and template_preset_id is not None
-        and job_preset_id != template_preset_id
-    ):
-        return getattr(job, "routing_preset", None)
+def printer_profile_override_for_job(job, template):
+    """Return a job PrinterProfile when it intentionally differs from template."""
+    job_profile_id = getattr(job, "printer_profile_id", None)
+    template_profile_id = getattr(template, "printer_profile_id", None)
+    if job_profile_id is not None and job_profile_id != template_profile_id:
+        return getattr(job, "printer_profile", None)
     return None
 
 
@@ -47,7 +44,7 @@ def resolve_and_persist_job_spec(job, *, commit: bool = True, fiery_properties=N
     spec = resolve_job_spec(
         template,
         paper_stock_override=getattr(job, "paper_stock", None),
-        routing_preset_override=_routing_override_for_job(job, template),
+        printer_profile_override=printer_profile_override_for_job(job, template),
         fiery_properties=fiery_properties,
     )
     if commit:
@@ -74,20 +71,13 @@ def compute_fiery_name(job) -> str:
     spec = getattr(job, "job_spec", None)
     if isinstance(spec, dict):
         print_block = spec.get("print") if isinstance(spec.get("print"), dict) else {}
-        preset_name = str(
-            print_block.get("printer_profile_name")
-            or print_block.get("legacy_routing_preset_name")
-            or ""
-        )
-    if not preset_name and getattr(job, "routing_preset_id", None):
-        preset_name = job.routing_preset.name if job.routing_preset else ""
+        preset_name = str(print_block.get("printer_profile_name") or "")
+    if not preset_name and getattr(job, "printer_profile_id", None):
+        preset_name = job.printer_profile.name if job.printer_profile else ""
     if not preset_name and getattr(job, "imposition_template_id", None):
         tmpl = job.imposition_template
-        if tmpl is not None:
-            if tmpl.printer_profile_id and tmpl.printer_profile is not None:
-                preset_name = tmpl.printer_profile.name
-            elif tmpl.routing_preset_id and tmpl.routing_preset is not None:
-                preset_name = tmpl.routing_preset.name
+        if tmpl is not None and tmpl.printer_profile_id and tmpl.printer_profile:
+            preset_name = tmpl.printer_profile.name
     raw_name = Path(job.name).stem if job.name else f"job-{job.pk}"
     bc = get_job_barcode_config(job)
     barcode_suffix = f"_{bc['barcode_value']}" if bc["barcode_value"] else ""
@@ -101,7 +91,7 @@ def run_preflight_for_job(job, pdf_bytes: bytes | None = None) -> None:
     Run preflight checks on *job* and persist the results.
 
     If *pdf_bytes* is not provided the job's file is opened from storage.
-    Trim dimensions are taken from ``job.imposition_template.cut_width/height``.
+    Trim dimensions are taken from the template pairing JobSpec/CutterProfile.
     If no template or trim dimensions are available, the checks are skipped.
     """
     from .preflight import run_preflight

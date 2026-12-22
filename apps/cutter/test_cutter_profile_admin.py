@@ -3,14 +3,9 @@ from decimal import Decimal
 import pytest
 from django.urls import reverse
 
-from apps.cutter.models import CutterProfile, CutterProgram
+from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
-from apps.impose.models import (
-    ImpositionTemplate,
-    PrintSize,
-    ProductCategory,
-    Size,
-)
+from apps.impose.models import ImpositionTemplate, ProductCategory, Size
 from apps.impose.serialization import import_template_entry, template_to_dict
 from apps.routing.models import PrinterProfile
 
@@ -37,6 +32,24 @@ def _geometry():
         defaults={"name": "Admin 3.5 × 2 in"},
     )
     return sheet, cut
+
+
+def _profile(name, sheet, cut, **overrides):
+    values = {
+        "name": name,
+        "duplo_code": "003",
+        "sheet_size": sheet,
+        "cut_size": cut,
+        "bleed": Decimal("9.000"),
+        "columns": 3,
+        "rows": 8,
+        "barcode_x": Decimal("18.000"),
+        "barcode_y": Decimal("18.000"),
+        "barcode_width": Decimal("90.000"),
+        "barcode_height": Decimal("25.200"),
+    }
+    values.update(overrides)
+    return CutterProfile.objects.create(**values)
 
 
 def _profile_post(**overrides):
@@ -76,19 +89,7 @@ def test_cutter_profile_admin_add_change_duplicate_and_preview(
     _login(client, django_user_model)
     sheet, cut = _geometry()
     template = ImpositionTemplate.objects.create(
-        name="Admin Pairing Template",
-        cut_width=Decimal("252.000"),
-        cut_height=Decimal("144.000"),
-        sheet_width=Decimal("936.000"),
-        sheet_height=Decimal("1368.000"),
-        columns=3,
-        rows=8,
-        bleed=Decimal("9.000"),
-        barcode_x=Decimal("14.184"),
-        barcode_y=Decimal("14.184"),
-        barcode_width=Decimal("57.600"),
-        barcode_height=Decimal("18.000"),
-        notes="template notes",
+        name="Admin Pairing Template", notes="template notes"
     )
 
     # Add form renders the cohesive card layout + preview panel.
@@ -218,33 +219,22 @@ def test_cutter_profile_admin_add_change_duplicate_and_preview(
     assert "overflows the sheet width" in overflow["warnings"][0]
 
 
-def test_cutter_profile_admin_prefills_from_template_with_barcode_precedence(
+def test_cutter_profile_admin_prefills_from_paired_template_and_duplicate_tool(
     client, django_user_model
 ):
     _login(client, django_user_model)
     sheet, cut = _geometry()
-    cutter_program = CutterProgram.objects.create(
-        name="Template Cutter Program",
+    source_profile = _profile(
+        "Template Cutter Profile",
+        sheet,
+        cut,
         duplo_code="003",
         barcode_x=Decimal("18.000"),
         barcode_y=Decimal("9.000"),
-        barcode_width=Decimal("90.000"),
-        barcode_height=Decimal("25.200"),
     )
     template = ImpositionTemplate.objects.create(
         name="Prefill Source Template",
-        cut_width=Decimal("252.000"),
-        cut_height=Decimal("144.000"),
-        sheet_width=Decimal("936.000"),
-        sheet_height=Decimal("1368.000"),
-        bleed=Decimal("9.000"),
-        columns=3,
-        rows=8,
-        barcode_x=Decimal("14.184"),
-        barcode_y=Decimal("14.184"),
-        barcode_width=Decimal("57.600"),
-        barcode_height=Decimal("18.000"),
-        cutter_program=cutter_program,
+        cutter_profile=source_profile,
         notes="prefill notes",
     )
 
@@ -253,6 +243,7 @@ def test_cutter_profile_admin_prefills_from_template_with_barcode_precedence(
     )
     assert response.status_code == 200
     form = response.context["adminform"].form
+    assert form.initial["name"] == "Prefill Source Template"
     assert form.initial["sheet_size"] == sheet.pk
     assert form.initial["cut_size"] == cut.pk
     assert form.initial["bleed"] == "0.125"
@@ -260,61 +251,36 @@ def test_cutter_profile_admin_prefills_from_template_with_barcode_precedence(
     assert form.initial["rows"] == 8
     assert form.initial["pair_template"] == template.pk
     assert form.initial["duplo_code"] == "003"
-    # Legacy cutter program wins barcode placement.
     assert form.initial["barcode_x"] == "0.25"
     assert form.initial["barcode_y"] == "0.125"
     assert form.initial["barcode_width"] == "1.25"
     assert form.initial["barcode_height"] == "0.35"
     assert "Prefilled from template" in response.content.decode()
 
-    # Template edit page exposes the quick "New cutter profile" link.
+    # Duplicate paired cutter profile opens the add form prefilled + paired.
+    response = client.get(
+        reverse("admin:cutter_cutterprofile_add")
+        + f"?duplicate={source_profile.pk}&template={template.pk}"
+    )
+    assert response.status_code == 200
+    dup_form = response.context["adminform"].form
+    assert dup_form.initial["name"] == "Template Cutter Profile (copy)"
+    assert dup_form.initial["pair_template"] == template.pk
+
+    # Template edit page exposes the quick "New cutter profile" and duplicate links.
     response = client.get(
         reverse("admin:impose_impositiontemplate_change", args=[template.pk])
     )
     assert response.status_code == 200
+    html = response.content.decode()
     assert (
-        reverse("admin:cutter_cutterprofile_add") + f"?template={template.pk}"
-        in response.content.decode()
+        reverse("admin:cutter_cutterprofile_add") + f"?template={template.pk}" in html
     )
-
-
-def _template_post_data(**overrides):
-    data = {
-        "name": "Pairing Admin Template",
-        "product_category": "",
-        "is_published": "on",
-        "notes": "",
-        "cut_size": "",
-        "sheet_size": "",
-        "bleed": "0.125",
-        "columns": "1",
-        "rows": "1",
-        "cutter_program": "",
-        "print_barcode": "on",
-        "barcode_x": "",
-        "barcode_y": "",
-        "barcode_width": "1.25",
-        "barcode_height": "0.35",
-        "routing_preset": "",
-        "cutter_profile": "",
-        "printer_profile": "",
-        "paper_stock": "",
-        "allow_mailmerge": "",
-        "cut_width": "3.5",
-        "cut_height": "2",
-        "sheet_width": "13",
-        "sheet_height": "19",
-        "margin_top": "0",
-        "margin_right": "0",
-        "margin_bottom": "0",
-        "margin_left": "0",
-        "jobs-TOTAL_FORMS": "0",
-        "jobs-INITIAL_FORMS": "0",
-        "jobs-MIN_NUM_FORMS": "0",
-        "jobs-MAX_NUM_FORMS": "0",
-    }
-    data.update(overrides)
-    return data
+    assert (
+        reverse("admin:cutter_cutterprofile_add")
+        + f"?duplicate={source_profile.pk}&template={template.pk}"
+        in html
+    )
 
 
 def test_template_admin_pairs_profiles_and_duplicate_copies_pairing(
@@ -335,45 +301,45 @@ def test_template_admin_pairs_profiles_and_duplicate_copies_pairing(
     printer_profile = PrinterProfile.objects.create(
         name="Pairing Printer Profile", paper_stock=stock
     )
-    print_size_cut = PrintSize.objects.create(
-        name="Pairing Cut",
-        width=Decimal("252"),
-        height=Decimal("144"),
-        size_type=PrintSize.SizeType.CUT,
-        size=cut,
-    )
-    print_size_sheet = PrintSize.objects.create(
-        name="Pairing Sheet",
-        width=Decimal("936"),
-        height=Decimal("1368"),
-        size_type=PrintSize.SizeType.SHEET,
-        size=sheet,
-    )
 
     response = client.get(reverse("admin:impose_impositiontemplate_add"))
     assert response.status_code == 200
     html = response.content.decode()
     assert "Print engine pairing" in html
-    assert "Print engine pairing" in html
+    assert "data-cut-width-in=" in html
+    assert "data-sheet-width-in=" in html
 
-    response = client.post(
-        reverse("admin:impose_impositiontemplate_add"),
-        _template_post_data(
-            product_category=str(category.pk),
-            cut_size=str(print_size_cut.pk),
-            sheet_size=str(print_size_sheet.pk),
-            cutter_profile=str(cutter_profile.pk),
-            printer_profile=str(printer_profile.pk),
-            paper_stock=str(stock.pk),
-        ),
-    )
+    post_data = {
+        "name": "Pairing Admin Template",
+        "product_category": str(category.pk),
+        "is_published": "on",
+        "notes": "",
+        "cutter_profile": str(cutter_profile.pk),
+        "printer_profile": str(printer_profile.pk),
+        "paper_stock": str(stock.pk),
+        "allow_mailmerge": "",
+        "jobs-TOTAL_FORMS": "0",
+        "jobs-INITIAL_FORMS": "0",
+        "jobs-MIN_NUM_FORMS": "0",
+        "jobs-MAX_NUM_FORMS": "0",
+    }
+    response = client.post(reverse("admin:impose_impositiontemplate_add"), post_data)
     assert response.status_code == 302
     template = ImpositionTemplate.objects.get(name="Pairing Admin Template")
     assert template.cutter_profile_id == cutter_profile.pk
     assert template.printer_profile_id == printer_profile.pk
     assert template.paper_stock_id == stock.pk
 
-    # Duplicate prefill includes the new pairing FKs.
+    # Live preview endpoint resolves the paired cutter profile.
+    preview = client.post(
+        reverse("admin:impose_impositiontemplate_layout_preview"),
+        {"cutter_profile": str(cutter_profile.pk)},
+    ).json()
+    assert "<svg" in preview["svg"]
+    assert preview["metrics"]["cut"] == "3.5 × 2 in"
+    assert preview["metrics"]["sheet"] == "13 × 19 in"
+
+    # Duplicate prefill includes the pairing FKs.
     response = client.get(
         reverse("admin:impose_impositiontemplate_duplicate", args=[template.pk]),
         follow=True,
@@ -383,11 +349,32 @@ def test_template_admin_pairs_profiles_and_duplicate_copies_pairing(
     assert form.initial["printer_profile"] == printer_profile.pk
     assert form.initial["paper_stock"] == stock.pk
 
-    # Export/import round trips the new pairing references.
+    # Pairing mismatch (12x18 stock on a 13x19 cutter sheet) is rejected.
+    other_sheet, _ = Size.objects.get_or_create(
+        width=Decimal("864.000"),
+        height=Decimal("1296.000"),
+        defaults={"name": "Admin 12 × 18 in"},
+    )
+    wrong_stock = PaperStock.objects.create(
+        key="pairing-12x18-stock",
+        name="12×18 Pairing Stock",
+        sheet_size=other_sheet,
+        price_per_m=Decimal("31.00"),
+    )
+    response = client.post(
+        reverse("admin:impose_impositiontemplate_add"),
+        {**post_data, "name": "Mismatch Template", "paper_stock": str(wrong_stock.pk)},
+    )
+    assert response.status_code == 200
+    assert "does not match paper stock sheet size" in response.content.decode()
+    assert not ImpositionTemplate.objects.filter(name="Mismatch Template").exists()
+
+    # Export/import round trips the pairing references.
     exported = template_to_dict(template)
     assert exported["cutter_profile"] == cutter_profile.name
     assert exported["printer_profile"] == printer_profile.name
     assert exported["paper_stock"] == stock.key
+    assert "cut_width" not in exported
     copy_data = {**exported, "name": "Pairing Admin Template Copy"}
     action, warning = import_template_entry(copy_data, overwrite=False)
     assert (action, warning) == ("created", None)

@@ -189,16 +189,35 @@ def test_sync_admin(offline):
 
 @pytest.mark.django_db
 def test_resend_replaces_old_ids(client, django_user_model):
+    from decimal import Decimal
+
     from django.core.files.base import ContentFile
     from django.urls import reverse
 
-    from .models import RoutingPreset
+    from apps.cutter.models import CutterProfile
+    from apps.estimates.models import PaperStock
+    from apps.impose.models import ImpositionTemplate
+    from apps.routing.models import PrinterProfile
 
     user = django_user_model.objects.create(username="owner")
     client.force_login(user)
+    stock = PaperStock.objects.get(key="13x19-60-omnilux")
+    cutter = CutterProfile.objects.create(
+        name="Resend Cutter",
+        sheet_size=stock.sheet_size,
+        cut_size=stock.sheet_size,
+        columns=1,
+        rows=1,
+        bleed=Decimal("0"),
+    )
+    profile = PrinterProfile.objects.create(name="Resend Profile", paper_stock=stock)
+    template = ImpositionTemplate.objects.create(
+        name="Resend Template", cutter_profile=cutter, printer_profile=profile
+    )
     job = PrintJob.objects.create(
         owner=user,
-        routing_preset=RoutingPreset.objects.create(name="test"),
+        imposition_template=template,
+        paper_stock=stock,
         fiery_job_id="old",
         printer_job_id=123,
         status="sent",

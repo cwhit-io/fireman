@@ -37,7 +37,7 @@ def main() -> int:
     parser.add_argument(
         "--read-more",
         action="store_true",
-        help="Also GET /api/jobs/ and /api/routing/presets (still read-only).",
+        help="Also GET /api/jobs/ and /api/routing/printer-profiles (still read-only).",
     )
     parser.add_argument(
         "--send-test-job",
@@ -64,14 +64,14 @@ def main() -> int:
     if args.read_more:
         try:
             jobs = client.list_jobs()
-            presets = client.list_presets()
+            profiles = client.list_printer_profiles()
         except Exception as exc:
             print(f"FAIL read-more: {type(exc).__name__}: {exc}")
             return 1
         n_jobs = len(jobs) if isinstance(jobs, list) else "?"
-        n_presets = len(presets) if isinstance(presets, list) else "?"
+        n_profiles = len(profiles) if isinstance(profiles, list) else "?"
         print(f"PASS list_jobs: {n_jobs} job(s)")
-        print(f"PASS list_presets: {n_presets} preset(s)")
+        print(f"PASS list_printer_profiles: {n_profiles} profile(s)")
 
     if args.send_test_job:
         if not allow_print():
@@ -86,7 +86,9 @@ def main() -> int:
             print(f"FAIL send: {type(exc).__name__}: {exc}")
             return 1
         print(f"QUEUED send: {result!r}")
-        print("Note: queued != printed. send_job_task still needs a routing_preset.")
+        print(
+            "Note: queued != printed. send_job_task needs a template with a paired PrinterProfile."
+        )
         return 0
 
     print("Smoke test did not upload or send any print job.")

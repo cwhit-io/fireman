@@ -23,9 +23,9 @@ class ImportExportAdminMixin:
     import_label : str
         Human label shown in the import panel heading, e.g. "Routing Presets".
     export_filename : str
-        Suggested download filename, e.g. "routing_presets.json".
+        Suggested download filename, e.g. "printer_profiles.json".
     export_key : str
-        Top-level list key in the JSON envelope, e.g. "routing_presets".
+        Top-level list key in the JSON envelope, e.g. "printer_profiles".
 
     Optional class attributes
     -------------------------
@@ -120,11 +120,17 @@ class ImportExportAdminMixin:
                     )
                     return super().changelist_view(request, extra_context)
 
-                entries = (
-                    payload
-                    if isinstance(payload, list)
-                    else payload.get(self.export_key, [])
-                )
+                if isinstance(payload, list):
+                    entries = payload
+                else:
+                    entries = payload.get(self.export_key)
+                    if entries is None:
+                        for legacy_key in getattr(self, "import_legacy_keys", ()):
+                            if payload.get(legacy_key) is not None:
+                                entries = payload.get(legacy_key)
+                                break
+                    if entries is None:
+                        entries = []
                 counts = {"created": 0, "updated": 0, "skipped": 0, "error": 0}
                 for d in entries:
                     try:

@@ -8,7 +8,6 @@ from apps.impose.models import ImpositionTemplate, ProductCategory
 
 from .models import PaperStock
 from .pricing import (
-    _STOCK_SIZE_NAMES,
     BOOKLET_SIZES,
     DEFAULT_13X19_STOCK,
     DEFAULT_BOOKLET_SIZE,
@@ -19,6 +18,7 @@ from .pricing import (
     parent_13x19_stocks,
     stock_choices,
     stock_size_for_sheet,
+    stock_size_label,
 )
 
 MAX_LINES = 1  # one part per estimate
@@ -481,7 +481,7 @@ class EstimateLineForm(forms.Form):
 
     def _require_sheet_size(self, key: str, field: str, size) -> None:
         if not key:
-            self.add_error(field, f"Pick a {_STOCK_SIZE_NAMES[size.stock_size]} stock.")
+            self.add_error(field, f"Pick a {stock_size_label(size.stock_size)} stock.")
             return
         if key == "custom":
             return
@@ -489,7 +489,7 @@ class EstimateLineForm(forms.Form):
         if stock is None or stock.size != size.stock_size or stock.kind != "sheet":
             self.add_error(
                 field,
-                f"{size.label} booklets print on {_STOCK_SIZE_NAMES[size.stock_size]} "
+                f"{size.label} booklets print on {stock_size_label(size.stock_size)} "
                 "stock. Pick one in that size.",
             )
 

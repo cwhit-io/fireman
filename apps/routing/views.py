@@ -5,7 +5,7 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.views import View
 
-from .models import RoutingPreset
+from .models import PrinterProfile
 
 
 def _get_next_url(request):
@@ -21,43 +21,50 @@ def _get_next_url(request):
 
 
 class PresetTestConnectionView(View):
-    """POST to this view to test connectivity to the preset's printer queue."""
+    """POST to this view to test connectivity to a printer profile's queue."""
 
     def post(self, request, pk):
-        preset = get_object_or_404(RoutingPreset, pk=pk)
+        profile = get_object_or_404(PrinterProfile, pk=pk)
         from .services import test_printer_connection
 
-        result = test_printer_connection(preset)
+        result = test_printer_connection(profile)
         return JsonResponse(result)
 
 
 class PresetDuplicateView(View):
-    """Duplicate an existing preset with a new name."""
+    """Duplicate an existing printer profile with a new name."""
 
     def post(self, request, pk):
-        preset = get_object_or_404(RoutingPreset, pk=pk)
-        new_name = f"{preset.name} (copy)"
-        # If that name already exists, keep appending until unique
+        source = get_object_or_404(PrinterProfile, pk=pk)
+        new_name = f"{source.name} (copy)"
         counter = 2
         candidate = new_name
-        while RoutingPreset.objects.filter(name=candidate).exists():
-            candidate = f"{preset.name} (copy {counter})"
+        while PrinterProfile.objects.filter(name=candidate).exists():
+            candidate = f"{source.name} (copy {counter})"
             counter += 1
 
-        new_preset = RoutingPreset(
+        profile = PrinterProfile(
             name=candidate,
-            printer_queue=preset.printer_queue,
-            copies=preset.copies,
-            fiery_options=copy.deepcopy(preset.fiery_options),
-            extra_lpr_options=preset.extra_lpr_options,
-            active=preset.active,
+            paper_stock=source.paper_stock,
+            copies=source.copies,
+            duplex=source.duplex,
+            color_mode=source.color_mode,
+            finishing=source.finishing,
+            fiery_options=copy.deepcopy(source.fiery_options),
+            extra_lpr_options=source.extra_lpr_options,
+            fiery_preset_id=source.fiery_preset_id,
+            printer_queue=source.printer_queue,
+            hold=source.hold,
+            needs_review=source.needs_review,
+            active=source.active,
+            notes=source.notes,
         )
-        new_preset.save()
+        profile.save()
         messages.success(
             request,
-            f"Preset '{preset.name}' duplicated as '{new_preset.name}'.",
+            f"Printer profile '{source.name}' duplicated as '{profile.name}'.",
         )
         next_url = _get_next_url(request)
         if next_url:
             return redirect(next_url)
-        return redirect("routing:edit", pk=new_preset.pk)
+        return redirect("admin:routing_printerprofile_change", profile.pk)

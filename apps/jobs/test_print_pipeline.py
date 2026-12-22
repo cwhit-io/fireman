@@ -9,8 +9,9 @@ from pypdf.generic import NameObject, NumberObject, RectangleObject
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen.canvas import Canvas
 
+from apps.cutter.models import CutterProfile
 from apps.impose import services
-from apps.impose.models import ImpositionTemplate
+from apps.impose.models import ImpositionTemplate, Size
 from core.pdf_utils import validate_pdf_file
 
 from . import preflight
@@ -25,12 +26,28 @@ def pdf(w):
     return out.getvalue()
 
 
+def _unsaved_template(sheet_w=500, sheet_h=500, cut_w=None, cut_h=None, **kwargs):
+    sheet = Size(name="Unsaved Sheet", width=sheet_w, height=sheet_h)
+    cut = None
+    if cut_w is not None and cut_h is not None:
+        cut = Size(name="Unsaved Cut", width=cut_w, height=cut_h)
+    profile = CutterProfile(
+        name="Unsaved Cutter",
+        sheet_size=sheet,
+        cut_size=cut,
+        bleed=0,
+        columns=kwargs.pop("columns", 1),
+        rows=kwargs.pop("rows", 1),
+    )
+    return ImpositionTemplate(cutter_profile=profile, **kwargs)
+
+
 def test_empty():
     data = pdf(PdfWriter())
     assert not validate_pdf_file(BytesIO(data))[0]
     with pytest.raises(ValueError, match="Input PDF contains no pages"):
         services.impose_from_template(
-            ImpositionTemplate(sheet_width=500, sheet_height=500, columns=1, rows=1),
+            _unsaved_template(),
             BytesIO(data),
             BytesIO(),
         )
@@ -101,7 +118,9 @@ def test_replace(fail):
     w = PdfWriter()
     w.add_blank_page(400, 200)
     job = Mock(fit_mode="cover")
-    job.imposition_template = ImpositionTemplate(cut_width=200, cut_height=400)
+    job.imposition_template = _unsaved_template(
+        sheet_w=936, sheet_h=1368, cut_w=200, cut_h=400
+    )
     job.file.name = "old.pdf"
 
     def save(*args, **kwargs):

@@ -22,7 +22,6 @@ from apps.routing.fiery_api import (
     map_preset_to_fiery_attributes,
     validate_job_id,
 )
-from apps.routing.models import RoutingPreset
 from apps.routing.services import (
     check_fiery_health,
     get_fiery_transport,
@@ -581,17 +580,34 @@ class TestTransportFeatureFlagAndHealth:
     def test_send_job_task_api_transport_surfaces_fiery_job_id(
         self, settings, tmp_path
     ):
+        from apps.cutter.models import CutterProfile
+        from apps.estimates.models import PaperStock
+        from apps.impose.models import ImpositionTemplate
         from apps.jobs.models import PrintJob
+        from apps.routing.models import PrinterProfile
         from apps.routing.tasks import send_job_task
 
         settings.FIERY_TRANSPORT = "api"
         pdf = _sample_pdf(tmp_path, "brochure.pdf")
-        preset = RoutingPreset.objects.create(
+        stock = PaperStock.objects.get(key="13x19-60-omnilux")
+        cutter = CutterProfile.objects.create(
+            name="Brochure Cutter",
+            sheet_size=stock.sheet_size,
+            cut_size=stock.sheet_size,
+            columns=1,
+            rows=1,
+        )
+        profile = PrinterProfile.objects.create(
             name="Gloss", printer_queue="fiery_hold", copies=1
+        )
+        template = ImpositionTemplate.objects.create(
+            name="Brochure Template",
+            cutter_profile=cutter,
+            printer_profile=profile,
         )
         job = PrintJob.objects.create(
             name="brochure.pdf",
-            routing_preset=preset,
+            imposition_template=template,
         )
         job.file.name = str(pdf)
         job.save(update_fields=["file"])
@@ -698,15 +714,32 @@ class TestTransportFeatureFlagAndHealth:
 
     @pytest.mark.django_db
     def test_send_job_task_cups_default_keeps_ipp_path(self, settings, tmp_path):
+        from apps.cutter.models import CutterProfile
+        from apps.estimates.models import PaperStock
+        from apps.impose.models import ImpositionTemplate
         from apps.jobs.models import PrintJob
+        from apps.routing.models import PrinterProfile
         from apps.routing.tasks import send_job_task
 
         settings.FIERY_TRANSPORT = "cups"
         pdf = _sample_pdf(tmp_path, "flyer.pdf")
-        preset = RoutingPreset.objects.create(
+        stock = PaperStock.objects.get(key="13x19-60-omnilux")
+        cutter = CutterProfile.objects.create(
+            name="Flyer Cutter",
+            sheet_size=stock.sheet_size,
+            cut_size=stock.sheet_size,
+            columns=1,
+            rows=1,
+        )
+        profile = PrinterProfile.objects.create(
             name="Plain", printer_queue="fiery_hold", copies=1
         )
-        job = PrintJob.objects.create(name="flyer.pdf", routing_preset=preset)
+        template = ImpositionTemplate.objects.create(
+            name="Flyer Template",
+            cutter_profile=cutter,
+            printer_profile=profile,
+        )
+        job = PrintJob.objects.create(name="flyer.pdf", imposition_template=template)
         job.file.name = str(pdf)
         job.save(update_fields=["file"])
 

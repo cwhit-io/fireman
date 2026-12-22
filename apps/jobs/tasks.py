@@ -43,9 +43,11 @@ def process_job_task(job_id: str) -> None:
 
     try:
         job = PrintJob.objects.select_related(
-            "imposition_template",
-            "imposition_template__cutter_program",
-            "cutter_program",
+            "imposition_template__cutter_profile__sheet_size",
+            "imposition_template__cutter_profile__cut_size",
+            "imposition_template__printer_profile__paper_stock",
+            "printer_profile",
+            "paper_stock",
         ).get(pk=job_id)
     except PrintJob.DoesNotExist:
         return

@@ -1,4 +1,4 @@
-"""Shadow comparison of PaperStock/STOCKS against the live Fiery paper catalog."""
+"""Shadow comparison of PaperStock rows against the live Fiery paper catalog."""
 
 import json
 
@@ -9,7 +9,7 @@ from apps.estimates.paper_catalog import paper_catalog_shadow_report
 
 class Command(BaseCommand):
     help = (
-        "Compare local PaperStock rows (and pricing STOCKS) against the "
+        "Compare local PaperStock rows (and approved rate sheet) against the "
         "read-only Fiery paper catalog: matched, ambiguous, unmatched, and "
         "possible candidates."
     )
@@ -49,7 +49,7 @@ class Command(BaseCommand):
         )
         self.stdout.write(
             f"  local pricing check: {pricing_problems} problem(s) against "
-            f"{pricing.get('pricing_stocks', 0)} pricing STOCKS"
+            f"{pricing.get('pricing_stocks', 0)} approved rate-sheet stocks"
         )
 
         self.stdout.write("\nMatched:")

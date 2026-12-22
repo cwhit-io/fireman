@@ -590,19 +590,21 @@ class MailMergeJobSendGangupToFieryView(MailMergeAccessMixin, View):
         from apps.impose.jobspec import JobSpecError, resolve_job_spec
 
         template = job.impose_template
-        spec = None
-        if template is not None:
-            try:
-                spec = resolve_job_spec(template)
-            except JobSpecError as exc:
-                messages.error(request, f"Could not resolve job specification: {exc}")
-                return redirect("mailmerge:detail", pk=pk)
-        preset = template.routing_preset if template else None
-        use_spec = bool(spec is not None and spec.print.has_target)
-        if not use_spec and not preset:
+        if template is None:
             messages.error(
                 request,
-                "No printer preset or profile assigned. Set an imposition template with a printer profile or routing preset.",
+                "Assign an imposition template with a paired PrinterProfile first.",
+            )
+            return redirect("mailmerge:detail", pk=pk)
+        try:
+            spec = resolve_job_spec(template)
+        except JobSpecError as exc:
+            messages.error(request, f"Could not resolve job specification: {exc}")
+            return redirect("mailmerge:detail", pk=pk)
+        if not spec.print.has_target:
+            messages.error(
+                request,
+                "No PrinterProfile is paired with this template.",
             )
             return redirect("mailmerge:detail", pk=pk)
 
@@ -624,27 +626,16 @@ class MailMergeJobSendGangupToFieryView(MailMergeAccessMixin, View):
                     tmp_path = tmp.name
                 send_path = tmp_path
 
-            sheet_size_pt = None
-            if use_spec:
-                sheet_size_pt = spec.sheet_size_pt
-            elif job.impose_template:
-                sheet_dims = job.impose_template.effective_sheet_dims
-                if sheet_dims:
-                    sheet_size_pt = (
-                        float(sheet_dims[0]),
-                        float(sheet_dims[1]),
-                    )
-
             title = f"{job.name or str(job.pk)}_master"
             send_to_fiery(
                 send_path,
-                preset,
+                None,
                 title=title,
                 print_user=f"Ember - {request.user.username}",
-                sheet_size_pt=sheet_size_pt,
+                sheet_size_pt=spec.sheet_size_pt,
                 extra_attributes={"EFCreateMaster": "formC1"},
                 via="lpr",
-                job_spec=spec if use_spec else None,
+                job_spec=spec,
             )
             messages.success(request, "Gang-up PDF sent to printer.")
         except Exception as exc:
@@ -682,19 +673,21 @@ class MailMergeJobSendAddressesToFieryView(MailMergeAccessMixin, View):
         from apps.impose.jobspec import JobSpecError, resolve_job_spec
 
         template = job.impose_template
-        spec = None
-        if template is not None:
-            try:
-                spec = resolve_job_spec(template)
-            except JobSpecError as exc:
-                messages.error(request, f"Could not resolve job specification: {exc}")
-                return redirect("mailmerge:detail", pk=pk)
-        preset = template.routing_preset if template else None
-        use_spec = bool(spec is not None and spec.print.has_target)
-        if not use_spec and not preset:
+        if template is None:
             messages.error(
                 request,
-                "No printer preset or profile assigned. Set an imposition template with a printer profile or routing preset.",
+                "Assign an imposition template with a paired PrinterProfile first.",
+            )
+            return redirect("mailmerge:detail", pk=pk)
+        try:
+            spec = resolve_job_spec(template)
+        except JobSpecError as exc:
+            messages.error(request, f"Could not resolve job specification: {exc}")
+            return redirect("mailmerge:detail", pk=pk)
+        if not spec.print.has_target:
+            messages.error(
+                request,
+                "No PrinterProfile is paired with this template.",
             )
             return redirect("mailmerge:detail", pk=pk)
 
@@ -707,27 +700,16 @@ class MailMergeJobSendAddressesToFieryView(MailMergeAccessMixin, View):
                 with job.address_pdf_file.open("rb") as f:
                     interleave_blank_pages(f, tmp, merge_page=job.merge_page)
 
-            sheet_size_pt = None
-            if use_spec:
-                sheet_size_pt = spec.sheet_size_pt
-            elif job.impose_template:
-                sheet_dims = job.impose_template.effective_sheet_dims
-                if sheet_dims:
-                    sheet_size_pt = (
-                        float(sheet_dims[0]),
-                        float(sheet_dims[1]),
-                    )
-
             title = f"{job.name or str(job.pk)}_addresses"
             send_to_fiery(
                 tmp_path,
-                preset,
+                None,
                 title=title,
                 print_user=f"Ember - {request.user.username}",
-                sheet_size_pt=sheet_size_pt,
+                sheet_size_pt=spec.sheet_size_pt,
                 extra_attributes={"EFUseMaster": "formC1"},
                 via="lpr",
-                job_spec=spec if use_spec else None,
+                job_spec=spec,
             )
             messages.success(request, "Address PDF sent to printer.")
         except Exception as exc:

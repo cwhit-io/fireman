@@ -9,9 +9,9 @@ from apps.estimates.pricing import (
     BW_CLICK,
     COLOR_CLICK,
     STAPLE_EACH,
-    STOCKS,
-    STOCKS_BY_KEY,
     PricingError,
+    _stock_by_key,
+    active_stocks,
     half_sheet_price,
     price_estimate,
     price_job,
@@ -86,7 +86,7 @@ class TestRates:
         assert STAPLE_EACH == Decimal("0.00833")
 
     def test_every_price_is_the_carton_price_per_thousand(self):
-        for stock in STOCKS:
+        for stock in active_stocks():
             if stock.price_per_m is None:
                 assert stock.price_per_sheet is None
             else:
@@ -102,7 +102,7 @@ class TestRates:
             "13x19-130-finch-cover": Decimal("0.17945"),
         }
         for key, price in expected.items():
-            assert half_sheet_price(STOCKS_BY_KEY[key]) == price
+            assert half_sheet_price(_stock_by_key(key)) == price
 
 
 class TestSheetPricing:
@@ -373,20 +373,32 @@ class TestCutAndBooklet:
 class TestEstimatePages:
     @pytest.fixture(autouse=True)
     def _letter_size(self):
-        from apps.impose.models import ImpositionTemplate, PrintSize, ProductCategory
+        from apps.cutter.models import CutterProfile
+        from apps.impose.models import ImpositionTemplate, ProductCategory, Size
 
         category, _ = ProductCategory.objects.get_or_create(name="Letter")
-        sheet = PrintSize.objects.create(
-            name="Letter", width=612, height=792, size_type="sheet"
+        sheet, _ = Size.objects.get_or_create(
+            width=Decimal("612"),
+            height=Decimal("792"),
+            defaults={"name": "Letter", "size_type": Size.SizeType.SHEET},
+        )
+        cut, _ = Size.objects.get_or_create(
+            width=Decimal("306"),
+            height=Decimal("396"),
+            defaults={"name": "Letter Half", "size_type": Size.SizeType.CUT},
+        )
+        profile = CutterProfile.objects.create(
+            name="Letter 1-up Cutter",
+            sheet_size=sheet,
+            cut_size=cut,
+            bleed=0,
+            columns=1,
+            rows=1,
         )
         template = ImpositionTemplate.objects.create(
             name="Letter 1-up",
             product_category=category,
-            columns=1,
-            rows=1,
-            sheet_width=612,
-            sheet_height=792,
-            sheet_size=sheet,
+            cutter_profile=profile,
         )
         _DEFAULT_SIZE["pk"] = template.pk
         yield
@@ -584,28 +596,42 @@ class TestEstimatePages:
         assert b"Choir folders" not in missed.content
 
 
+from apps.estimates.rate_sheet import load_rate_sheet  # noqa: E402
+
 ENVELOPE_KEY = next(
-    st.key
-    for st in __import__("apps.estimates.pricing", fromlist=["STOCKS"]).STOCKS
-    if st.kind == "envelope"
+    item["key"] for item in load_rate_sheet() if item["kind"] == "envelope"
 )
 
 
 @pytest.mark.django_db
 class TestTypeAndSize:
     def _template(self, columns=2, rows=4):
-        from apps.impose.models import ImpositionTemplate, ProductCategory
+        from apps.cutter.models import CutterProfile
+        from apps.impose.models import ImpositionTemplate, ProductCategory, Size
 
         category, _ = ProductCategory.objects.get_or_create(name="Postcard")
+        sheet, _ = Size.objects.get_or_create(
+            width=Decimal("936"),
+            height=Decimal("1368"),
+            defaults={"name": "13 × 19 in", "size_type": Size.SizeType.SHEET},
+        )
+        cut, _ = Size.objects.get_or_create(
+            width=Decimal("288"),
+            height=Decimal("432"),
+            defaults={"name": "4 × 6 in", "size_type": Size.SizeType.CUT},
+        )
+        profile = CutterProfile.objects.create(
+            name=f"S13_4x6_8up_Bleed Cutter {columns}x{rows}",
+            sheet_size=sheet,
+            cut_size=cut,
+            bleed=Decimal("9"),
+            columns=columns,
+            rows=rows,
+        )
         template = ImpositionTemplate.objects.create(
             name="S13_4x6_8up_Bleed",
             product_category=category,
-            columns=columns,
-            rows=rows,
-            cut_width=Decimal("288"),
-            cut_height=Decimal("432"),
-            sheet_width=Decimal("936"),
-            sheet_height=Decimal("1368"),
+            cutter_profile=profile,
         )
         return category, template
 
@@ -631,38 +657,18 @@ class TestTypeAndSize:
         assert line["pieces_per_sheet"] == 8
         assert line["category"] == str(category.pk)
 
-    def test_stock_validation_uses_scalar_geometry_without_sheet_fk(self, client, user):
+    def test_stock_validation_uses_cutter_profile_sheet(self, client, user):
         category, template = self._template()
-        assert template.sheet_size_id is None
-        client.force_login(user)
-        response = client.post(
-            reverse("estimates:new"),
-            _post(
-                action="save",
-                title="Scalar-only size",
-                **{
-                    "form-0-category": str(category.pk),
-                    "form-0-template": str(template.pk),
-                    "form-0-stock_key": "8.5x11-60-omnilux",
-                },
-            ),
-        )
-        assert response.status_code == 200
-        assert "prints on 13×19 stock" in response.content.decode()
-
-    def test_stock_validation_uses_sheet_fk_when_scalars_drift(self, client, user):
-        from apps.impose.models import ImpositionTemplate
-
-        category, template = self._sheet_template(936, 1368)
-        ImpositionTemplate.objects.filter(pk=template.pk).update(
-            sheet_width=612, sheet_height=792
+        assert template.effective_sheet_dims == (
+            Decimal("936.000"),
+            Decimal("1368.000"),
         )
         client.force_login(user)
         response = client.post(
             reverse("estimates:new"),
             _post(
                 action="save",
-                title="Drifted scalar",
+                title="Wrong sheet stock",
                 **{
                     "form-0-category": str(category.pk),
                     "form-0-template": str(template.pk),
@@ -674,21 +680,32 @@ class TestTypeAndSize:
         assert "prints on 13×19 stock" in response.content.decode()
 
     def _sheet_template(self, width, height, name="Sheet 13x19"):
-        from apps.impose.models import ImpositionTemplate, PrintSize, ProductCategory
+        from apps.cutter.models import CutterProfile
+        from apps.impose.models import ImpositionTemplate, ProductCategory, Size
 
         category, _ = ProductCategory.objects.get_or_create(name="Postcard")
-        sheet, _ = PrintSize.objects.get_or_create(
-            name=name,
-            defaults={"width": width, "height": height, "size_type": "sheet"},
+        sheet, _ = Size.objects.get_or_create(
+            width=Decimal(str(width)),
+            height=Decimal(str(height)),
+            defaults={"name": name, "size_type": Size.SizeType.SHEET},
+        )
+        cut, _ = Size.objects.get_or_create(
+            width=Decimal("288"),
+            height=Decimal("432"),
+            defaults={"name": "Sheet Cut 4x6", "size_type": Size.SizeType.CUT},
+        )
+        profile = CutterProfile.objects.create(
+            name=f"T {name} Cutter",
+            sheet_size=sheet,
+            cut_size=cut,
+            bleed=Decimal("9"),
+            columns=2,
+            rows=4,
         )
         template = ImpositionTemplate.objects.create(
             name=f"T {name}",
             product_category=category,
-            columns=2,
-            rows=4,
-            sheet_width=Decimal(str(width)),
-            sheet_height=Decimal(str(height)),
-            sheet_size=sheet,
+            cutter_profile=profile,
         )
         return category, template
 
@@ -716,14 +733,16 @@ class TestTypeAndSize:
         assert line["sheets_per_piece"] == 1
 
     def test_size_name_matches_the_upload_form(self, client, user):
-        from apps.impose.models import PrintSize
+        from apps.impose.models import Size
 
         category, template = self._sheet_template(936, 1368)
-        cut, _ = PrintSize.objects.get_or_create(
-            name="4x6 cut",
-            defaults={"width": 288, "height": 432, "size_type": "cut"},
+        cut, _ = Size.objects.get_or_create(
+            width=Decimal("288"),
+            height=Decimal("432"),
+            defaults={"name": "4x6 cut", "size_type": Size.SizeType.CUT},
         )
-        template.cut_size = cut
+        template.cutter_profile.cut_size = cut
+        template.cutter_profile.save(update_fields=["cut_size"])
         template.notes = "Bleed"
         template.save()
         assert template.picker_label == "4 × 6 in - Bleed"

@@ -9,12 +9,10 @@ if TYPE_CHECKING:
 
 
 def get_job_barcode_config(job: PrintJob) -> dict:
-    """
-    Returns the correct barcode configuration for a PrintJob.
+    """Return the barcode configuration for a PrintJob.
 
     Reads the persisted JobSpec snapshot first, then the template's paired
-    CutterProfile, and falls back to the legacy cutter program only when no
-    CutterProfile is paired.
+    CutterProfile.
 
     Returns a dict with keys:
         barcode_value, barcode_x, barcode_y, barcode_width, barcode_height
@@ -23,13 +21,7 @@ def get_job_barcode_config(job: PrintJob) -> dict:
     spec = getattr(job, "job_spec", None)
     if isinstance(spec, dict):
         geometry = spec.get("geometry")
-        legacy_no_code = (
-            isinstance(geometry, dict)
-            and geometry.get("source") == "legacy_template"
-            and not geometry.get("duplo_code")
-            and getattr(job, "cutter_program_id", None)
-        )
-        if isinstance(geometry, dict) and geometry and not legacy_no_code:
+        if isinstance(geometry, dict) and geometry:
 
             def _f(key):
                 value = geometry.get(key)
@@ -64,20 +56,10 @@ def get_job_barcode_config(job: PrintJob) -> dict:
             else None,
         }
 
-    cp = None
-    if tmpl and tmpl.cutter_program_id:
-        cp = tmpl.cutter_program
-    elif job.cutter_program_id:
-        cp = job.cutter_program
-
     return {
-        "barcode_value": cp.duplo_code if cp else None,
-        "barcode_x": float(cp.barcode_x) if cp and cp.barcode_x is not None else None,
-        "barcode_y": float(cp.barcode_y) if cp and cp.barcode_y is not None else None,
-        "barcode_width": float(cp.barcode_width)
-        if cp and cp.barcode_width is not None
-        else None,
-        "barcode_height": float(cp.barcode_height)
-        if cp and cp.barcode_height is not None
-        else None,
+        "barcode_value": None,
+        "barcode_x": None,
+        "barcode_y": None,
+        "barcode_width": None,
+        "barcode_height": None,
     }

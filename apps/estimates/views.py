@@ -113,8 +113,6 @@ def _size_templates():
 
     rows = ImpositionTemplate.objects.select_related(
         "product_category",
-        "sheet_size",
-        "cut_size",
         "cutter_profile__sheet_size",
         "cutter_profile__cut_size",
     ).order_by("product_category__name", "name")

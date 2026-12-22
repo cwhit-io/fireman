@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from django.utils.html import escape
 
-from .models import PrintSize
+from .forms import points_to_inches_text
 
 _DEFAULT_BARCODE_WIDTH = 1.25
 _DEFAULT_BARCODE_HEIGHT = 0.35
@@ -60,18 +60,6 @@ def _margins_label(left, right, top, bottom):
     return f"L {_fmt(left)} · R {_fmt(right)} · T {_fmt(top)} · B {_fmt(bottom)} in"
 
 
-def _resolve_print_size(raw):
-    if raw is None or raw == "":
-        return None
-    if isinstance(raw, PrintSize):
-        return raw
-    try:
-        pk = int(str(raw).strip())
-    except (TypeError, ValueError):
-        return None
-    return PrintSize.objects.filter(pk=pk).first()
-
-
 def _placeholder_svg(message):
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="60">'
@@ -80,27 +68,34 @@ def _placeholder_svg(message):
     )
 
 
+def _resolve_cutter_profile(raw):
+    if raw is None or raw == "":
+        return None
+    from apps.cutter.models import CutterProfile
+
+    if isinstance(raw, CutterProfile):
+        return raw
+    try:
+        pk = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    return (
+        CutterProfile.objects.select_related("sheet_size", "cut_size")
+        .filter(pk=pk)
+        .first()
+    )
+
+
 def build_preview_payload(values) -> dict:
-    """Return ``{"svg", "metrics", "warnings"}`` for a template form state.
+    """Return ``{"svg", "metrics", "warnings"}`` for geometry form values.
 
-    *values* uses the admin form field names. Geometry values are in inches
-    (matching the form fields); named PrintSize references win over manual
-    dimensions exactly like the model and form.
+    Values are in inches, matching the cutter profile form. Named Size rows are
+    already reflected in those values; this function only lays out the grid.
     """
-    cut_size = _resolve_print_size(values.get("cut_size"))
-    sheet_size = _resolve_print_size(values.get("sheet_size"))
-
-    if cut_size is not None:
-        cut_w, cut_h = cut_size.width_in, cut_size.height_in
-    else:
-        cut_w = _to_float(values.get("cut_width"))
-        cut_h = _to_float(values.get("cut_height"))
-
-    if sheet_size is not None:
-        sheet_w, sheet_h = sheet_size.width_in, sheet_size.height_in
-    else:
-        sheet_w = _to_float(values.get("sheet_width"))
-        sheet_h = _to_float(values.get("sheet_height"))
+    cut_w = _to_float(values.get("cut_width"))
+    cut_h = _to_float(values.get("cut_height"))
+    sheet_w = _to_float(values.get("sheet_width"))
+    sheet_h = _to_float(values.get("sheet_height"))
 
     bleed = _to_float(values.get("bleed")) or 0.0
     columns = _to_int(values.get("columns"), 1)
@@ -131,16 +126,14 @@ def build_preview_payload(values) -> dict:
 
     if sheet_w is None or sheet_h is None or sheet_w <= 0 or sheet_h <= 0:
         return {
-            "svg": _placeholder_svg("Choose a sheet size to preview."),
+            "svg": _placeholder_svg("Choose a cutter profile with a sheet size."),
             "metrics": metrics,
             "warnings": warnings,
         }
 
     if cut_w is None or cut_h is None or cut_w <= 0 or cut_h <= 0:
         return {
-            "svg": _placeholder_svg(
-                "Choose a cut size or enter manual cut dimensions to preview."
-            ),
+            "svg": _placeholder_svg("Choose a cutter profile with a cut size."),
             "metrics": metrics,
             "warnings": warnings,
         }
@@ -210,10 +203,85 @@ def build_preview_payload(values) -> dict:
     }
 
 
+def build_template_preview_payload(values) -> dict:
+    """Preview a template from its selected CutterProfile."""
+    profile = _resolve_cutter_profile(values.get("cutter_profile"))
+    if profile is None:
+        return {
+            "svg": _placeholder_svg("Choose a cutter profile to preview."),
+            "metrics": {
+                "cut": "—",
+                "sheet": "—",
+                "cell": "—",
+                "grid": "—",
+                "margins": "—",
+                "utilization": "—",
+                "fits": True,
+            },
+            "warnings": [],
+        }
+
+    def _in(points):
+        if points is None:
+            return ""
+        return points_to_inches_text(points) or ""
+
+    payload = build_preview_payload(
+        {
+            "cut_width": _in(profile.cut_size.width) if profile.cut_size_id else "",
+            "cut_height": _in(profile.cut_size.height) if profile.cut_size_id else "",
+            "sheet_width": _in(profile.sheet_size.width)
+            if profile.sheet_size_id
+            else "",
+            "sheet_height": _in(profile.sheet_size.height)
+            if profile.sheet_size_id
+            else "",
+            "bleed": _in(profile.bleed),
+            "columns": str(profile.columns),
+            "rows": str(profile.rows),
+            "margin_top": _in(profile.margin_top),
+            "margin_right": _in(profile.margin_right),
+            "margin_bottom": _in(profile.margin_bottom),
+            "margin_left": _in(profile.margin_left),
+            "barcode_x": _in(profile.barcode_x),
+            "barcode_y": _in(profile.barcode_y),
+            "barcode_width": _in(profile.barcode_width),
+            "barcode_height": _in(profile.barcode_height),
+            "print_barcode": "1" if profile.print_barcode else "0",
+        }
+    )
+    # Flag gutter overflow too (shared SVG preview draws cells without gutters).
+    cut_w = profile.effective_cut_width
+    cut_h = profile.effective_cut_height
+    sheet_dims = profile.effective_sheet_dims
+    if cut_w is not None and cut_h is not None and sheet_dims:
+        cell_w = float(cut_w) + 2 * float(profile.bleed or 0)
+        cell_h = float(cut_h) + 2 * float(profile.bleed or 0)
+        grid_w = profile.columns * cell_w + max(0, profile.columns - 1) * float(
+            profile.gutter_horizontal or 0
+        )
+        grid_h = profile.rows * cell_h + max(0, profile.rows - 1) * float(
+            profile.gutter_vertical or 0
+        )
+        if grid_w > float(sheet_dims[0]) + 1e-6 or grid_h > float(sheet_dims[1]) + 1e-6:
+            message = (
+                f"Grid with gutters is {grid_w / 72:g} × {grid_h / 72:g} in; "
+                f"sheet is {float(sheet_dims[0]) / 72:g} × "
+                f"{float(sheet_dims[1]) / 72:g} in."
+            )
+            if message not in payload["warnings"]:
+                payload["warnings"].append(message)
+            payload["metrics"]["fits"] = False
+    return payload
+
+
 def preview_payload_from_form(form) -> dict:
-    """Build preview data from a bound or unbound admin form."""
+    """Build preview data from a bound or unbound template admin form."""
     if form.is_bound:
-        values = form.data.copy()
-        values["print_barcode"] = "1" if form.data.get("print_barcode") else "0"
-        return build_preview_payload(values)
-    return build_preview_payload(form.initial)
+        return build_template_preview_payload(form.data)
+    initial = dict(form.initial or {})
+    if not initial.get("cutter_profile") and getattr(
+        form.instance, "cutter_profile_id", None
+    ):
+        initial["cutter_profile"] = form.instance.cutter_profile_id
+    return build_template_preview_payload(initial)
