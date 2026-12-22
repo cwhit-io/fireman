@@ -3,6 +3,8 @@
   x-data="estimateLine($el.dataset)"
   data-category="{{ form.category.value|default:'' }}"
   data-size="{{ form.template.value|default:'' }}"
+  data-product="{{ form.product.value|default:'' }}"
+  data-option="{{ form.option.value|default:'' }}"
   data-stock="{{ form.stock_key.value|default:'' }}"
   data-cut-stock="{{ form.cut_stock_key.value|default:'' }}"
   data-sides="{{ form.sides.value|default:'1' }}"
@@ -21,8 +23,10 @@
 
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
       {% include "estimates/_field.html" with field=form.category %}
+      {% if form.template.value and not form.product.value %}
+      {# Legacy saved line: its template did not map to a current Product option. #}
       <div x-show="job === 'sheet' && !custom" x-cloak>
-        <label for="{{ form.template.auto_id }}" class="font-bold mb-2 text-sm block">{{ form.template.label }}</label>
+        <label for="{{ form.template.auto_id }}" class="font-bold mb-2 text-sm block">{{ form.template.label }} (legacy)</label>
         <select name="{{ form.template.html_name }}" id="{{ form.template.auto_id }}" x-ref="size" x-model="size"
                 class="select select-bordered w-full">
           <option value="">Choose a size…</option>
@@ -34,7 +38,37 @@
         <p x-show="size" x-cloak class="text-xs text-base-content/60 mt-1">
           <span x-text="upFor()"></span> per sheet, from this size.
         </p>
+        <p class="text-xs text-base-content/50 mt-1">
+          This saved line uses the older size list. Pick a current size to move it to the product list.
+        </p>
       </div>
+      {% else %}
+      <div x-show="job === 'sheet' && !custom" x-cloak>
+        <label for="{{ form.product.auto_id }}" class="font-bold mb-2 text-sm block">{{ form.product.label }}</label>
+        <select name="{{ form.product.html_name }}" id="{{ form.product.auto_id }}" x-ref="product" x-model="product"
+                class="select select-bordered w-full">
+          <option value="">Choose a size…</option>
+          {% for p in products %}
+          <option value="{{ p.id }}" data-category="{{ p.category_id }}"
+                  {% if form.product.value|stringformat:"s" == p.id|stringformat:"s" %}selected{% endif %}>{{ p.name }} ({{ p.label }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div x-show="job === 'sheet' && !custom && product" x-cloak>
+        <label for="{{ form.option.auto_id }}" class="font-bold mb-2 text-sm block">{{ form.option.label }}</label>
+        <select name="{{ form.option.html_name }}" id="{{ form.option.auto_id }}" x-ref="option" x-model="option"
+                class="select select-bordered w-full">
+          <option value="">Choose a layout…</option>
+          {% for o in product_options %}
+          <option value="{{ o.id }}" data-product="{{ o.product_id }}" data-up="{{ o.up }}" data-stock-size="{{ o.stock_size }}"
+                  {% if form.option.value|stringformat:"s" == o.id|stringformat:"s" %}selected{% endif %}>{{ o.label }}</option>
+          {% endfor %}
+        </select>
+        <p x-show="option" x-cloak class="text-xs text-base-content/60 mt-1">
+          <span x-text="upFor()"></span> per sheet, from this layout.
+        </p>
+      </div>
+      {% endif %}
       <div x-show="custom" x-cloak>
         {% include "estimates/_field.html" with field=form.pieces_per_sheet help="How many finished pieces fit on one sheet. Set this to match your layout." %}
       </div>

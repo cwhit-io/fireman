@@ -56,9 +56,11 @@ def create_estimate_api(request, payload: EstimateIn):
 
 @router.get(
     "/options",
-    summary="Valid stock keys, job types, and ink choices for estimate parts",
+    summary="Valid stock keys, job types, products, and ink choices for estimate parts",
 )
 def estimate_options(request):
+    from apps.impose.models import Product
+
     job_types = [
         {"value": value, "label": label}
         for value, label in EstimateLineForm.base_fields["job_type"].choices
@@ -68,5 +70,19 @@ def estimate_options(request):
         {"key": s.key, "name": s.name, "size": s.size, "kind": s.kind}
         for s in active_stocks()
     ]
+    products = [
+        {
+            "id": p.pk,
+            "name": p.name,
+            "label": p.label,
+            "category_id": p.category_id,
+        }
+        for p in Product.objects.filter(is_active=True).order_by("name")
+    ]
     ink = [{"value": value, "label": label} for value, label in INK_CHOICES]
-    return {"job_types": job_types, "stocks": stocks, "ink": ink}
+    return {
+        "job_types": job_types,
+        "stocks": stocks,
+        "products": products,
+        "ink": ink,
+    }

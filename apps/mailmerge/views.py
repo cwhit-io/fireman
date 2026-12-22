@@ -141,13 +141,17 @@ class MailMergeJobUploadView(MailMergeAccessMixin, View):
         from apps.impose.models import ImpositionTemplate
 
         from .models import DEFAULT_CSV_FIELDS, AddressBlockConfig
+        from .options import mailmerge_option_rows
 
         templates = ImpositionTemplate.objects.filter(allow_mailmerge=True).order_by(
             "name"
         )
+        products, product_options = mailmerge_option_rows()
         config = AddressBlockConfig.get_solo()
         return {
             "impose_templates": templates,
+            "products": products,
+            "product_options": product_options,
             "addr_config": config,
             "csv_fields_json": json.dumps(config.csv_fields or DEFAULT_CSV_FIELDS),
         }
@@ -198,18 +202,54 @@ class MailMergeJobUploadView(MailMergeAccessMixin, View):
             card_width = p["width_pt"]
             card_height = p["height_pt"]
 
-        # Imposition template selection
+        # Product + derived option selection (Option A). Legacy
+        # impose_template_id posts still resolve through the template path.
+        product = None
+        cutter_profile = None
+        paper_stock = None
         impose_template = None
-        impose_template_id = request.POST.get("impose_template_id", "").strip()
-        if impose_template_id:
-            from apps.impose.models import ImpositionTemplate
+        product_id = request.POST.get("product_id", "").strip()
+        option_value = request.POST.get("option", "").strip()
+        if product_id and option_value:
+            from .options import resolve_option_choice
 
-            try:
-                impose_template = ImpositionTemplate.objects.get(
-                    pk=int(impose_template_id), allow_mailmerge=True
-                )
-            except (ImpositionTemplate.DoesNotExist, ValueError, TypeError):
-                impose_template = None
+            resolved = resolve_option_choice(product_id, option_value)
+            if resolved is None:
+                errors.append("That product option is not available for mail merge.")
+            else:
+                product, cutter_profile, paper_stock = resolved
+        elif product_id or option_value:
+            errors.append("Pick both a product and a layout option.")
+        if not errors and product is None:
+            impose_template_id = request.POST.get("impose_template_id", "").strip()
+            if impose_template_id:
+                from apps.impose.models import ImpositionTemplate
+
+                try:
+                    impose_template = ImpositionTemplate.objects.get(
+                        pk=int(impose_template_id), allow_mailmerge=True
+                    )
+                except (ImpositionTemplate.DoesNotExist, ValueError, TypeError):
+                    impose_template = None
+                # Map the legacy template through the product options when the
+                # pairing fully resolves; otherwise keep the template fallback.
+                if impose_template is not None and product is None:
+                    from .options import map_template_to_option
+
+                    mapped = map_template_to_option(impose_template)
+                    if (
+                        mapped is not None
+                        and mapped[0] is not None
+                        and mapped[2] is not None
+                    ):
+                        product, cutter_profile, paper_stock = mapped
+                        impose_template = None
+
+        if errors:
+            for msg in errors:
+                messages.error(request, msg)
+            ctx = self._get_context()
+            return render(request, self.template_name, ctx, status=400)
 
         # Optional per-job address position override from form POST
         addr_x_in = None
@@ -236,6 +276,9 @@ class MailMergeJobUploadView(MailMergeAccessMixin, View):
             addr_x_in=addr_x_in,
             addr_y_in=addr_y_in,
             impose_template=impose_template,
+            product=product,
+            cutter_profile=cutter_profile,
+            paper_stock=paper_stock,
             owner=request.user if request.user.is_authenticated else None,
         )
         # Thumbnail generation runs inside process_mail_merge_task.
@@ -371,14 +414,22 @@ class MailMergeJobEditView(MailMergeAccessMixin, View):
         from apps.impose.models import ImpositionTemplate
 
         from .models import DEFAULT_CSV_FIELDS, AddressBlockConfig
+        from .options import mailmerge_option_rows
 
         templates = ImpositionTemplate.objects.filter(allow_mailmerge=True).order_by(
             "name"
         )
+        products, product_options = mailmerge_option_rows()
         config = AddressBlockConfig.get_solo()
+        current_option = ""
+        if job.cutter_profile_id and job.paper_stock_id:
+            current_option = f"{job.cutter_profile_id}:{job.paper_stock_id}"
         return {
             "job": job,
             "impose_templates": templates,
+            "products": products,
+            "product_options": product_options,
+            "current_option": current_option,
             "addr_config": config,
             "csv_fields_json": json.dumps(config.csv_fields or DEFAULT_CSV_FIELDS),
         }
@@ -401,19 +452,56 @@ class MailMergeJobEditView(MailMergeAccessMixin, View):
             merge_page = job.merge_page
         job.merge_page = max(1, min(merge_page, max(job.artwork_page_count or 1, 1)))
 
-        # Imposition template
+        # Product + derived option (Option A); legacy template posts still work.
+        product_id = request.POST.get("product_id", "").strip()
+        option_value = request.POST.get("option", "").strip()
         impose_template_id = request.POST.get("impose_template_id", "").strip()
-        if impose_template_id:
+        if product_id or option_value:
+            if product_id and option_value:
+                from .options import resolve_option_choice
+
+                resolved = resolve_option_choice(product_id, option_value)
+                if resolved is None:
+                    messages.error(
+                        request, "That product option is not available for mail merge."
+                    )
+                else:
+                    job.product, job.cutter_profile, job.paper_stock = resolved
+                    job.impose_template = None
+            else:
+                messages.error(request, "Pick both a product and a layout option.")
+        elif impose_template_id:
             from apps.impose.models import ImpositionTemplate
 
             try:
-                job.impose_template = ImpositionTemplate.objects.get(
+                template = ImpositionTemplate.objects.get(
                     pk=int(impose_template_id), allow_mailmerge=True
                 )
             except (ImpositionTemplate.DoesNotExist, ValueError, TypeError):
-                pass
+                template = None
+            if template is not None:
+                from .options import map_template_to_option
+
+                mapped = map_template_to_option(template)
+                if (
+                    mapped is not None
+                    and mapped[0] is not None
+                    and mapped[2] is not None
+                ):
+                    job.product, job.cutter_profile, job.paper_stock = mapped
+                    job.impose_template = None
+                else:
+                    job.impose_template = template
+                    job.product = None
+                    job.cutter_profile = None
+                    job.paper_stock = None
         elif "impose_template_id" in request.POST:
             job.impose_template = None
+        elif "product_id" in request.POST:
+            # Product picker rendered but nothing chosen: clear the option.
+            job.product = None
+            job.cutter_profile = None
+            job.paper_stock = None
 
         # Optional per-job address position override
         for field in ("addr_x_in", "addr_y_in"):
@@ -587,25 +675,26 @@ class MailMergeJobSendGangupToFieryView(MailMergeAccessMixin, View):
             messages.error(request, "Gang-up PDF not yet available.")
             return redirect("mailmerge:detail", pk=pk)
 
-        from apps.impose.jobspec import JobSpecError, resolve_job_spec
+        from apps.impose.jobspec import JobSpecError
 
-        template = job.impose_template
-        if template is None:
-            messages.error(
-                request,
-                "Assign an imposition template with a paired PrinterProfile first.",
-            )
-            return redirect("mailmerge:detail", pk=pk)
+        from .options import resolve_mailmerge_job_spec
+
         try:
-            spec = resolve_job_spec(template)
+            spec = resolve_mailmerge_job_spec(job)
         except JobSpecError as exc:
             messages.error(request, f"Could not resolve job specification: {exc}")
             return redirect("mailmerge:detail", pk=pk)
         if not spec.print.has_target:
-            messages.error(
-                request,
-                "No PrinterProfile is paired with this template.",
-            )
+            if job.paper_stock_id:
+                messages.error(
+                    request,
+                    "No PrinterProfile is mapped to this paper stock.",
+                )
+            else:
+                messages.error(
+                    request,
+                    "No PrinterProfile is paired with this template.",
+                )
             return redirect("mailmerge:detail", pk=pk)
 
         tmp_path = None
@@ -670,25 +759,26 @@ class MailMergeJobSendAddressesToFieryView(MailMergeAccessMixin, View):
             messages.error(request, "Address PDF not yet available.")
             return redirect("mailmerge:detail", pk=pk)
 
-        from apps.impose.jobspec import JobSpecError, resolve_job_spec
+        from apps.impose.jobspec import JobSpecError
 
-        template = job.impose_template
-        if template is None:
-            messages.error(
-                request,
-                "Assign an imposition template with a paired PrinterProfile first.",
-            )
-            return redirect("mailmerge:detail", pk=pk)
+        from .options import resolve_mailmerge_job_spec
+
         try:
-            spec = resolve_job_spec(template)
+            spec = resolve_mailmerge_job_spec(job)
         except JobSpecError as exc:
             messages.error(request, f"Could not resolve job specification: {exc}")
             return redirect("mailmerge:detail", pk=pk)
         if not spec.print.has_target:
-            messages.error(
-                request,
-                "No PrinterProfile is paired with this template.",
-            )
+            if job.paper_stock_id:
+                messages.error(
+                    request,
+                    "No PrinterProfile is mapped to this paper stock.",
+                )
+            else:
+                messages.error(
+                    request,
+                    "No PrinterProfile is paired with this template.",
+                )
             return redirect("mailmerge:detail", pk=pk)
 
         tmp_path = None

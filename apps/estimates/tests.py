@@ -733,7 +733,7 @@ class TestTypeAndSize:
         assert line["sheets_per_piece"] == 1
 
     def test_size_name_matches_the_upload_form(self, client, user):
-        from apps.impose.models import Size
+        from apps.impose.models import Product, Size
 
         category, template = self._sheet_template(936, 1368)
         cut, _ = Size.objects.get_or_create(
@@ -746,9 +746,19 @@ class TestTypeAndSize:
         template.notes = "Bleed"
         template.save()
         assert template.picker_label == "4 × 6 in - Bleed"
+        # The estimate page now lists the Product (final cut size) and its
+        # derived layout options instead of the raw template.
+        product = Product.objects.create(
+            name="4 × 6 in",
+            final_width=Decimal("288"),
+            final_height=Decimal("432"),
+            category=category,
+        )
         client.force_login(user)
         body = client.get(reverse("estimates:new")).content.decode()
-        assert "4 × 6 in - Bleed" in body
+        assert f'value="{product.pk}"' in body
+        assert "4 × 6 in" in body
+        assert template.cutter_profile.name in body
 
     def test_quantity_has_preset_chips(self, client, user):
         client.force_login(user)
@@ -768,10 +778,19 @@ class TestTypeAndSize:
         assert stock_size_for_sheet(None, None) == ""
 
     def test_size_list_carries_the_stock_size(self, client, user):
+        from apps.impose.models import Product
+
         category, template = self._sheet_template(936, 1368)
+        product = Product.objects.create(
+            name="Sheet 4x6",
+            final_width=Decimal("288"),
+            final_height=Decimal("432"),
+            category=category,
+        )
         client.force_login(user)
         body = client.get(reverse("estimates:new")).content.decode()
-        assert f'value="{template.pk}"' in body
+        assert f'value="{product.pk}"' in body
+        assert f'data-product="{product.pk}"' in body
         assert 'data-stock-size="13x19"' in body
 
     def test_stock_must_fit_the_chosen_size(self, client, user):
