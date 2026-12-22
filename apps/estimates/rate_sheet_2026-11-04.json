@@ -8,7 +8,6 @@
       "kind": "sheet",
       "price_per_m": "17.98",
       "cmp_item": "1P232905",
-      "core": true,
       "carton": 5000,
       "note": "Carried Fiery catalog stock is 65#/86gsm replacing 60#; price may need owner update."
     },
@@ -19,7 +18,6 @@
       "kind": "sheet",
       "price_per_m": "35.93",
       "cmp_item": "1P232906",
-      "core": true,
       "carton": 2500,
       "note": "Carried Fiery catalog stock is 65#/86gsm replacing 60#; price may need owner update."
     },
@@ -30,7 +28,6 @@
       "kind": "sheet",
       "price_per_m": "28.78",
       "cmp_item": "0C391725",
-      "core": true,
       "carton": 5000,
       "note": "Sterling. Mapped to Fiery catalog 8.5x11S_118gsm_Text_080#_Gloss (pcmid 127440, LetterR/SEF)."
     },
@@ -41,7 +38,6 @@
       "kind": "sheet",
       "price_per_m": "73.27",
       "cmp_item": "0C279623",
-      "core": true,
       "carton": 1000,
       "note": ""
     },
@@ -52,7 +48,6 @@
       "kind": "sheet",
       "price_per_m": "47.46",
       "cmp_item": "1P232908",
-      "core": true,
       "carton": 2000,
       "note": "Pixelle, 96 bright, 90 GSM. Carried Fiery catalog stock is 65#/86gsm replacing 60#; price may need owner update."
     },
@@ -63,7 +58,6 @@
       "kind": "sheet",
       "price_per_m": "169.12",
       "cmp_item": "0C279496",
-      "core": true,
       "carton": 500,
       "note": "Mapped to Fiery catalog 13x19_270gsm_Cover_100#_Satin_13x19 (pcmid 82442, raw 257 gsm / 100# satin); Blazer and Platinum covers share print settings."
     },
@@ -74,7 +68,6 @@
       "kind": "envelope",
       "price_per_m": "84.65",
       "cmp_item": "6LEWW875M",
-      "core": true,
       "carton": 2000,
       "note": ""
     },
@@ -85,7 +78,6 @@
       "kind": "envelope",
       "price_per_m": "59.62",
       "cmp_item": "6LEWW475",
-      "core": true,
       "carton": 1000,
       "note": ""
     },
@@ -96,7 +88,6 @@
       "kind": "envelope",
       "price_per_m": "74.42",
       "cmp_item": "6LWELS650",
-      "core": true,
       "carton": 1000,
       "note": "Mapped to Fiery catalog Envelope_A6 (pcmid 700, generic 99 gsm, shared with A6 24# Wove); kept inactive because 24# Wove is carried."
     },
@@ -107,7 +98,6 @@
       "kind": "envelope",
       "price_per_m": "59.45",
       "cmp_item": "6LEWW650M",
-      "core": false,
       "carton": null,
       "note": "Substitute for the 70# Lynx. Mapped to Fiery catalog Envelope_A6 (pcmid 700, generic 99 gsm, shared with A6 70# Lynx); 24# Wove is the carried A6 stock."
     },
@@ -118,7 +108,6 @@
       "kind": "envelope",
       "price_per_m": "64.31",
       "cmp_item": "6LWELS325",
-      "core": false,
       "carton": null,
       "note": "Mapped to Fiery catalog Envelope_#10 (pcmid 75180, generic 99 gsm, shared with #10 window row); active carried #10 stock."
     },
@@ -129,7 +118,6 @@
       "kind": "envelope",
       "price_per_m": null,
       "cmp_item": "",
-      "core": false,
       "carton": null,
       "note": "No #10 window envelope in CMP sales history for 2022\u20132026."
     },
@@ -140,7 +128,6 @@
       "kind": "sheet",
       "price_per_m": "62.80",
       "cmp_item": "0C279622",
-      "core": false,
       "carton": null,
       "note": ""
     },
@@ -151,7 +138,6 @@
       "kind": "sheet",
       "price_per_m": "90.72",
       "cmp_item": "0C279627",
-      "core": false,
       "carton": null,
       "note": ""
     },
@@ -162,7 +148,6 @@
       "kind": "sheet",
       "price_per_m": "117.50",
       "cmp_item": "0C279631",
-      "core": false,
       "carton": 500,
       "note": "Was tray 3. Carried Fiery catalog stock is 100# satin replacing 80#; price may need owner update."
     },
@@ -173,7 +158,6 @@
       "kind": "sheet",
       "price_per_m": "176.99",
       "cmp_item": "0L166314",
-      "core": false,
       "carton": null,
       "note": "Mapped to Fiery catalog 13x19_270gsm_Cover_100#_Satin_13x19 (pcmid 82442, shared with Blazer cover); kept inactive because Blazer is the carried brand."
     },
@@ -184,7 +168,6 @@
       "kind": "sheet",
       "price_per_m": "358.90",
       "cmp_item": "3F30331312",
-      "core": false,
       "carton": null,
       "note": ""
     }

@@ -87,7 +87,7 @@ joined by a pairing row (the template).
 |---|---|
 | Business identity | `key` (unique stable slug, same as old STOCKS keys), `name`, `kind` (`sheet` / `envelope`), `active` |
 | Geometry | `sheet_size` FK → `Size` (null for envelopes; no invented envelope dimensions) |
-| Local pricing | `cmp_item`, `carton`, `price_per_m`, `core`, `notes` |
+| Local pricing | `cmp_item`, `carton`, `price_per_m`, `notes` |
 | Fiery identity (read-only sync) | `fiery_pcmid`, `fiery_catalog_name`, `fiery_media_type`, `fiery_media_weight`, `fiery_weight_gsm`, `fiery_media_color`, `fiery_print_size`, `fiery_dimension`, `fiery_ppd_settings` (raw catalog `ppd_settings`), `fiery_synced_at`, `needs_manual_mapping` |
 | Audit | `created_at`, `updated_at` |
 
@@ -218,7 +218,7 @@ All data migrations are idempotent (`get_or_create` / find-or-create) and use
 **Stocks → PaperStock**
 
 - 30 entries, stable keys unchanged, `price_per_m` copied exactly (including
-  `None` for `#10 window envelope`), `cmp_item`, `carton`, `core`, `notes` and
+  `None` for `#10 window envelope`), `cmp_item`, `carton`, `notes` and
   `kind` preserved.
 - Sheet stocks map to `Size` rows: 8.5×11 = 612×792, 11×17 = 792×1224,
   12×18 = 864×1296, 13×19 = 936×1368 points. Envelopes leave `sheet_size` null
@@ -333,7 +333,7 @@ Celery task: `apps.estimates.tasks.sync_fiery_paper_catalog_task` (optional
   entry. The change form shows the current mapping and collision warnings when
   multiple stocks share a pcmid. If the press/catalog cache is unavailable the
   admin shows a clear error and still allows local edits (no 500). Editable
-  local fields remain key/name/kind/pricing/core/notes/active plus the print
+  local fields remain key/name/kind/pricing/notes/active plus the print
   preset; duplicate action/button copies local pricing and the mapping.
 - **Cutter profiles** (`/admin/cutter/cutterprofile/`): grouped geometry +
   barcode + line-list cards, live geometry preview, fit-grid helper, duplicate,
@@ -858,9 +858,9 @@ the old structure. Suggested order (each step shippable and revertible):
 
 4. **Estimates, jobs, and PrintLog reference PaperStock rows**
    - Replace reads of `pricing.STOCKS` in estimates forms/views/pricing with
-     active `PaperStock` rows (preserve keys, core grouping, unlisted-custom
-     path, and `price_per_m` unknown semantics). Keep the pricing formula
-     itself; feed it the DB stock record.
+     active `PaperStock` rows (preserve keys, sheet/envelope grouping,
+     unlisted-custom path, and `price_per_m` unknown semantics). Keep the
+     pricing formula itself; feed it the DB stock record.
    - Point overrides/defaults at `PaperStock` FKs; add nullable `paper_stock`
      snapshots to `Estimate`/line JSON and `PrintJob` where useful.
    - Parity check: every saved `Estimate` line's `stock_key` resolves to a

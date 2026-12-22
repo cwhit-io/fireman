@@ -321,7 +321,6 @@ def test_sync_upserts_only_matched_identity_and_never_touches_pricing():
         "price_per_m": target.price_per_m,
         "cmp_item": target.cmp_item,
         "carton": target.carton,
-        "core": target.core,
         "notes": target.notes,
         "sheet_width": target.sheet_width,
         "sheet_height": target.sheet_height,

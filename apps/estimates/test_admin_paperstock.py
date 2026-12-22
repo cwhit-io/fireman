@@ -33,7 +33,6 @@ def _stock_post(**overrides):
         "catalog_entry": "123691",
         "sheet_width": "13",
         "sheet_height": "19",
-        "core": "",
         "cmp_item": "CMP-1",
         "carton": "4000",
         "price_per_m": "42.00",

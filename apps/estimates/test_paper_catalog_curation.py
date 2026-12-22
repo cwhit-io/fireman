@@ -172,7 +172,6 @@ def _make_retired_stock(key):
         sheet_height=Decimal("792"),
         cmp_item=cmp_item,
         price_per_m=Decimal(price),
-        core=False,
         notes="",
     )
 
@@ -221,7 +220,6 @@ def test_migration_applies_owner_curation_and_preserves_local_fields():
             "price": Decimal("35.93"),
             "cmp": "1P232906",
             "carton": 2500,
-            "core": True,
             "notes": OMNILUX_NOTE,
         },
         "13x19-60-omnilux": {
@@ -233,7 +231,6 @@ def test_migration_applies_owner_curation_and_preserves_local_fields():
             "price": Decimal("47.46"),
             "cmp": "1P232908",
             "carton": 2000,
-            "core": True,
             "notes": f"Pixelle, 96 bright, 90 GSM. {OMNILUX_NOTE}",
         },
         "8.5x11-60-omnilux": {
@@ -245,7 +242,6 @@ def test_migration_applies_owner_curation_and_preserves_local_fields():
             "price": Decimal("17.98"),
             "cmp": "1P232905",
             "carton": 5000,
-            "core": True,
             "notes": OMNILUX_NOTE,
         },
         "12x18-80-blazer-cover": {
@@ -257,7 +253,6 @@ def test_migration_applies_owner_curation_and_preserves_local_fields():
             "price": Decimal("117.50"),
             "cmp": "0C279631",
             "carton": 500,
-            "core": False,
             "notes": f"Was tray 3. {BLAZER_COVER_NOTE}",
         },
         "13x19-100-blazer-cover": {
@@ -269,7 +264,6 @@ def test_migration_applies_owner_curation_and_preserves_local_fields():
             "price": Decimal("169.12"),
             "cmp": "0C279496",
             "carton": 500,
-            "core": True,
             "notes": COVER_100_BLAZER_NOTE,
         },
         "13x19-100-platinum-silk-cover": {
@@ -281,7 +275,6 @@ def test_migration_applies_owner_curation_and_preserves_local_fields():
             "price": Decimal("176.99"),
             "cmp": "0L166314",
             "carton": None,
-            "core": False,
             "notes": COVER_100_PLATINUM_NOTE,
         },
         "env-a6-24-wove": {
@@ -293,7 +286,6 @@ def test_migration_applies_owner_curation_and_preserves_local_fields():
             "price": Decimal("59.45"),
             "cmp": "6LEWW650M",
             "carton": None,
-            "core": False,
             "notes": f"Substitute for the 70# Lynx. {A6_24_NOTE}",
         },
         "env-a6-70-lynx": {
@@ -305,7 +297,6 @@ def test_migration_applies_owner_curation_and_preserves_local_fields():
             "price": Decimal("74.42"),
             "cmp": "6LWELS650",
             "carton": 1000,
-            "core": True,
             "notes": A6_70_NOTE,
         },
         "env-10-60-lynx": {
@@ -317,7 +308,6 @@ def test_migration_applies_owner_curation_and_preserves_local_fields():
             "price": Decimal("64.31"),
             "cmp": "6LWELS325",
             "carton": None,
-            "core": False,
             "notes": ENV_10_LYNX_NOTE,
         },
         "env-10-window": {
@@ -329,7 +319,6 @@ def test_migration_applies_owner_curation_and_preserves_local_fields():
             "price": None,
             "cmp": "",
             "carton": None,
-            "core": False,
             "notes": "No #10 window envelope in CMP sales history for 2022–2026.",
         },
         "8.5x11-80-gloss": {
@@ -341,12 +330,12 @@ def test_migration_applies_owner_curation_and_preserves_local_fields():
             "price": Decimal("28.78"),
             "cmp": "0C391725",
             "carton": 5000,
-            "core": True,
             "notes": f"Sterling. {GLOSS_80_NOTE}",
         },
     }
     for key, values in expected.items():
         stock = PaperStock.objects.get(key=key)
+        assert not hasattr(stock, "core")
         assert stock.active is values["active"]
         assert stock.needs_manual_mapping is False
         assert stock.fiery_pcmid == values["pcmid"]
@@ -362,7 +351,6 @@ def test_migration_applies_owner_curation_and_preserves_local_fields():
         assert stock.price_per_m == values["price"]
         assert stock.cmp_item == values["cmp"]
         assert stock.carton == values["carton"]
-        assert stock.core is values["core"]
         assert stock.sheet_width is not None and stock.sheet_width > 0
         assert stock.sheet_height is not None and stock.sheet_height > 0
 
@@ -447,7 +435,6 @@ def test_curate_command_dry_run_then_apply_from_live_catalog_and_idempotent(
     assert stock.price_per_m == Decimal("28.78")
     assert stock.cmp_item == "0C391725"
     assert stock.carton == 5000
-    assert stock.core is True
     assert not PaperStock.objects.filter(key="8.5x11-20-boise").exists()
 
     # Applying again is idempotent (no duplicate notes, no extra deletes).

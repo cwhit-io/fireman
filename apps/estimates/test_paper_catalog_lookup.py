@@ -50,7 +50,6 @@ def _stock_post(**overrides):
         "name": "Catalog Admin Stock",
         "kind": "sheet",
         "active": "on",
-        "core": "",
         "catalog_entry": "123691",
         "cmp_item": "CMP-1",
         "carton": "1000",
@@ -159,7 +158,6 @@ def test_apply_catalog_entry_populates_press_fields_dims_and_raw_ppd():
         cmp_item="LOCAL-CMP",
         carton=500,
         price_per_m=Decimal("42.00"),
-        core=True,
         notes="keep me",
         sheet_width=Decimal("936"),
         sheet_height=Decimal("1368"),
@@ -205,7 +203,6 @@ def test_apply_catalog_entry_populates_press_fields_dims_and_raw_ppd():
     assert stock.cmp_item == "LOCAL-CMP"
     assert stock.carton == 500
     assert stock.price_per_m == Decimal("42.00")
-    assert stock.core is True
     assert stock.notes == "keep me"
     assert stock.duplex == PaperStock.Duplex.DUPLEX_LONG
     assert stock.color_mode == PaperStock.ColorMode.COLOR

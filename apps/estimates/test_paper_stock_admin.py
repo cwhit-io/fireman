@@ -30,7 +30,6 @@ def _stock_post(**overrides):
         "catalog_entry": "123691",
         "sheet_width": "13",
         "sheet_height": "19",
-        "core": "",
         "cmp_item": "CMP-123",
         "carton": "5000",
         "price_per_m": "12.34",
@@ -59,6 +58,8 @@ def test_paper_stock_admin_add_change_duplicate_and_readonly_identity(
     html = response.content.decode()
     assert "tpl-admin-layout" in html
     assert "Paper stock identity" in html
+    assert 'name="core"' not in html
+    assert "Core sheets" not in html
     form = response.context["adminform"].form
     # The add form defaults to the common 13 × 19 in press sheet (inches).
     assert form.initial["sheet_width"] == "13"
@@ -66,7 +67,7 @@ def test_paper_stock_admin_add_change_duplicate_and_readonly_identity(
 
     response = client.post(
         reverse("admin:estimates_paperstock_add"),
-        _stock_post(core="on"),
+        _stock_post(),
     )
     assert response.status_code == 302
     stock = PaperStock.objects.get(key="admin-stock")
@@ -83,7 +84,6 @@ def test_paper_stock_admin_add_change_duplicate_and_readonly_identity(
     assert stock.sheet_height == Decimal("1368.000")
     assert stock.price_per_m == Decimal("12.34")
     assert stock.carton == 5000
-    assert stock.core is True
     assert stock.cmp_item == "CMP-123"
     assert stock.notes == "created in admin"
 

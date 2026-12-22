@@ -52,7 +52,7 @@ def test_migration_backfills_stocks_with_stable_keys_and_pricing():
         assert row.name == item["name"]
         assert row.kind == item["kind"]
         assert row.cmp_item == item["cmp_item"]
-        assert row.core is item["core"]
+        assert "core" not in item
         assert row.carton == item["carton"]
         assert row.notes == item["note"]
         assert row.price_per_m == item["price_per_m"]

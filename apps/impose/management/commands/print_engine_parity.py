@@ -293,16 +293,12 @@ class Command(BaseCommand):
                 ("name", "name"),
                 ("kind", "kind"),
                 ("cmp_item", "cmp_item"),
-                ("core", "core"),
                 ("carton", "carton"),
                 ("notes", "note"),
             ):
                 item_value = item.get(item_key) or ("" if field == "notes" else None)
                 row_value = getattr(row, field)
-                if field == "core":
-                    row_value = bool(row_value)
-                    item_value = bool(item_value)
-                elif field in {"cmp_item", "notes"}:
+                if field in {"cmp_item", "notes"}:
                     row_value = row_value or ""
                     item_value = item_value or ""
                 if row_value != item_value:
