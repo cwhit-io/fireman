@@ -235,7 +235,6 @@ class PaperStock(models.Model):
         verbose_name="Price per 1,000",
         help_text="Local CMP carton price per 1,000 sheets/pieces. Leave blank when unknown.",
     )
-    core = models.BooleanField(default=False)
     notes = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

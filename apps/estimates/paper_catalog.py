@@ -551,8 +551,6 @@ def _pricing_mismatches(stocks: list[PaperStock]) -> dict:
             fields.append("price_per_m")
         if (row.cmp_item or "") != (item.get("cmp_item") or ""):
             fields.append("cmp_item")
-        if bool(row.core) != bool(item.get("core")):
-            fields.append("core")
         if row.carton != item.get("carton"):
             fields.append("carton")
         if (row.notes or "") != (item.get("note") or ""):

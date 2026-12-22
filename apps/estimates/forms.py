@@ -156,7 +156,6 @@ class PaperStockAdminForm(forms.ModelForm):
             "name",
             "kind",
             "active",
-            "core",
             "cmp_item",
             "carton",
             "price_per_m",

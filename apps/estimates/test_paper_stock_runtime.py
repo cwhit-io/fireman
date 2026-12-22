@@ -7,7 +7,10 @@ from django.urls import reverse
 from apps.estimates.forms import EstimateLineForm
 from apps.estimates.models import Estimate, PaperStock
 from apps.estimates.pricing import (
+    Stock,
+    _stock_blurb,
     active_stocks,
+    parent_13x19_stocks,
     price_job,
     stock_choices,
 )
@@ -94,11 +97,56 @@ def test_every_rate_sheet_key_resolves_to_paper_stock_with_matching_price():
     assert len(rate_sheet) == 17
     for item in rate_sheet:
         assert item["key"] in rows
+        assert "core" not in item
         row = rows[item["key"]]
         assert row.price_per_m == item["price_per_m"]
         assert row.name == item["name"]
         assert row.kind == item["kind"]
-        assert row.core is item["core"]
+
+
+def test_paperstock_and_pricing_stock_have_no_core_or_tray_fields():
+    assert not hasattr(PaperStock, "core")
+    assert not hasattr(PaperStock, "tray")
+    field_names = {field.name for field in PaperStock._meta.get_fields()}
+    assert "core" not in field_names
+    assert "tray" not in field_names
+    assert not hasattr(Stock, "core")
+    assert not hasattr(Stock, "tray")
+    stock = Stock(
+        key="sample-stock",
+        name="Sample Stock",
+        size="8.5x11",
+        kind="sheet",
+        price_per_m=Decimal("10.00"),
+        cmp_item="CMP-1",
+        carton=1000,
+    )
+    assert "tray" not in _stock_blurb(stock).lower()
+
+
+def test_stock_choices_group_sheets_envelopes_and_unlisted_in_stable_order():
+    groups = stock_choices()
+    labels = [label for label, _options in groups]
+    assert labels == ["Sheets", "Envelopes", "Unlisted"]
+    assert all("Core" not in label and "Other" not in label for label in labels)
+    all_active = active_stocks()
+    sheet_keys = [key for key, _label in groups[0][1]]
+    envelope_keys = [key for key, _label in groups[1][1]]
+    assert sheet_keys == [stock.key for stock in all_active if stock.kind == "sheet"]
+    assert envelope_keys == [
+        stock.key for stock in all_active if stock.kind == "envelope"
+    ]
+    assert groups[2] == (
+        "Unlisted",
+        [("custom", "Unlisted stock — enter a CMP price")],
+    )
+
+
+def test_parent_13x19_picker_uses_single_clean_group():
+    parents = parent_13x19_stocks()
+    groups = stock_choices(parents)
+    assert [label for label, _options in groups] == ["13×19", "Unlisted"]
+    assert [key for key, _label in groups[0][1]] == [stock.key for stock in parents]
 
 
 def test_hardcoded_stocks_and_static_size_maps_are_gone():
@@ -121,6 +169,13 @@ def test_form_choices_carry_paper_stock_metadata(client, user):
     assert 'data-kind="sheet"' in body
     assert 'data-size="13x19"' in body
     assert "8.5×11 60# White Omnilux" in body
+    assert "Core sheets" not in body
+    assert "Other sheets" not in body
+    assert "Core envelopes" not in body
+    assert "Core 13×19" not in body
+    assert "Sheets" in body
+    assert "Envelopes" in body
+    assert "Unlisted stock — enter a CMP price" in body
 
 
 def test_web_save_links_estimate_to_primary_paper_stock(client, user):
@@ -201,3 +256,4 @@ def test_api_options_uses_active_paper_stocks(client, api_auth_headers):
     keys = {stock["key"] for stock in response.json()["stocks"]}
     assert "8.5x11-60-omnilux" in keys
     assert "13x19-80-blazer-text" not in keys
+    assert all("core" not in stock for stock in response.json()["stocks"])

@@ -46,8 +46,6 @@ class Stock:
     kind: str
     price_per_m: Decimal | None
     cmp_item: str = ""
-    core: bool = False
-    tray: str = ""
     carton: int | None = None
     note: str = ""
 
@@ -104,8 +102,6 @@ def stock_from_paper_stock(row) -> Stock:
         kind=row.kind,
         price_per_m=row.price_per_m,
         cmp_item=row.cmp_item or "",
-        core=bool(row.core),
-        tray="",
         carton=row.carton,
         note=row.notes or "",
     )
@@ -241,8 +237,6 @@ def _apply_spoilage(sheets: int, pct: Decimal) -> tuple[int, str | None]:
 
 def _stock_blurb(stock: Stock) -> str:
     bits = []
-    if stock.core and stock.tray:
-        bits.append(f"tray {stock.tray}")
     if stock.carton:
         bits.append(f"carton of {stock.carton}")
     if stock.cmp_item:
@@ -369,20 +363,13 @@ def stock_choices(stocks: list[Stock] | None = None) -> list[tuple[str, list]]:
     """Optgroups for a stock <select>, plus an unlisted-stock option."""
     chosen = list(active_stocks() if stocks is None else stocks)
     groups: list[tuple[str, list]] = []
-    order = (
-        ("Core sheets", lambda stock: stock.core and stock.kind == "sheet"),
-        ("Other sheets", lambda stock: not stock.core and stock.kind == "sheet"),
-        ("Core envelopes", lambda stock: stock.core and stock.kind == "envelope"),
-        (
-            "Other envelopes",
-            lambda stock: not stock.core and stock.kind == "envelope",
-        ),
-    )
-    # Callers who already filtered (13×19 only) still get useful group names.
+    # Callers who already filtered to 13×19 stocks get one clean 13×19 group.
     if chosen and all(stock.size == "13x19" for stock in chosen):
+        order = (("13×19", lambda stock: True),)
+    else:
         order = (
-            ("Core 13×19", lambda stock: stock.core),
-            ("Other 13×19", lambda stock: not stock.core),
+            ("Sheets", lambda stock: stock.kind == "sheet"),
+            ("Envelopes", lambda stock: stock.kind == "envelope"),
         )
     for label, predicate in order:
         options = [
@@ -691,7 +678,7 @@ def _price_flat(spec: dict, job: str) -> PartQuote:
             )
         if defaulted:
             notes.append(
-                "No stock was named, so this uses the core "
+                "No stock was named, so this uses the default "
                 "8.5×11 60# White Omnilux Opaque Offset."
             )
 

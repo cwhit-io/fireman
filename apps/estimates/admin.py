@@ -119,7 +119,6 @@ def _catalog_initial_data(entry):
         "name": entry.name[:200] or key,
         "kind": entry.kind,
         "active": True,
-        "core": False,
         "catalog_entry": entry.pcmid or entry.id,
         **fields,
     }
@@ -137,12 +136,11 @@ class PaperStockAdmin(admin.ModelAdmin):
         "sheet_column",
         "price_column",
         "preset_column",
-        "core",
         "sync_badge",
         "updated_at",
     ]
     list_display_links = ["key", "name"]
-    list_filter = ["kind", "active", "core", SyncStatusFilter]
+    list_filter = ["kind", "active", SyncStatusFilter]
     search_fields = [
         "key",
         "name",
@@ -175,7 +173,7 @@ class PaperStockAdmin(admin.ModelAdmin):
                 "fields": [
                     "key",
                     "name",
-                    ("kind", "active", "core"),
+                    ("kind", "active"),
                     ("cmp_item", "carton"),
                     "price_per_m",
                     "notes",
@@ -491,7 +489,6 @@ class PaperStockAdmin(admin.ModelAdmin):
                     "active": source.active,
                     "sheet_width": source.sheet_width,
                     "sheet_height": source.sheet_height,
-                    "core": source.core,
                     "cmp_item": source.cmp_item,
                     "carton": source.carton,
                     "price_per_m": source.price_per_m,
