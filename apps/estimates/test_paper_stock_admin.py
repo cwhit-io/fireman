@@ -178,7 +178,7 @@ def test_paper_stock_admin_rejects_active_unmapped_and_shows_sync_badges(
         bad.full_clean()
 
     synced_stock = PaperStock.objects.get(key="13x19-80-blazer-text")
-    unmatched = PaperStock.objects.get(key="13x19-60-omnilux")
+    unmatched = PaperStock.objects.get(key="8.5x11-65-omnilux-cover")
 
     response = client.get(
         reverse("admin:estimates_paperstock_change", args=[synced_stock.pk])
@@ -201,4 +201,4 @@ def test_paper_stock_admin_rejects_active_unmapped_and_shows_sync_badges(
     assert response.status_code == 200
     body = response.content.decode()
     assert "13x19-80-blazer-text" in body
-    assert "13x19-60-omnilux" not in body
+    assert "8.5x11-65-omnilux-cover" not in body

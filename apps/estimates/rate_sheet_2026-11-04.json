@@ -10,7 +10,7 @@
       "cmp_item": "1P232905",
       "core": true,
       "carton": 5000,
-      "note": ""
+      "note": "Carried Fiery catalog stock is 65#/86gsm replacing 60#; price may need owner update."
     },
     {
       "key": "11x17-60-omnilux",
@@ -21,7 +21,7 @@
       "cmp_item": "1P232906",
       "core": true,
       "carton": 2500,
-      "note": ""
+      "note": "Carried Fiery catalog stock is 65#/86gsm replacing 60#; price may need owner update."
     },
     {
       "key": "8.5x11-80-gloss",
@@ -54,7 +54,7 @@
       "cmp_item": "1P232908",
       "core": true,
       "carton": 2000,
-      "note": "Pixelle, 96 bright, 90 GSM."
+      "note": "Pixelle, 96 bright, 90 GSM. Carried Fiery catalog stock is 65#/86gsm replacing 60#; price may need owner update."
     },
     {
       "key": "13x19-100-blazer-cover",
@@ -156,17 +156,6 @@
       "note": ""
     },
     {
-      "key": "8.5x11-20-boise",
-      "name": "8.5\u00d711 20# Boise copy paper",
-      "size": "8.5x11",
-      "kind": "sheet",
-      "price_per_m": "15.17",
-      "cmp_item": "3BECP-11",
-      "core": false,
-      "carton": null,
-      "note": ""
-    },
-    {
       "key": "12x18-80-blazer-cover",
       "name": "12\u00d718 80# Blazer Digital Satin Cover",
       "size": "12x18",
@@ -175,7 +164,7 @@
       "cmp_item": "0C279631",
       "core": false,
       "carton": 500,
-      "note": "Was tray 3."
+      "note": "Was tray 3. Carried Fiery catalog stock is 100# satin replacing 80#; price may need owner update."
     },
     {
       "key": "8.5x11-65-omnilux-cover",
@@ -184,127 +173,6 @@
       "kind": "sheet",
       "price_per_m": "37.01",
       "cmp_item": "1P232919",
-      "core": false,
-      "carton": null,
-      "note": ""
-    },
-    {
-      "key": "8.5x11-20-eagle-canary",
-      "name": "8.5\u00d711 20# Eagle Premium Canary",
-      "size": "8.5x11",
-      "kind": "sheet",
-      "price_per_m": "14.61",
-      "cmp_item": "",
-      "core": false,
-      "carton": null,
-      "note": "Eagle Premium colors share this carton price."
-    },
-    {
-      "key": "8.5x11-20-eagle-gray",
-      "name": "8.5\u00d711 20# Eagle Premium Gray",
-      "size": "8.5x11",
-      "kind": "sheet",
-      "price_per_m": "14.61",
-      "cmp_item": "",
-      "core": false,
-      "carton": null,
-      "note": "Eagle Premium colors share this carton price."
-    },
-    {
-      "key": "8.5x11-20-eagle-salmon",
-      "name": "8.5\u00d711 20# Eagle Premium Salmon",
-      "size": "8.5x11",
-      "kind": "sheet",
-      "price_per_m": "14.61",
-      "cmp_item": "",
-      "core": false,
-      "carton": null,
-      "note": "Eagle Premium colors share this carton price."
-    },
-    {
-      "key": "8.5x11-20-eagle-lavender",
-      "name": "8.5\u00d711 20# Eagle Premium Lavender",
-      "size": "8.5x11",
-      "kind": "sheet",
-      "price_per_m": "14.61",
-      "cmp_item": "",
-      "core": false,
-      "carton": null,
-      "note": "Eagle Premium colors share this carton price."
-    },
-    {
-      "key": "8.5x11-20-eagle-ivory",
-      "name": "8.5\u00d711 20# Eagle Premium Ivory",
-      "size": "8.5x11",
-      "kind": "sheet",
-      "price_per_m": "14.61",
-      "cmp_item": "",
-      "core": false,
-      "carton": null,
-      "note": "Eagle Premium colors share this carton price."
-    },
-    {
-      "key": "8.5x11-20-eagle-gold",
-      "name": "8.5\u00d711 20# Eagle Premium Gold",
-      "size": "8.5x11",
-      "kind": "sheet",
-      "price_per_m": "14.61",
-      "cmp_item": "",
-      "core": false,
-      "carton": null,
-      "note": "Eagle Premium colors share this carton price."
-    },
-    {
-      "key": "8.5x11-20-eagle-pink",
-      "name": "8.5\u00d711 20# Eagle Premium Pink",
-      "size": "8.5x11",
-      "kind": "sheet",
-      "price_per_m": "14.61",
-      "cmp_item": "",
-      "core": false,
-      "carton": null,
-      "note": "Eagle Premium colors share this carton price."
-    },
-    {
-      "key": "8.5x11-20-eagle-blue",
-      "name": "8.5\u00d711 20# Eagle Premium Blue",
-      "size": "8.5x11",
-      "kind": "sheet",
-      "price_per_m": "14.61",
-      "cmp_item": "",
-      "core": false,
-      "carton": null,
-      "note": "Eagle Premium colors share this carton price."
-    },
-    {
-      "key": "8.5x11-20-eagle-green",
-      "name": "8.5\u00d711 20# Eagle Premium Green",
-      "size": "8.5x11",
-      "kind": "sheet",
-      "price_per_m": "14.61",
-      "cmp_item": "",
-      "core": false,
-      "carton": null,
-      "note": "Eagle Premium colors share this carton price."
-    },
-    {
-      "key": "8.5x11-astro-martian-green",
-      "name": "8.5\u00d711 60# Astrobrights Martian Green",
-      "size": "8.5x11",
-      "kind": "sheet",
-      "price_per_m": "32.05",
-      "cmp_item": "",
-      "core": false,
-      "carton": null,
-      "note": ""
-    },
-    {
-      "key": "8.5x11-astro-solar-yellow",
-      "name": "8.5\u00d711 65# Astrobrights Solar Yellow Cover",
-      "size": "8.5x11",
-      "kind": "sheet",
-      "price_per_m": "63.44",
-      "cmp_item": "",
       "core": false,
       "carton": null,
       "note": ""
