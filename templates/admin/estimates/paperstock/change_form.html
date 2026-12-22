@@ -78,12 +78,14 @@
             A PaperStock carries <strong>paper identity</strong>: the stable
             <strong>key</strong> saved estimate lines point at, local pricing,
             sheet size, and the read-only Fiery press identity (pcmid/catalog
-            attributes). Print settings live on PrinterProfile; cutter geometry
-            lives on CutterProfile.
+            attributes).
           </p>
           <p class="tpl-card-desc">
-            Sheet stocks need a sheet size. A paired cutter profile must use the
-            same sheet size before it can be saved into a template.
+            Print settings live in this stock's own <strong>print preset</strong>
+            (the section below) — the old PrinterProfile screen is retired.
+            Cutter geometry lives on CutterProfile. Sheet stocks need a sheet
+            size; derived product options pair this stock with cutter profiles
+            that share it.
           </p>
         </section>
         <div class="tpl-submit-wrap">

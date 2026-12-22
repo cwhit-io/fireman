@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 import pytest
 from django.contrib import admin
 from django.contrib.auth import get_user_model
@@ -5,7 +7,7 @@ from django.core.files.base import ContentFile
 from django.test import Client
 from django.urls import reverse
 
-from apps.impose.models import ImpositionTemplate, Size
+from apps.impose.models import Product
 from apps.jobs.models import PrintJob
 from core.admin_site import EmberAdminSite
 
@@ -47,17 +49,42 @@ def test_desk_lists_the_shop(client: Client):
     assert "Welcome to Ember Admin" not in html
     assert "📃" not in html
     assert "fa-person-military-pointing" not in html
-    assert html.index(">Print Jobs<") < html.index(">Templates<")
-    assert html.index(">Templates<") < html.index(">Cutter Profiles<")
-    assert html.index(">Cutter Profiles<") < html.index(">Printer Profiles<")
-    assert html.index("Shop") < html.index("Setup") < html.index("Records")
+    # Sidebar: Daily group (Products, Paper Stocks, Categories) then Technical.
+    assert html.index('sb-section">Daily<') < html.index('sb-section">Technical<')
+    daily_at = html.index('sb-section">Daily<')
+    technical_at = html.index('sb-section">Technical<')
+    assert daily_at < html.index('sb-label">Products<') < technical_at
+    assert daily_at < html.index('sb-label">Paper Stocks<') < technical_at
+    assert daily_at < html.index('sb-label">Categories<') < technical_at
+    assert html.index('sb-label">Products<') < html.index('sb-label">Paper Stocks<')
+    assert html.index('sb-label">Cutter Profiles<') > technical_at
     assert html.index(">People<") < html.index(">Users<")
     assert html.index(">Users<") < html.index(">Groups<")
     assert ">Access<" not in html
-    assert "Templates pair a cutter profile (geometry)" in html
-    assert "Pairings: cutter geometry + printer settings" in html
-    assert "Sheet/cut geometry, barcode, Duplo layout" in html
-    assert "Paper identity, local pricing, Fiery pcmid" in html
+    # Retired screens and stale dividers are gone.
+    assert 'sb-label">Templates<' not in html
+    assert 'sb-label">Sizes<' not in html
+    assert 'sb-label">Printer Profiles<' not in html
+    assert 'sb-section">Shop<' not in html
+    assert 'sb-section">Setup<' not in html
+    assert 'sb-section">Records<' not in html
+    # Desk shortcuts point at the Option A screens, in order.
+    assert html.index("<strong>Print jobs</strong>") < html.index(
+        "<strong>Products</strong>"
+    )
+    assert html.index("<strong>Products</strong>") < html.index(
+        "<strong>Paper stocks</strong>"
+    )
+    assert html.index("<strong>Paper stocks</strong>") < html.index(
+        "<strong>Categories</strong>"
+    )
+    assert html.index("<strong>Categories</strong>") < html.index(
+        "<strong>Cutter profiles</strong>"
+    )
+    assert "Final cut sizes and their derived options" in html
+    assert "Paper, pricing, Fiery identity, print preset" in html
+    assert "Uploaded Duplo geometry (technical)" in html
+    assert "Pairings: cutter geometry + printer settings" not in html
     assert "Advent poster" in html
     assert "Needs a look" in html
     error_card = html[
@@ -86,29 +113,35 @@ def _staff(client):
 
 def test_published_flags_render_on_the_lists(client: Client):
     _staff(client)
-    Size.objects.create(name="Card", width=260, height=144, is_published=True)
-    Size.objects.create(name="Draft card", width=260, height=145, is_published=False)
-    ImpositionTemplate.objects.create(name="Poster", is_published=True)
-    ImpositionTemplate.objects.create(name="Draft poster", is_published=False)
+    Product.objects.create(
+        name="Card",
+        final_width=Decimal("260"),
+        final_height=Decimal("144"),
+        is_published=True,
+    )
+    Product.objects.create(
+        name="Draft card",
+        final_width=Decimal("260"),
+        final_height=Decimal("145"),
+        is_published=False,
+    )
 
-    sizes = client.get(reverse("admin:impose_size_changelist"))
-    assert sizes.status_code == 200
-    size_html = sizes.content.decode()
-    assert "ember-flag-on" in size_html
-    assert "ember-flag-off" in size_html
-
-    templates = client.get(reverse("admin:impose_impositiontemplate_changelist"))
-    assert templates.status_code == 200
-    template_html = templates.content.decode()
-    assert "ember-flag-on" in template_html
-    assert "ember-flag-off" in template_html
+    products = client.get(reverse("admin:impose_product_changelist"))
+    assert products.status_code == 200
+    product_html = products.content.decode()
+    assert "ember-flag-on" in product_html
+    assert "ember-flag-off" in product_html
 
 
 def test_every_admin_page_renders(client: Client):
     """Staff can open each list, add form, and an existing record."""
     _staff(client)
-    Size.objects.create(name="Desk Card", width=270, height=144, is_published=True)
-    ImpositionTemplate.objects.create(name="Desk Poster", is_published=False)
+    Product.objects.create(
+        name="Desk Card",
+        final_width=Decimal("270"),
+        final_height=Decimal("144"),
+        is_published=True,
+    )
     job = PrintJob.objects.create(name="Poster.pdf", status=PrintJob.Status.PENDING)
     job.file.save("poster.pdf", ContentFile(b"%PDF-1.4"), save=True)
 

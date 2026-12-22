@@ -6,43 +6,45 @@
     <a href="{% url 'admin:index' %}">{% translate 'Home' %}</a>
     &rsaquo; <a href="{% url 'admin:app_list' app_label='cutter' %}">Cutter Profiles</a>
     &rsaquo; <a href="{% url 'admin:cutter_cutterprofile_changelist' %}">Cutter Profiles</a>
-    &rsaquo; Import .Jm646
+    &rsaquo; Upload .Jm646/.Am646
   </div>
 {% endblock %}
 
 {% block content %}
 <div id="content-main" class="tpl-admin-page">
   <div class="ember-narrow-page jm646-import">
-    <h1>Import .Jm646 job file</h1>
+    <h1>Upload Duplo job file (.Jm646/.Am646)</h1>
     {% if target_profile %}
       <div class="tpl-callout">
         Populate existing cutter profile <strong>{{ target_profile.name }}</strong>
-        from an existing Duplo PC Controller <code>.Jm646</code> single-job file.
-        Its name, barcode placement, and notes are preserved.
+        from a Duplo PC Controller <code>.Jm646</code>/<code>.Am646</code>
+        single-job file. Its name, barcode placement, and notes are preserved.
       </div>
     {% else %}
       <div class="tpl-callout">
-        Create a new cutter profile from an existing Duplo PC Controller
-        <code>.Jm646</code> single-job file.
+        Create a new cutter profile from a Duplo PC Controller
+        <code>.Jm646</code>/<code>.Am646</code> single-job file. This is the
+        only way to create or change profile geometry — it is never edited by
+        hand.
       </div>
     {% endif %}
 
     <section class="tpl-card">
       <header class="tpl-card-head">
-        <h2>Upload a .Jm646 file</h2>
+        <h2>Upload a .Jm646/.Am646 file</h2>
       </header>
       <div class="tpl-card-body">
         <p class="tpl-muted">
           This is read-only parsing of the uploaded file. Ember never contacts
           the DC-646 or PC Controller, and never sends a generated file to
           hardware. Bleed and barcode placement are not encoded in the file, so
-          review and set them on the profile afterward. Generated or edited
-          files must be validated in PC Controller and on the DC-646 before
-          production reliance.
+          review them on the profile afterward. Generated or edited files must
+          be validated in PC Controller and on the DC-646 before production
+          reliance.
         </p>
         {% if errors %}
           <div class="alert alert-error tpl-error-summary" role="alert">
-            <strong>Could not import this .Jm646 file.</strong>
+            <strong>Could not import this file.</strong>
             <ul class="jm646-errors">
               {% for error in errors %}<li>{{ error }}</li>{% endfor %}
             </ul>
@@ -51,9 +53,9 @@
         <form method="post" enctype="multipart/form-data" novalidate>
           {% csrf_token %}
           <div class="ember-form-row">
-            <label for="id_jm646_file" class="ember-form-label"><strong>.Jm646 file</strong></label>
+            <label for="id_jm646_file" class="ember-form-label"><strong>.Jm646/.Am646 file</strong></label>
             <input type="file" name="jm646_file" id="id_jm646_file"
-                   accept=".jm646,.Jm646,.m646,.M646,.am646,application/octet-stream"
+                   accept=".jm646,.Jm646,.m646,.M646,.am646,.Am646,application/octet-stream"
                    required>
           </div>
           <div class="ember-form-actions">

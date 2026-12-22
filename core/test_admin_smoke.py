@@ -1,6 +1,5 @@
 import importlib
 import json
-import re
 from decimal import Decimal
 
 import pytest
@@ -164,7 +163,9 @@ def test_every_admin_page_and_app_index_renders(client: Client):
             check(reverse(f"{prefix}_change", args=[obj.pk]))
 
     visible_apps = {app["app_label"] for app in index.context["app_list"]}
-    for app_label in sorted(visible_apps):
+    # Synthetic sidebar groups (e.g. "daily") have no app index page.
+    real_apps = visible_apps & set(django_apps.app_configs)
+    for app_label in sorted(real_apps):
         check(reverse("admin:app_list", kwargs={"app_label": app_label}))
 
     # The hidden LogEntry app is still reachable from the log breadcrumb.
@@ -192,10 +193,8 @@ def test_custom_admin_view_and_action_flows(client: Client, monkeypatch):
     sample = _sample()
     cutter = sample["cutter"]
     stock = sample["stock"]
-    printer = sample["printer"]
-    template = sample["template"]
 
-    # Cutter Duplo preview, export, import, duplicate and add-from-template.
+    # Cutter Duplo preview, export, and import (upload-only workflow).
     preview_url = reverse("admin:cutter_cutterprofile_layout_preview")
     response = client.get(
         preview_url,
@@ -211,26 +210,10 @@ def test_custom_admin_view_and_action_flows(client: Client, monkeypatch):
     assert len(response.content) == 696
     assert parse_duplo_file(response.content).task_number == 3
 
-    add_from_template = reverse("admin:cutter_cutterprofile_add") + (
-        f"?template={template.pk}"
-    )
-    response = client.get(add_from_template)
-    assert response.status_code == 200
-    assert "Prefilled from template" in response.content.decode()
-
-    response = client.get(
-        reverse("admin:cutter_cutterprofile_duplicate", args=[cutter.pk])
-    )
+    # The add view redirects to the upload flow.
+    response = client.get(reverse("admin:cutter_cutterprofile_add"))
     assert response.status_code == 302
-    response = client.post(
-        reverse("admin:cutter_cutterprofile_changelist"),
-        {
-            "action": "duplicate_profile_selected",
-            "_selected_action": [str(cutter.pk)],
-        },
-    )
-    assert response.status_code == 302
-    assert "?duplicate=" in response.url
+    assert response.url == reverse("admin:cutter_cutterprofile_import_jm646")
 
     import_url = reverse("admin:cutter_cutterprofile_import_jm646")
     response = client.get(import_url)
@@ -240,80 +223,24 @@ def test_custom_admin_view_and_action_flows(client: Client, monkeypatch):
     response = client.post(import_url, {"jm646_file": upload})
     assert response.status_code == 400
 
-    # Template duplicate, preview, publish toggle, and category action.
+    # Paper stock duplicate action/view (print preset travels with it).
     response = client.get(
-        reverse("admin:impose_impositiontemplate_duplicate", args=[template.pk])
+        reverse("admin:estimates_paperstock_duplicate", args=[stock.pk])
     )
     assert response.status_code == 302
     response = client.get(
-        reverse("admin:impose_impositiontemplate_add") + f"?duplicate={template.pk}"
+        reverse("admin:estimates_paperstock_add") + f"?duplicate={stock.pk}"
     )
     assert response.status_code == 200
-    assert "Starting from a copy" in response.content.decode()
-
-    response = client.get(
-        reverse("admin:impose_impositiontemplate_layout_preview"),
-        {"cutter_profile": str(cutter.pk)},
-    )
-    assert response.status_code == 200
-    assert "svg" in response.json()
-
     response = client.post(
-        reverse("admin:impose_impositiontemplate_changelist"),
+        reverse("admin:estimates_paperstock_changelist"),
         {
-            "action": "unpublish_selected",
-            "_selected_action": [str(template.pk)],
+            "action": "duplicate_paper_stock_selected",
+            "_selected_action": [str(stock.pk)],
         },
     )
     assert response.status_code == 302
-    template.refresh_from_db()
-    assert template.is_published is False
-    response = client.post(
-        reverse("admin:impose_impositiontemplate_changelist"),
-        {
-            "action": "publish_selected",
-            "_selected_action": [str(template.pk)],
-        },
-    )
-    assert response.status_code == 302
-    template.refresh_from_db()
-    assert template.is_published is True
-
-    category = sample["category"]
-    response = client.post(
-        reverse("admin:impose_impositiontemplate_changelist"),
-        {
-            "action": f"set_category_{category.pk}",
-            "_selected_action": [str(template.pk)],
-        },
-    )
-    assert response.status_code == 302
-
-    # Paper stock and printer profile duplicate actions/views.
-    for model_admin_url, action_name, obj in (
-        (
-            "admin:estimates_paperstock",
-            "duplicate_paper_stock_selected",
-            stock,
-        ),
-        (
-            "admin:routing_printerprofile",
-            "duplicate_printer_profile_selected",
-            printer,
-        ),
-    ):
-        response = client.get(reverse(f"{model_admin_url}_duplicate", args=[obj.pk]))
-        assert response.status_code == 302
-        response = client.get(
-            reverse(f"{model_admin_url}_add") + f"?duplicate={obj.pk}"
-        )
-        assert response.status_code == 200
-        response = client.post(
-            reverse(f"{model_admin_url}_changelist"),
-            {"action": action_name, "_selected_action": [str(obj.pk)]},
-        )
-        assert response.status_code == 302
-        assert "?duplicate=" in response.url
+    assert "?duplicate=" in response.url
 
     # Import/export JSON endpoints and static-side import panel.
     response = client.get(
@@ -388,15 +315,17 @@ def test_jobs_reroute_action_name_and_apply(client: Client, monkeypatch):
 
 def test_retired_admin_routes_redirect_without_dead_ends(client: Client):
     _staff(client)
+    # Legacy config/urls.py redirects chain through the retired Option A
+    # screens and land on live pages.
     cases = [
-        ("/admin/impose/printsize/", reverse("admin:impose_size_changelist")),
+        ("/admin/impose/printsize/", reverse("admin:impose_product_changelist")),
         (
             "/admin/impose/printsize/add/?q=x",
-            reverse("admin:impose_size_add") + "?q=x",
+            reverse("admin:impose_product_add") + "?q=x",
         ),
         (
             "/admin/impose/printsize/12/change/",
-            reverse("admin:impose_size_changelist"),
+            reverse("admin:impose_product_changelist"),
         ),
         (
             "/admin/cutter/cutterprogram/",
@@ -404,7 +333,7 @@ def test_retired_admin_routes_redirect_without_dead_ends(client: Client):
         ),
         (
             "/admin/cutter/cutterprogram/add/",
-            reverse("admin:cutter_cutterprofile_add"),
+            reverse("admin:cutter_cutterprofile_import_jm646"),
         ),
         (
             "/admin/cutter/cutterprogram/12/delete/",
@@ -412,22 +341,23 @@ def test_retired_admin_routes_redirect_without_dead_ends(client: Client):
         ),
         (
             "/admin/routing/routingpreset/",
-            reverse("admin:routing_printerprofile_changelist"),
+            reverse("admin:estimates_paperstock_changelist"),
         ),
         (
             "/admin/routing/routingpreset/add/",
-            reverse("admin:routing_printerprofile_add"),
+            reverse("admin:estimates_paperstock_add"),
         ),
         (
             "/admin/routing/routingpreset/12/change/",
-            reverse("admin:routing_printerprofile_changelist"),
+            reverse("admin:estimates_paperstock_changelist"),
         ),
     ]
     for legacy_url, expected in cases:
-        response = client.get(legacy_url)
-        assert response.status_code == 302, legacy_url
-        assert response.url == expected, legacy_url
-        assert client.get(response.url).status_code == 200, legacy_url
+        response = client.get(legacy_url, follow=True)
+        assert response.status_code == 200, legacy_url
+        chain = [url for url, _ in response.redirect_chain]
+        assert chain, legacy_url
+        assert chain[-1] == expected, (legacy_url, chain)
 
 
 def test_stale_retired_admin_metadata_is_removed_and_hidden(client: Client):
@@ -499,8 +429,6 @@ def test_admin_static_assets_exist_and_are_referenced(client: Client):
         "css/admin.css",
         "css/themes.css",
         "js/admin_common.js",
-        "js/cutter/admin_profile.js",
-        "js/impose/admin_template.js",
         "js/mailmerge/preview.js",
         "js/impose/template.js",
         "js/theme.js",
@@ -518,64 +446,7 @@ def test_admin_static_assets_exist_and_are_referenced(client: Client):
         reverse("admin:cutter_cutterprofile_change", args=[sample["cutter"].pk])
     )
     cutter_html = cutter_page.content.decode()
-    assert "js/cutter/admin_profile.js" in cutter_html
+    # Read-only change form: server-rendered preview, no live-editing script.
+    assert "js/cutter/admin_profile.js" not in cutter_html
     assert "Duplo DC-646 layout" in cutter_html
-
-    printer_page = client.get(
-        reverse("admin:routing_printerprofile_change", args=[sample["printer"].pk])
-    )
-    assert "admin_fiery_options.css" in printer_page.content.decode()
-
-
-def test_template_admin_inline_shows_real_jobs_only(client: Client):
-    _staff(client)
-    sample = _sample()
-    template = sample["template"]
-    url = reverse("admin:impose_impositiontemplate_change", args=[template.pk])
-
-    empty_page = client.get(url)
-    assert empty_page.status_code == 200
-    empty_html = empty_page.content.decode()
-    assert empty_html.count("Recent Jobs (last 10)") == 1
-    assert "No print jobs have used this template yet." in empty_html
-    assert not re.search(r"/admin/jobs/printjob/[^/\"]+/change/", empty_html)
-    assert 'name="jobs-TOTAL_FORMS"' in empty_html
-
-    job = PrintJob.objects.create(
-        name="Template Job",
-        status=PrintJob.Status.IMPOSED,
-        imposition_template=template,
-    )
-    page = client.get(url)
-    html = page.content.decode()
-    assert html.count("Recent Jobs (last 10)") == 1
-    assert f"/admin/jobs/printjob/{job.pk}/change/" in html
-    assert "Template Job" in html
-    assert "No print jobs have used this template yet." not in html
-    assert 'name="jobs-0-id"' in html
-    assert 'name="jobs-0-imposition_template"' in html
-
-    response = client.post(
-        url,
-        {
-            "name": "UI Template Renamed",
-            "product_category": str(template.product_category_id),
-            "is_published": "on",
-            "notes": "updated",
-            "cutter_profile": str(template.cutter_profile_id),
-            "printer_profile": str(template.printer_profile_id),
-            "paper_stock": str(template.paper_stock_id),
-            "allow_mailmerge": "",
-            "jobs-TOTAL_FORMS": "1",
-            "jobs-INITIAL_FORMS": "1",
-            "jobs-MIN_NUM_FORMS": "0",
-            "jobs-MAX_NUM_FORMS": "0",
-            "jobs-0-id": str(job.pk),
-            "jobs-0-imposition_template": str(template.pk),
-        },
-    )
-    assert response.status_code == 302
-    template.refresh_from_db()
-    assert template.name == "UI Template Renamed"
-    job.refresh_from_db()
-    assert job.imposition_template_id == template.pk
+    assert "cutter-layout-preview" in cutter_html

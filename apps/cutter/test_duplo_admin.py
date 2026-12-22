@@ -124,12 +124,14 @@ def test_change_form_shows_derived_duplo_layout_and_checks(client, django_user_m
         in html
     )
 
-    # Add form shows the import link and handles missing sheet/cut gracefully.
+    # The add view redirects to the upload flow (upload-only workflow).
     response = client.get(reverse("admin:cutter_cutterprofile_add"))
+    assert response.status_code == 302
+    assert response.url == reverse("admin:cutter_cutterprofile_import_jm646")
+    response = client.get(response.url)
     assert response.status_code == 200
     add_html = response.content.decode()
-    assert reverse("admin:cutter_cutterprofile_import_jm646") in add_html
-    assert "Duplo DC-646 layout" in add_html
+    assert "Upload Duplo job file" in add_html
 
 
 def test_layout_preview_returns_duplo_payload_and_updates_checks(
@@ -281,6 +283,11 @@ def test_import_jm646_creates_and_populates_profile(client, django_user_model):
         {"position": 351.0, "source": "duplo_jm646"},
         {"position": 1017.0, "source": "duplo_jm646"},
     ]
+    # Dimension columns mirror the imported Size FKs for option pairing.
+    assert profile.sheet_width == Decimal("936.000")
+    assert profile.sheet_height == Decimal("1368.000")
+    assert profile.cut_width == Decimal("432.000")
+    assert profile.cut_height == Decimal("648.000")
     from apps.cutter.duplo import write_duplo_file
 
     assert write_duplo_file(profile) == raw
@@ -329,18 +336,18 @@ def test_import_jm646_rejects_bad_upload_and_changelist_action_redirects(
 
     response = client.post(import_url, {})
     assert response.status_code == 400
-    assert "Choose a .Jm646 file" in response.content.decode()
+    assert "Choose a .Jm646 or .Am646 file" in response.content.decode()
 
     selected = CutterProfile.objects.create(name="Action Target", duplo_code="001")
     response = client.post(
         reverse("admin:cutter_cutterprofile_changelist"),
-        {"action": "import_jm646_action", "_selected_action": [str(selected.pk)]},
+        {"action": "import_duplo_action", "_selected_action": [str(selected.pk)]},
     )
     assert response.status_code == 302
     assert response.url == import_url
 
 
-def test_import_jm646_view_requires_permissions_and_links_pairing_intact(
+def test_import_jm646_view_requires_permissions_and_keeps_pairing_intact(
     client, django_user_model
 ):
     _login(client, django_user_model)
@@ -348,11 +355,13 @@ def test_import_jm646_view_requires_permissions_and_links_pairing_intact(
     template = ImpositionTemplate.objects.create(
         name="Duplo Pairing Template", cutter_profile=profile
     )
-    # Existing pairing flow still works from the change form.
+    # The change form no longer offers manual pairing or geometry editing.
     response = client.get(
         reverse("admin:cutter_cutterprofile_change", args=[profile.pk])
     )
     assert response.status_code == 200
-    assert "Pair into template" in response.content.decode()
+    html = response.content.decode()
+    assert "Pair into template" not in html
+    assert 'name="pair_template"' not in html
     template.refresh_from_db()
     assert template.cutter_profile_id == profile.pk

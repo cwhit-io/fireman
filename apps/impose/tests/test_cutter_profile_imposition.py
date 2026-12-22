@@ -143,9 +143,10 @@ def test_missing_cutter_profile_is_rejected_not_legacy_fallback():
         get_template_effective_margins(template)
 
 
-def test_admin_form_saves_pairing_only_and_ignores_legacy_posts(
+def test_retired_template_admin_post_redirects_and_changes_nothing(
     client, django_user_model
 ):
+    """The template admin screen is retired; old POSTs redirect, never save."""
     template, profile = _template_with_profile(name="Admin Sync Profile")
     staff = django_user_model.objects.create_superuser(
         "sync-admin", "sync-admin@example.com", "pw-test-123"
@@ -162,16 +163,13 @@ def test_admin_form_saves_pairing_only_and_ignores_legacy_posts(
             "printer_profile": "",
             "paper_stock": "",
             "allow_mailmerge": "",
-            "jobs-TOTAL_FORMS": "0",
-            "jobs-INITIAL_FORMS": "0",
-            "jobs-MIN_NUM_FORMS": "0",
-            "jobs-MAX_NUM_FORMS": "0",
         },
     )
     assert response.status_code == 302
+    assert response.url == reverse("admin:impose_product_changelist")
     template.refresh_from_db()
-    assert template.cutter_profile_id == profile.pk
-    assert template.notes == "pairing only"
+    assert template.notes == ""
+    # Geometry still reads from the paired profile, untouched by the POST.
     assert template.effective_sheet_width == Decimal("936.000")
     assert template.columns == 2
     assert template.rows == 2
