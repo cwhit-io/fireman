@@ -6,7 +6,7 @@ from django.shortcuts import get_object_or_404, render
 from reportlab.lib.colors import HexColor, white
 from reportlab.pdfgen import canvas as rl_canvas
 
-from .models import Size
+from .models import Product, Size
 from .serialization import (
     EXPORT_VERSION as _SERIALIZATION_EXPORT_VERSION,
 )
@@ -36,22 +36,19 @@ def _category_icon(name):
 
 
 def print_templates(request):
-    """Public page listing all cut sizes grouped by category."""
-    sizes_qs = (
-        Size.objects.filter(
-            size_type__in=[Size.SizeType.CUT, Size.SizeType.BOTH],
-            is_published=True,
-        )
+    """Public page listing published products grouped by category."""
+    products_qs = (
+        Product.objects.filter(is_published=True, is_active=True)
         .select_related("category")
         .order_by("category__name", "name")
     )
 
-    # Build a list of (category_name, [sizes]) groups.
-    # Sizes with no category are collected under None → displayed last as "Other".
+    # Build a list of (category_name, [products]) groups.
+    # Products with no category are collected under None → displayed last as "Other".
     groups: dict[str | None, list] = {}
-    for size in sizes_qs:
-        key = size.category.name if size.category_id else None
-        groups.setdefault(key, []).append(size)
+    for product in products_qs:
+        key = product.category.name if product.category_id else None
+        groups.setdefault(key, []).append(product)
 
     # Sort: named categories first (alphabetical), uncategorised last
     named = sorted(
@@ -61,8 +58,8 @@ def print_templates(request):
         named.append((None, groups[None]))
 
     # Attach an icon to each group
-    sorted_groups = [(name, sizes, _category_icon(name)) for name, sizes in named]
-    total_count = sum(len(sizes) for _, sizes, _ in sorted_groups)
+    sorted_groups = [(name, products, _category_icon(name)) for name, products in named]
+    total_count = sum(len(products) for _, products, _ in sorted_groups)
 
     return render(
         request,
@@ -74,15 +71,16 @@ def print_templates(request):
 _BLEED_PT = 9.0  # 0.125 in
 
 
-def print_size_template_pdf(request, pk, orientation):
-    """Generate and download a PDF template with cut size + 0.125in bleed guides."""
+def _template_pdf_response(name, cut_w, cut_h, orientation):
+    """Build the bleed-guide PDF download for a finished cut size.
+
+    ``cut_w``/``cut_h`` are the final dimensions in points; ``orientation``
+    picks which edge is treated as the width. Shared by the product-keyed
+    download (public templates page) and the legacy Size-keyed one (kept so
+    existing bookmarks keep working).
+    """
     if orientation not in ("portrait", "landscape"):
         raise Http404
-
-    size = get_object_or_404(Size, pk=pk)
-
-    cut_w = float(size.width)
-    cut_h = float(size.height)
 
     if orientation == "landscape":
         cut_w, cut_h = max(cut_w, cut_h), min(cut_w, cut_h)
@@ -125,7 +123,7 @@ def print_size_template_pdf(request, pk, orientation):
     # Centre label
     c.setFillColor(HexColor("#999999"))
     c.setFont("Helvetica-Bold", 7)
-    c.drawCentredString(page_w / 2, page_h / 2 + 4, size.name)
+    c.drawCentredString(page_w / 2, page_h / 2 + 4, name)
     c.setFont("Helvetica", 5.5)
     c.drawCentredString(
         page_w / 2,
@@ -145,12 +143,31 @@ def print_size_template_pdf(request, pk, orientation):
     c.showPage()
     c.save()
 
-    safe_name = re.sub(r"[^\w\-]", "_", size.name)
+    safe_name = re.sub(r"[^\w\-]", "_", name)
     response = HttpResponse(buf.getvalue(), content_type="application/pdf")
     response["Content-Disposition"] = (
         f'attachment; filename="{safe_name}_{orientation}_template.pdf"'
     )
     return response
+
+
+def print_size_template_pdf(request, pk, orientation):
+    """Legacy Size-keyed PDF download, kept so existing bookmarks keep working."""
+    size = get_object_or_404(Size, pk=pk)
+    return _template_pdf_response(
+        size.name, float(size.width), float(size.height), orientation
+    )
+
+
+def print_product_template_pdf(request, pk, orientation):
+    """PDF download for a published product, linked from the public page."""
+    product = get_object_or_404(Product, pk=pk, is_published=True, is_active=True)
+    return _template_pdf_response(
+        product.name,
+        float(product.final_width),
+        float(product.final_height),
+        orientation,
+    )
 
 
 # ── JSON export / import helpers (backwards-compatible wrappers) ─────────────
