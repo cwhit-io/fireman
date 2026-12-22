@@ -86,11 +86,15 @@ def _resolve_cutter_profile(raw):
     )
 
 
-def build_preview_payload(values) -> dict:
+def build_preview_payload(values, *, lines=None) -> dict:
     """Return ``{"svg", "metrics", "warnings"}`` for geometry form values.
 
     Values are in inches, matching the cutter profile form. Named Size rows are
     already reflected in those values; this function only lays out the grid.
+    *lines* is an optional list of cutter-line overlay specs (``kind``,
+    ``orientation``, ``position_in``) drawn on the SVG at absolute sheet
+    positions; transverse positions are inches from the lead (top) edge and
+    longitudinal positions inches from the right edge.
     """
     cut_w = _to_float(values.get("cut_width"))
     cut_h = _to_float(values.get("cut_height"))
@@ -147,9 +151,31 @@ def build_preview_payload(values) -> dict:
     fits = fits_w and fits_h
 
     if fits:
-        eff_left = eff_right = (sheet_w - grid_w) / 2
-        eff_top = eff_bottom = (sheet_h - grid_h) / 2
+        margins_zero = not any((margin_left, margin_right, margin_top, margin_bottom))
+        if margins_zero:
+            offset_x = (sheet_w - grid_w) / 2
+            offset_y = (sheet_h - grid_h) / 2
+        elif (
+            margin_left + grid_w + margin_right <= sheet_w + 1e-6
+            and margin_top + grid_h + margin_bottom <= sheet_h + 1e-6
+        ):
+            # Honour explicit margins exactly like resolve_profile_geometry so
+            # the drawn grid lines up with the imposed sheet and cutter lines.
+            offset_x = margin_left
+            offset_y = margin_top
+        else:
+            warnings.append(
+                "Margins plus the grid exceed the sheet; centring the grid instead."
+            )
+            offset_x = (sheet_w - grid_w) / 2
+            offset_y = (sheet_h - grid_h) / 2
+        eff_left = offset_x
+        eff_right = max(0.0, sheet_w - grid_w - offset_x)
+        eff_top = offset_y
+        eff_bottom = max(0.0, sheet_h - grid_h - offset_y)
     else:
+        # Match the impose engine: anchor overflows at the sheet origin.
+        offset_x = offset_y = 0.0
         eff_left = eff_right = eff_top = eff_bottom = 0.0
     if not fits_w:
         warnings.append(
@@ -191,6 +217,9 @@ def build_preview_payload(values) -> dict:
         "margin_right": _text(margin_right),
         "margin_bottom": _text(margin_bottom),
         "margin_left": _text(margin_left),
+        "grid_offset_x": _text(offset_x),
+        "grid_offset_y": _text(offset_y),
+        "lines": list(lines or []),
         "barcode_x": _text(barcode_x) if has_barcode else "",
         "barcode_y": _text(barcode_y) if has_barcode else "",
         "barcode_width": _text(barcode_w),
@@ -201,6 +230,31 @@ def build_preview_payload(values) -> dict:
         "metrics": metrics,
         "warnings": warnings,
     }
+
+
+def lines_from_duplo_layout(layout: dict | None, *, keys=("creases",)) -> list[dict]:
+    """Flatten derived Duplo layout lines into SVG overlay specs.
+
+    Positions keep the derivation conventions: transverse lines are inches
+    from the lead (top) edge, longitudinal lines inches from the right edge.
+    """
+    specs: list[dict] = []
+    if not layout:
+        return specs
+    for key in keys:
+        kind = key.rstrip("s")
+        for entry in layout.get(key) or []:
+            position_in = entry.get("position_in")
+            if position_in is None:
+                continue
+            specs.append(
+                {
+                    "kind": kind,
+                    "orientation": entry.get("orientation") or "transverse",
+                    "position_in": float(position_in),
+                }
+            )
+    return specs
 
 
 def build_template_preview_payload(values) -> dict:
@@ -226,6 +280,17 @@ def build_template_preview_payload(values) -> dict:
             return ""
         return points_to_inches_text(points) or ""
 
+    lines: list[dict] = []
+    try:
+        from apps.cutter.duplo_geometry import validate_duplo_profile
+
+        validation = validate_duplo_profile(profile)
+        if validation.layout is not None:
+            lines = lines_from_duplo_layout(validation.layout.to_dict())
+    except Exception:
+        # Line derivation must never break the preview; cells still render.
+        lines = []
+
     payload = build_preview_payload(
         {
             "cut_width": _in(profile.cut_size.width) if profile.cut_size_id else "",
@@ -248,7 +313,8 @@ def build_template_preview_payload(values) -> dict:
             "barcode_width": _in(profile.barcode_width),
             "barcode_height": _in(profile.barcode_height),
             "print_barcode": "1" if profile.print_barcode else "0",
-        }
+        },
+        lines=lines,
     )
     # Flag gutter overflow too (shared SVG preview draws cells without gutters).
     cut_w = profile.effective_cut_width

@@ -4,7 +4,7 @@ import json
 from decimal import Decimal
 
 from apps.impose.models import Size
-from apps.impose.preview import build_preview_payload
+from apps.impose.preview import build_preview_payload, lines_from_duplo_layout
 
 from .duplo import merged_profile_duplo_settings
 from .duplo_geometry import validate_duplo_profile
@@ -100,7 +100,16 @@ def build_cutter_preview_payload(values, *, geometry_changed=False) -> dict:
         "barcode_height": _text(_to_float(values.get("barcode_height")) or 0.35),
         "print_barcode": "1" if print_barcode else "0",
     }
-    payload = build_preview_payload(base)
+    duplo = build_duplo_preview_payload(
+        values,
+        sheet=sheet,
+        cut=cut,
+        print_barcode=print_barcode,
+        geometry_changed=geometry_changed,
+    )
+    payload = build_preview_payload(
+        base, lines=lines_from_duplo_layout(duplo.get("layout"))
+    )
 
     # The shared SVG preview does not draw gutters; flag when they overflow.
     if (
@@ -119,13 +128,7 @@ def build_cutter_preview_payload(values, *, geometry_changed=False) -> dict:
             if message not in payload["warnings"]:
                 payload["warnings"].append(message)
             payload["metrics"]["fits"] = False
-    payload["duplo"] = build_duplo_preview_payload(
-        values,
-        sheet=sheet,
-        cut=cut,
-        print_barcode=print_barcode,
-        geometry_changed=geometry_changed,
-    )
+    payload["duplo"] = duplo
     return payload
 
 
