@@ -107,6 +107,13 @@ class PrintSize(models.Model):
     def height_in(self):
         return round(float(self.height) / POINTS_PER_INCH, 4)
 
+    def clean(self):
+        """Refuse dimension changes that would invalidate linked templates."""
+        super().clean()
+        from .signals import validate_linked_templates_for_size
+
+        validate_linked_templates_for_size(self)
+
 
 class ImpositionTemplate(models.Model):
     """Defines how pages should be imposed onto a press sheet."""
@@ -416,10 +423,12 @@ class ImpositionTemplate(models.Model):
         sheet_w, sheet_h = sheet_dims if sheet_dims else (None, None)
         errors = {}
 
-        if self.columns is not None and self.columns < 1:
-            errors["columns"] = "Columns must be at least 1."
-        if self.rows is not None and self.rows < 1:
-            errors["rows"] = "Rows must be at least 1."
+        columns, columns_error = _parse_grid_count(self.columns, "columns")
+        rows, rows_error = _parse_grid_count(self.rows, "rows")
+        if columns_error:
+            errors["columns"] = columns_error
+        if rows_error:
+            errors["rows"] = rows_error
         if sheet_w is not None and float(sheet_w) <= 0:
             errors["sheet_width"] = "Sheet width must be greater than zero."
         if sheet_h is not None and float(sheet_h) <= 0:
@@ -438,23 +447,44 @@ class ImpositionTemplate(models.Model):
             bleed = float(self.bleed or 0)
             cell_w = float(cut_w) + 2 * bleed
             cell_h = float(cut_h) + 2 * bleed
-            grid_w = self.columns * cell_w
-            grid_h = self.rows * cell_h
             sw = float(sheet_w)
             sh = float(sheet_h)
-            if grid_w > sw and "columns" not in errors:
+            if columns is not None and columns * cell_w > sw:
                 cw_in = round(cell_w / POINTS_PER_INCH, 4)
                 sw_in = round(sw / POINTS_PER_INCH, 4)
                 errors["columns"] = (
-                    f'{self.columns} column(s) × {cw_in:g}" cell = {self.columns * cw_in:g}" '
+                    f'{columns} column(s) × {cw_in:g}" cell = {columns * cw_in:g}" '
                     f'exceeds sheet width {sw_in:g}"'
                 )
-            if grid_h > sh and "rows" not in errors:
+            if rows is not None and rows * cell_h > sh:
                 ch_in = round(cell_h / POINTS_PER_INCH, 4)
                 sh_in = round(sh / POINTS_PER_INCH, 4)
                 errors["rows"] = (
-                    f'{self.rows} row(s) × {ch_in:g}" cell = {self.rows * ch_in:g}" '
+                    f'{rows} row(s) × {ch_in:g}" cell = {rows * ch_in:g}" '
                     f'exceeds sheet height {sh_in:g}"'
                 )
         if errors:
             raise ValidationError(errors)
+
+
+def _parse_grid_count(value, field_name: str):
+    """Return ``(int_or_None, error_or_None)`` for a template grid count."""
+    if value is None:
+        return (None, None)
+    if isinstance(value, bool):
+        return (None, f"{field_name.capitalize()} must be an integer.")
+    if isinstance(value, str):
+        try:
+            number = int(value.strip(), 10)
+        except ValueError:
+            return (None, f"{field_name.capitalize()} must be an integer.")
+    else:
+        try:
+            number = int(value)
+        except (TypeError, ValueError, OverflowError):
+            return (None, f"{field_name.capitalize()} must be an integer.")
+        if isinstance(value, float | Decimal) and value != number:
+            return (None, f"{field_name.capitalize()} must be an integer.")
+    if number < 1:
+        return (None, f"{field_name.capitalize()} must be at least 1.")
+    return (number, None)

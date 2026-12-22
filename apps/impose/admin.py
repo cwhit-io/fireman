@@ -2,6 +2,7 @@ import json
 import mimetypes
 
 from django.contrib import admin, messages
+from django.core.exceptions import ValidationError
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.urls import path, reverse
@@ -201,7 +202,10 @@ class PrintSizeAdmin(ImportExportAdminMixin, admin.ModelAdmin):
                 existing.width = width_pts
                 existing.height = height_pts
                 existing.size_type = size_type
-                existing.save()
+                try:
+                    existing.save()
+                except ValidationError as exc:
+                    return ("error", f"Skipped '{name}': {exc}")
                 return ("updated", None)
             return ("skipped", None)
         PrintSize.objects.create(
@@ -507,8 +511,14 @@ class ImpositionTemplateAdmin(admin.ModelAdmin):
                     )
                     counts = {"created": 0, "updated": 0, "skipped": 0, "error": 0}
                     for d in entries:
-                        action, warning = import_template_entry(d, overwrite)
-                        counts[action] += 1
+                        try:
+                            action, warning = import_template_entry(d, overwrite)
+                        except Exception as exc:
+                            action, warning = (
+                                "error",
+                                f"Skipped entry: {exc}",
+                            )
+                        counts[action] = counts.get(action, 0) + 1
                         if warning:
                             self.message_user(request, warning, level=messages.WARNING)
 

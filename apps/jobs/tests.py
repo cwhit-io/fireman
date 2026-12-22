@@ -1527,3 +1527,100 @@ class TestJobsApiUpload:
         assert response.status_code == 200
         job = PrintJob.objects.get(pk=response.json()["id"])
         assert job.routing_preset_id == preset.pk
+
+
+class TestEffectiveGeometryInJobUI:
+    def test_upload_size_card_uses_effective_cut_size_over_stale_scalars(
+        self, client, user
+    ):
+        from decimal import Decimal
+
+        from apps.impose.models import ImpositionTemplate, PrintSize
+
+        cut = PrintSize.objects.create(
+            name="Drift Cut",
+            width=Decimal("396.000"),
+            height=Decimal("612.000"),
+            size_type=PrintSize.SizeType.CUT,
+        )
+        template = ImpositionTemplate.objects.create(
+            name="Drift Card",
+            notes="Drift Card",
+            cut_size=cut,
+            sheet_width=936,
+            sheet_height=1368,
+            columns=2,
+            rows=1,
+        )
+        ImpositionTemplate.objects.filter(pk=template.pk).update(
+            cut_width=Decimal("1.000"), cut_height=Decimal("1.000")
+        )
+        client.force_login(user)
+        body = client.get(reverse("jobs:upload")).content.decode()
+        assert "5.5" in body and "8.5 in" in body
+        assert "0.0139" not in body
+
+    def test_job_detail_preview_and_paper_size_use_effective_fk_geometry(
+        self, client, user
+    ):
+        from decimal import Decimal
+
+        from django.core.files.base import ContentFile
+
+        from apps.impose.models import ImpositionTemplate, PrintSize
+        from apps.jobs.models import PrintJob
+
+        cut = PrintSize.objects.create(
+            name="Detail Cut",
+            width=Decimal("396.000"),
+            height=Decimal("612.000"),
+            size_type=PrintSize.SizeType.CUT,
+        )
+        sheet = PrintSize.objects.create(
+            name="Detail Sheet",
+            width=Decimal("936.000"),
+            height=Decimal("1368.000"),
+            size_type=PrintSize.SizeType.SHEET,
+        )
+        template = ImpositionTemplate.objects.create(
+            name="Detail Template",
+            cut_size=cut,
+            sheet_size=sheet,
+            bleed=9,
+            columns=2,
+            rows=2,
+        )
+        ImpositionTemplate.objects.filter(pk=template.pk).update(
+            cut_width=Decimal("1.000"),
+            cut_height=Decimal("1.000"),
+            sheet_width=Decimal("1.000"),
+            sheet_height=Decimal("1.000"),
+        )
+        job = PrintJob.objects.create(
+            name="geometry.pdf",
+            owner=user,
+            imposition_template=template,
+            status=PrintJob.Status.IMPOSED,
+        )
+        job.imposed_file.save(
+            "geometry_imposed.pdf", ContentFile(_make_minimal_pdf()), save=True
+        )
+        client.force_login(user)
+        html = client.get(
+            reverse("jobs:detail", kwargs={"pk": job.pk})
+        ).content.decode()
+        assert "cut_w_pt: 396.0, cut_h_pt: 612.0" in html
+        assert "bleed_pt: 9.0, columns: 2, rows: 2" in html
+        assert "cut_w_pt: 1.000" not in html
+        assert "13 × 19 in" in html
+
+    def test_job_detail_create_template_link_points_to_admin_add(self, client, user):
+        from apps.jobs.models import PrintJob
+
+        job = PrintJob.objects.create(name="no-templates.pdf", owner=user)
+        client.force_login(user)
+        html = client.get(
+            reverse("jobs:detail", kwargs={"pk": job.pk})
+        ).content.decode()
+        assert reverse("admin:impose_impositiontemplate_add") in html
+        assert "Create a template" in html

@@ -27,6 +27,38 @@ def _bearer_token_ok(request) -> bool:
     return bool(token) and secrets.compare_digest(token, expected)
 
 
+# Scope granted to the PrintOps service bearer token. Browser/user sessions
+# still go through their own staff/owner checks in individual views.
+HELD_JOB_SCOPE = "routing:held_jobs"
+PRINTOPS_SERVICE_SCOPES = frozenset({HELD_JOB_SCOPE})
+
+
+class PrintOpsServiceIdentity(str):
+    """Service identity established by a valid PrintOps bearer token.
+
+    Subclasses ``str`` so existing callers that compare ``request.auth`` to the
+    bearer token keep working while scope checks can use ``has_scope``.
+    """
+
+    def __new__(
+        cls,
+        token: str,
+        name: str = "printops",
+        scopes: frozenset[str] = PRINTOPS_SERVICE_SCOPES,
+    ):
+        obj = super().__new__(cls, token)
+        obj.name = name
+        obj.scopes = frozenset(scopes)
+        return obj
+
+    @property
+    def is_authenticated(self) -> bool:
+        return True
+
+    def has_scope(self, scope: str) -> bool:
+        return scope in self.scopes
+
+
 class PrintOpsBearerAuth(HttpBearer):
     """Require Authorization: Bearer <PRINTOPS_API_TOKEN> on all Ninja routes."""
 
@@ -35,7 +67,7 @@ class PrintOpsBearerAuth(HttpBearer):
         if not expected or not token:
             return None
         if secrets.compare_digest(token, expected):
-            return token
+            return PrintOpsServiceIdentity(token)
         return None
 
 

@@ -6,7 +6,8 @@ use IPP Get-Jobs. The resulting states are:
 
 * PRINTED – the Fiery finished the job (IPP state ``completed``, or API
   status ``done printing`` / ``freeform master``)
-* ERROR   – the Fiery aborted, canceled, or errored it
+* ERROR   – the Fiery aborted, canceled, or errored it, or an exact API job
+  returned 404 and was removed from the press
 * SENT    – still in progress, or the printer has not reported it yet
 
 Legacy jobs are matched by title (the ``-t`` value fireman sent) and by creation time
@@ -178,8 +179,27 @@ def reconcile_sent_jobs() -> dict:
                     summary["unmatched"] += 1
                     if exc.status_code == 404:
                         summary["not_found"] += 1
+                        summary["failed"] += 1
+                        message = (
+                            f"Fiery job {key} was not found on the press (404). "
+                            "It may have been removed or never printed; resend the "
+                            "job if needed."
+                        )
+                        PrintJob.objects.filter(
+                            pk=job.pk,
+                            fiery_job_id=key,
+                            status=PrintJob.Status.SENT,
+                        ).update(
+                            status=PrintJob.Status.ERROR,
+                            printer_state="not_found",
+                            error_message=message,
+                            printed_at=None,
+                        )
                         logger.warning(
-                            "Fiery job %s was not found on the press (404)", key
+                            "Fiery job %s was not found on the press (404); "
+                            "marked job %s as error",
+                            key,
+                            job.pk,
                         )
                     else:
                         logger.warning("Fiery job %s lookup failed: %s", key, exc)
