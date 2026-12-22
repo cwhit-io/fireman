@@ -29,9 +29,11 @@ DUPLO_UNITS_PER_INCH = 254.0
 DUPLO_MIN_TASK = 1
 DUPLO_MAX_TASK = 250
 DUPLO_MAX_JOB_NAME = 30
-DUPLO_MAX_INNER_LONGITUDINAL_SLITS = 4
+DUPLO_MAX_SLITTERS = 8
+DUPLO_MAX_INNER_LONGITUDINAL_SLITS = 6
 DUPLO_MAX_TRANSVERSE_CUTS = 25
-DUPLO_MAX_CREASES = 24
+DUPLO_MAX_CREASES = 20
+DUPLO_MAX_RECORD_JOB_NAME = 58
 
 # Structured override keys accepted by ``parse_line_override``.
 POSITION_KEYS = (
@@ -516,6 +518,12 @@ class DuploLineLayout:
     barcode_value: str | None = None
     job_name: str = ""
     warnings: tuple[str, ...] = ()
+    slitter_slot_units: tuple[int, ...] = (0,) * DUPLO_MAX_SLITTERS
+    trim_margin_lead_units: int = 0
+    trim_margin_right_units: int = 0
+    column_gutter_mask: int = 0
+    row_gutter_mask: int = 0
+    record_job_name: str = ""
 
     @property
     def sheet_width_units(self) -> int:
@@ -565,7 +573,8 @@ class DuploLineLayout:
 
     @property
     def duplo_job_name(self) -> str:
-        return self.job_name[:DUPLO_MAX_JOB_NAME]
+        name = self.record_job_name or self.job_name
+        return name[:DUPLO_MAX_JOB_NAME]
 
     def to_dict(self) -> dict[str, Any]:
         def _line(position_pt: float, *, orientation: str, source: str) -> dict:
@@ -615,6 +624,34 @@ class DuploLineLayout:
                 "horizontal_in": round(self.gutter_horizontal_pt / POINTS_PER_INCH, 4),
                 "vertical_in": round(self.gutter_vertical_pt / POINTS_PER_INCH, 4),
             },
+            "trims": {
+                "lead_units": self.trim_margin_lead_units,
+                "right_units": self.trim_margin_right_units,
+                "lead_in": round(
+                    duplo_units_to_clean_points(self.trim_margin_lead_units) / 72.0,
+                    4,
+                ),
+                "right_in": round(
+                    duplo_units_to_clean_points(self.trim_margin_right_units) / 72.0,
+                    4,
+                ),
+            },
+            "gutter_masks": {
+                "columns": self.column_gutter_mask,
+                "rows": self.row_gutter_mask,
+            },
+            "slitters": [
+                {
+                    "channel": index,
+                    "units": units,
+                    "mm": round(duplo_units_to_mm(units), 1) if units else 0.0,
+                    "in": round(duplo_units_to_clean_points(units) / POINTS_PER_INCH, 4)
+                    if units
+                    else 0.0,
+                    "unused": units == 0,
+                }
+                for index, units in enumerate(self.slitter_slot_units, start=1)
+            ],
             "longitudinal_cuts": [
                 _line(
                     position,
@@ -640,6 +677,7 @@ class DuploLineLayout:
             "barcode_value": self.barcode_value,
             "job_name": self.job_name,
             "duplo_job_name": self.duplo_job_name,
+            "record_job_name": self.record_job_name or self.job_name,
             "warnings": list(self.warnings),
         }
 
@@ -698,19 +736,181 @@ def _resolve_geometry(profile: Any) -> tuple[Any, list[str]]:
     return geometry, list(warnings)
 
 
-def _derived_cut_positions(
-    geometry: Any,
-) -> tuple[tuple[float, ...], tuple[float, ...]]:
+@dataclass(frozen=True)
+class DuploDerivedLines:
+    """Grid-derived Duplo line layout using confirmed PC Controller semantics.
+
+    Longitudinal positions are measured from the **right** sheet edge and
+    transverse positions from the **lead** (top) edge. Sheet-edge boundaries
+    (margin + bleed == 0) are not real cuts and are omitted, matching the PC
+    Controller export. Slitter channels follow the observed hardware channel
+    ordering (outer right=1, outer left=2, inner channels 3..8).
+    """
+
+    longitudinal_positions_pt: tuple[float, ...]
+    transverse_positions_pt: tuple[float, ...]
+    slitter_slot_positions_pt: tuple[float | None, ...]
+    slitter_slot_units: tuple[int, ...]
+    trim_margin_lead_units: int
+    trim_margin_right_units: int
+    column_gutter_mask: int
+    row_gutter_mask: int
+
+
+def _inner_slitter_channels(
+    *,
+    columns: int,
+    has_gaps: bool,
+    outer_channels: set[int],
+    inner_count: int,
+) -> tuple[int, ...]:
+    """Return the PC Controller slitter channels for inner cuts, R -> L.
+
+    The confirmed channel assignment covers 1-4 columns:
+    * 2 columns with gutter: [3, 5]
+    * 3 columns with gutters: [3, 5, 6, 4]
+    * 4 columns with gutters (inferred symmetric extension): [3, 5, 7, 8, 6, 4]
+    * 2/3/4 columns with shared cuts: [5], [5, 6], [3, 5, 6]
+    Other shapes fall back to the remaining channels in ascending order; they
+    should be validated against PC Controller/hardware before reliance.
+    """
+    if has_gaps:
+        table = {
+            2: (3, 5),
+            3: (3, 5, 6, 4),
+            4: (3, 5, 7, 8, 6, 4),
+        }
+        if columns in table and len(table[columns]) == inner_count:
+            return table[columns]
+    else:
+        table = {
+            2: (5,),
+            3: (5, 6),
+            4: (3, 5, 6),
+        }
+        if columns in table and len(table[columns]) == inner_count:
+            return table[columns]
+    available = [
+        channel
+        for channel in range(1, DUPLO_MAX_SLITTERS + 1)
+        if channel not in outer_channels
+    ]
+    return tuple(available[:inner_count])
+
+
+def _derive_line_geometry(geometry: Any) -> DuploDerivedLines:
+    """Derive Duplo longitudinal/transverse cut lines from grid geometry."""
     sheet_w = float(geometry.sheet_width)
     sheet_h = float(geometry.sheet_height)
-    longitudinal: list[float] = []
+    bleed = float(geometry.bleed)
+    cut_w = float(geometry.cut_width or 0.0)
+    cut_h = float(geometry.cut_height or 0.0)
+    cell_w = cut_w + 2 * bleed
+    cell_h = cut_h + 2 * bleed
+    gutter_h = float(geometry.gutter_horizontal)
+    gutter_v = float(geometry.gutter_vertical)
+    margin_top = float(geometry.margin_top)
+    margin_bottom = float(geometry.margin_bottom)
+    margin_left = float(geometry.margin_left)
+    margin_right = float(geometry.margin_right)
+    columns = int(geometry.columns)
+    rows = int(geometry.rows)
+    # Treat sub-0.01 pt centring/rounding dust as zero so sheet-edge cuts are
+    # never invented for a grid that exactly fills the sheet.
+    eps = 0.01
+
+    gap_x = 2 * bleed + gutter_h
+    gap_y = 2 * bleed + gutter_v
+    col_gutter_mask = (1 << (columns - 1)) - 1 if columns > 1 and gap_x > eps else 0
+    row_gutter_mask = (1 << (rows - 1)) - 1 if rows > 1 and gap_y > eps else 0
+
+    # ── Longitudinal lines (measured from the right edge) ─────────────────
+    right_trim_pt = margin_right + bleed
+    left_trim_need = margin_left + bleed
+    right_trim_present = right_trim_pt > eps
+    left_trim_present = left_trim_need > eps
+    left_trim_pt = sheet_w - left_trim_need
+
+    inner_long: list[tuple[float, str, int]] = []
+    for boundary in range(columns - 1):
+        trim_right_prev = margin_left + boundary * (cell_w + gutter_h) + bleed + cut_w
+        pos_right = sheet_w - trim_right_prev
+        if gap_x > eps:
+            trim_left_next = margin_left + (boundary + 1) * (cell_w + gutter_h) + bleed
+            inner_long.append((pos_right, "gap", boundary))
+            inner_long.append((sheet_w - trim_left_next, "gap", boundary))
+        else:
+            inner_long.append((pos_right, "shared", boundary))
+    inner_long.sort(key=lambda item: item[0])
+
+    outer_channels: set[int] = set()
+    slot_positions: dict[int, float] = {}
+    if right_trim_present:
+        slot_positions[1] = right_trim_pt
+        outer_channels.add(1)
+    if left_trim_present:
+        slot_positions[2] = left_trim_pt
+        outer_channels.add(2)
+    channels = _inner_slitter_channels(
+        columns=columns,
+        has_gaps=gap_x > eps,
+        outer_channels=outer_channels,
+        inner_count=len(inner_long),
+    )
+    for (position_pt, _kind, _boundary), channel in zip(
+        inner_long, channels, strict=False
+    ):
+        if channel not in slot_positions:
+            slot_positions[channel] = position_pt
+
+    longitudinal = [position for position, _kind, _boundary in inner_long]
+    if right_trim_present:
+        longitudinal.append(right_trim_pt)
+    if left_trim_present:
+        longitudinal.append(left_trim_pt)
+    longitudinal_sorted = _dedupe_sorted(longitudinal)
+    slot_positions_tuple: tuple[float | None, ...] = tuple(
+        _round_position(slot_positions[channel]) if channel in slot_positions else None
+        for channel in range(1, DUPLO_MAX_SLITTERS + 1)
+    )
+    slot_units = tuple(
+        points_to_duplo_units(position) if position is not None else 0
+        for position in slot_positions_tuple
+    )
+
+    # ── Transverse lines (measured from the lead/top edge) ────────────────
     transverse: list[float] = []
-    for cell in geometry.cells:
-        longitudinal.append(sheet_w - cell.trim_left)
-        longitudinal.append(sheet_w - (cell.trim_left + cell.trim_width))
-        transverse.append(sheet_h - cell.trim_bottom)
-        transverse.append(sheet_h - (cell.trim_bottom + cell.trim_height))
-    return _dedupe_sorted(longitudinal), _dedupe_sorted(transverse)
+    if margin_top + bleed > eps:
+        transverse.append(margin_top + bleed)
+    if margin_bottom + bleed > eps:
+        transverse.append(sheet_h - (margin_bottom + bleed))
+    for row in range(rows - 1):
+        row_top = margin_top + row * (cell_h + gutter_v) + bleed
+        row_bottom = row_top + cut_h
+        if gap_y > eps:
+            transverse.append(row_bottom)
+            next_row_top = margin_top + (row + 1) * (cell_h + gutter_v) + bleed
+            transverse.append(next_row_top)
+        else:
+            transverse.append(row_bottom)
+    transverse_sorted = _dedupe_sorted(transverse)
+
+    return DuploDerivedLines(
+        longitudinal_positions_pt=longitudinal_sorted,
+        transverse_positions_pt=transverse_sorted,
+        slitter_slot_positions_pt=slot_positions_tuple,
+        slitter_slot_units=slot_units,
+        trim_margin_lead_units=(
+            points_to_duplo_units(margin_top + bleed) if margin_top + bleed > eps else 0
+        ),
+        trim_margin_right_units=(
+            points_to_duplo_units(margin_right + bleed)
+            if margin_right + bleed > eps
+            else 0
+        ),
+        column_gutter_mask=col_gutter_mask,
+        row_gutter_mask=row_gutter_mask,
+    )
 
 
 def _default_crease_positions(geometry: Any) -> tuple[float, ...]:
@@ -727,45 +927,19 @@ def _default_crease_positions(geometry: Any) -> tuple[float, ...]:
 
 
 def _expected_longitudinal_positions(geometry: Any) -> tuple[float, ...]:
-    sheet_w = float(geometry.sheet_width)
-    bleed = float(geometry.bleed)
-    cell_w = float(geometry.cell_width)
-    gutter_h = float(geometry.gutter_horizontal)
-    positions: list[float] = []
-    for col in range(int(geometry.columns)):
-        x_left = float(geometry.margin_left) + col * (cell_w + gutter_h) + bleed
-        x_right = x_left + (cell_w - 2 * bleed)
-        positions.append(sheet_w - x_left)
-        positions.append(sheet_w - x_right)
-    return _dedupe_sorted(positions)
+    return _derive_line_geometry(geometry).longitudinal_positions_pt
 
 
 def _expected_transverse_positions(geometry: Any) -> tuple[float, ...]:
-    sheet_h = float(geometry.sheet_height)
-    bleed = float(geometry.bleed)
-    cell_h = float(geometry.cell_height)
-    gutter_v = float(geometry.gutter_vertical)
-    positions: list[float] = []
-    for row in range(int(geometry.rows)):
-        y_bottom = (
-            sheet_h
-            - float(geometry.margin_top)
-            - (row + 1) * cell_h
-            - row * gutter_v
-            + bleed
-        )
-        y_top = y_bottom + (cell_h - 2 * bleed)
-        positions.append(sheet_h - y_bottom)
-        positions.append(sheet_h - y_top)
-    return _dedupe_sorted(positions)
+    return _derive_line_geometry(geometry).transverse_positions_pt
 
 
-def _expected_line_count(columns: int, gap: float) -> int:
-    if columns <= 1:
-        return 2
-    if gap > 1e-6:
-        return 2 * columns
-    return columns + 1
+def _expected_line_count(
+    count: int, gap: float, *, outer_count: int | None = None
+) -> int:
+    if count <= 1:
+        return outer_count or 0
+    return count + 1 if gap <= 1e-6 else 2 * count
 
 
 def _build_layout(
@@ -806,7 +980,9 @@ def _build_layout(
                 f"{geometry.sheet_height / POINTS_PER_INCH:g} in sheet."
             )
 
-    derived_longitudinal, derived_transverse = _derived_cut_positions(geometry)
+    line_geometry = _derive_line_geometry(geometry)
+    derived_longitudinal = line_geometry.longitudinal_positions_pt
+    derived_transverse = line_geometry.transverse_positions_pt
     derived_creases = _default_crease_positions(geometry)
 
     slit_override, longitudinal_source = parse_slit_override(
@@ -823,14 +999,84 @@ def _build_layout(
     transverse = derived_transverse
     creases = crease_override if crease_override is not None else derived_creases
 
-    if not longitudinal:
-        raise DuploGeometryError("No longitudinal cut lines could be derived.")
-    if not transverse:
-        raise DuploGeometryError("No transverse cut lines could be derived.")
-
     task_number = profile_task_number(profile)
     barcode_value = profile_barcode_value(profile)
     job_name = str(getattr(profile, "name", "") or "").strip()
+    record_job_name = job_name
+    raw_settings = getattr(profile, "duplo_settings", None)
+    settings_map = raw_settings if isinstance(raw_settings, Mapping) else {}
+    if isinstance(raw_settings, Mapping):
+        candidate = raw_settings.get("job_name")
+        if isinstance(candidate, str) and candidate.strip():
+            record_job_name = candidate.strip()
+
+    slitter_slot_units = line_geometry.slitter_slot_units
+
+    def _int_list(key: str, maximum: int) -> tuple[int, ...] | None:
+        value = settings_map.get(key)
+        if not isinstance(value, list | tuple) or len(value) > maximum:
+            return None
+        if any(
+            isinstance(item, bool)
+            or not isinstance(item, int)
+            or not (0 <= item <= 0xFFFF)
+            for item in value
+        ):
+            return None
+        return tuple(int(item) for item in value)
+
+    settings_slitters = _int_list("slitters", DUPLO_MAX_SLITTERS)
+    if settings_slitters is not None and slit_override is None:
+        slitter_slot_units = settings_slitters + (0,) * (
+            DUPLO_MAX_SLITTERS - len(settings_slitters)
+        )
+        longitudinal = _dedupe_sorted(
+            [
+                duplo_units_to_clean_points(units)
+                for units in slitter_slot_units
+                if units
+            ]
+        )
+        longitudinal_source = "duplo_settings"
+
+    settings_cuts = _int_list("cuts", DUPLO_MAX_TRANSVERSE_CUTS)
+    if settings_cuts is not None:
+        transverse = _dedupe_sorted(
+            [duplo_units_to_clean_points(units) for units in settings_cuts if units]
+        )
+
+    settings_creases = _int_list("creases", DUPLO_MAX_CREASES)
+    if settings_creases is not None and crease_override is None:
+        creases = _dedupe_sorted(
+            [duplo_units_to_clean_points(units) for units in settings_creases if units]
+        )
+        crease_source = "duplo_settings"
+
+    if slit_override is not None:
+        # Custom slit overrides replace the channel-derived slots: use the
+        # observed outer/inner channel table for the sorted override lines.
+        outer_slots: set[int] = set()
+        custom_slots: dict[int, int] = {}
+        positions = list(longitudinal)
+        if len(positions) >= 2:
+            custom_slots[1] = points_to_duplo_units(positions[0])
+            custom_slots[2] = points_to_duplo_units(positions[-1])
+            outer_slots = {1, 2}
+            inner_pt = positions[1:-1]
+        else:
+            inner_pt = positions
+        channels = _inner_slitter_channels(
+            columns=max(1, len(inner_pt)),
+            has_gaps=True,
+            outer_channels=outer_slots,
+            inner_count=len(inner_pt),
+        )
+        for position_pt, channel in zip(inner_pt, channels, strict=False):
+            if channel not in custom_slots:
+                custom_slots[channel] = points_to_duplo_units(position_pt)
+        slitter_slot_units = tuple(
+            custom_slots.get(channel, 0) for channel in range(1, DUPLO_MAX_SLITTERS + 1)
+        )
 
     return DuploLineLayout(
         sheet_width_pt=float(geometry.sheet_width),
@@ -859,6 +1105,12 @@ def _build_layout(
         barcode_value=barcode_value,
         job_name=job_name,
         warnings=tuple(warnings) if collect_warnings else (),
+        slitter_slot_units=slitter_slot_units,
+        trim_margin_lead_units=line_geometry.trim_margin_lead_units,
+        trim_margin_right_units=line_geometry.trim_margin_right_units,
+        column_gutter_mask=line_geometry.column_gutter_mask,
+        row_gutter_mask=line_geometry.row_gutter_mask,
+        record_job_name=record_job_name,
     )
 
 
@@ -964,12 +1216,9 @@ def validate_duplo_profile(
     if layout is not None:
         # Longitudinal line count/position consistency.
         expected_long = _expected_longitudinal_positions(geometry)
-        gap_x = 2 * float(geometry.bleed) + float(geometry.gutter_horizontal)
-        expected_long_count = _expected_line_count(int(geometry.columns), gap_x)
-        long_count_ok = (
-            len(layout.derived_longitudinal_cuts_pt) == expected_long_count
-            and layout.derived_longitudinal_cuts_pt == expected_long
-        )
+        long_count_ok = layout.derived_longitudinal_cuts_pt == expected_long and len(
+            layout.derived_longitudinal_cuts_pt
+        ) == len(expected_long)
         long_detail = (
             f"{len(layout.longitudinal_cut_positions_pt)} longitudinal cut line(s) "
             f"for {geometry.columns} column(s)."
@@ -1009,12 +1258,9 @@ def validate_duplo_profile(
 
         # Transverse line count/position consistency.
         expected_trans = _expected_transverse_positions(geometry)
-        gap_y = 2 * float(geometry.bleed) + float(geometry.gutter_vertical)
-        expected_trans_count = _expected_line_count(int(geometry.rows), gap_y)
-        trans_ok = (
-            len(layout.transverse_cut_positions_pt) == expected_trans_count
-            and layout.transverse_cut_positions_pt == expected_trans
-        )
+        trans_ok = layout.derived_transverse_cuts_pt == expected_trans and len(
+            layout.derived_transverse_cuts_pt
+        ) == len(expected_trans)
         trans_detail = (
             f"{len(layout.transverse_cut_positions_pt)} transverse cut line(s) "
             f"for {geometry.rows} row(s)."
@@ -1038,13 +1284,13 @@ def validate_duplo_profile(
                     "info",
                 )
             )
-        elif layout.crease_source == "custom":
+        elif layout.crease_source in {"custom", "duplo_settings"}:
             checks.append(
                 DuploCheck(
                     "Crease lines",
                     True,
-                    f"{len(layout.crease_positions_pt)} custom crease line(s) "
-                    "from crease_lines.",
+                    f"{len(layout.crease_positions_pt)} crease line(s) from "
+                    f"{'duplo_settings' if layout.crease_source == 'duplo_settings' else 'crease_lines'}.",
                     "info",
                 )
             )
@@ -1085,15 +1331,15 @@ def validate_duplo_profile(
             )
 
         # .Jm646 capacity checks.
-        inner_count = max(0, len(layout.longitudinal_cut_positions_pt) - 2)
+        slitter_count = len(layout.longitudinal_cut_positions_pt)
         capacity_ok = (
-            inner_count <= DUPLO_MAX_INNER_LONGITUDINAL_SLITS
+            slitter_count <= DUPLO_MAX_SLITTERS
             and len(layout.transverse_cut_positions_pt) <= DUPLO_MAX_TRANSVERSE_CUTS
             and len(layout.crease_positions_pt) <= DUPLO_MAX_CREASES
         )
         capacity_detail = (
-            f"{inner_count} inner longitudinal slit(s) (max "
-            f"{DUPLO_MAX_INNER_LONGITUDINAL_SLITS}), "
+            f"{slitter_count} longitudinal slitter line(s) (max "
+            f"{DUPLO_MAX_SLITTERS}), "
             f"{len(layout.transverse_cut_positions_pt)} transverse cut(s) (max "
             f"{DUPLO_MAX_TRANSVERSE_CUTS}), "
             f"{len(layout.crease_positions_pt)} crease(s) (max "
@@ -1104,6 +1350,29 @@ def validate_duplo_profile(
         )
         if not capacity_ok:
             errors.append(f"Too many lines for .Jm646: {capacity_detail}")
+
+        # Duplo job settings JSON (marks, modules, machine, opaque bytes).
+        raw_settings = getattr(profile, "duplo_settings", None)
+        if raw_settings:
+            from .duplo import DuploFormatError, validate_duplo_settings
+
+            try:
+                validate_duplo_settings(raw_settings)
+            except DuploFormatError as exc:
+                settings_ok = False
+                settings_detail = str(exc)
+                errors.append(str(exc))
+            else:
+                settings_ok = True
+                settings_detail = "Duplo job settings JSON is valid."
+            checks.append(
+                DuploCheck(
+                    "Duplo job settings",
+                    settings_ok,
+                    settings_detail,
+                    "error",
+                )
+            )
 
         # Duplo job name checks.
         job_name = layout.job_name

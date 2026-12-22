@@ -6,6 +6,7 @@ from decimal import Decimal
 from apps.impose.models import Size
 from apps.impose.preview import build_preview_payload
 
+from .duplo import merged_profile_duplo_settings
 from .duplo_geometry import validate_duplo_profile
 
 
@@ -167,6 +168,23 @@ def build_duplo_preview_payload(
         line_values[field_name] = entries
         line_errors.extend(errors)
 
+    duplo_settings_raw = values.get("duplo_settings")
+    duplo_settings: dict = {}
+    if isinstance(duplo_settings_raw, dict):
+        duplo_settings = duplo_settings_raw
+    elif isinstance(duplo_settings_raw, str) and duplo_settings_raw.strip():
+        try:
+            parsed_settings = json.loads(duplo_settings_raw)
+        except (TypeError, ValueError) as exc:
+            line_errors.append(f"duplo_settings: invalid JSON ({exc}).")
+        else:
+            if isinstance(parsed_settings, dict):
+                duplo_settings = parsed_settings
+            else:
+                line_errors.append("duplo_settings: must be a JSON object.")
+    elif duplo_settings_raw not in (None, ""):
+        line_errors.append("duplo_settings: must be a JSON object.")
+
     if print_barcode is None:
         raw_print = values.get("print_barcode")
         if isinstance(raw_print, str):
@@ -214,6 +232,7 @@ def build_duplo_preview_payload(
         crease_lines=line_values["crease_lines"],
         slit_lines=line_values["slit_lines"],
         perforation_lines=line_values["perforation_lines"],
+        duplo_settings=duplo_settings,
     )
 
     validation = validate_duplo_profile(profile)
@@ -241,6 +260,7 @@ def build_duplo_preview_payload(
         "layout": (
             validation.layout.to_dict() if validation.layout is not None else None
         ),
+        "settings": merged_profile_duplo_settings(profile),
         "job_name": str(values.get("name") or "").strip(),
         "duplo_code": str(values.get("duplo_code") or "").strip(),
     }

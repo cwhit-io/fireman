@@ -25,7 +25,7 @@ def _size(width, height):
 
 def _profile(**overrides):
     values = {
-        "name": "S13_6x9_4up_Half_Crease_Bleed",
+        "name": "SYNTHETIC_6x9_4UP",
         "duplo_code": "049",
         # Template-26 shape: 6×9 cut, 0.125" bleed, 2×2, centred margins.
         "sheet_size": _size("936.000", "1368.000"),
@@ -55,7 +55,7 @@ def _profile(**overrides):
 def _sample_margin_profile(**overrides):
     """Profile whose margins/gutters directly match the sample .Jm646 values."""
     values = {
-        "name": "13x19 ThankYou",
+        "name": "SYNTHETIC_6x9_4UP",
         "duplo_code": "003",
         "bleed": Decimal("0.000"),
         "margin_top": Decimal("27.000"),
@@ -348,3 +348,116 @@ def test_missing_sheet_or_cut_geometry_is_reported_not_crashed():
     assert any("cut size" in e for e in validation.errors)
     with pytest.raises(DuploGeometryError):
         derive_duplo_layout(profile)
+
+
+def test_confirmed_slitter_channels_trims_and_masks_for_2x2_layout():
+    layout = derive_duplo_layout(_sample_margin_profile())
+    assert layout.slitter_slot_units == (95, 3206, 1619, 0, 1682, 0, 0, 0)
+    assert (layout.trim_margin_lead_units, layout.trim_margin_right_units) == (95, 95)
+    assert (layout.column_gutter_mask, layout.row_gutter_mask) == (1, 1)
+    payload = layout.to_dict()
+    assert [item["channel"] for item in payload["slitters"]] == list(range(1, 9))
+    assert payload["slitters"][0]["units"] == 95
+    assert payload["slitters"][1]["units"] == 3206
+    assert payload["slitters"][2]["units"] == 1619
+    assert payload["slitters"][4]["units"] == 1682
+    assert payload["gutter_masks"] == {"columns": 1, "rows": 1}
+    assert payload["trims"]["lead_units"] == 95
+
+
+def test_shared_cuts_omit_sheet_edges_and_allow_empty_1x1_layout():
+    # 2 columns sharing one cut with zero margins/bleed: only the middle line.
+    shared = derive_duplo_layout(
+        _profile(
+            sheet_size=_size("612.000", "792.000"),
+            cut_size=_size("306.000", "792.000"),
+            bleed=Decimal("0"),
+            columns=2,
+            rows=1,
+            gutter_horizontal=Decimal("0"),
+            gutter_vertical=Decimal("0"),
+            crease_lines=[{"enabled": False}],
+        )
+    )
+    assert shared.longitudinal_cut_units == (1079,)
+    assert shared.transverse_cut_units == ()
+    assert shared.slitter_slot_units == (0, 0, 0, 0, 1079, 0, 0, 0)
+    assert shared.column_gutter_mask == 0
+    assert shared.row_gutter_mask == 0
+
+    # Single cell filling the sheet: no cuts/slits and no midpoint crease.
+    empty = derive_duplo_layout(
+        _profile(
+            sheet_size=_size("432.000", "648.000"),
+            cut_size=_size("432.000", "648.000"),
+            bleed=Decimal("0"),
+            columns=1,
+            rows=1,
+            gutter_horizontal=Decimal("0"),
+            gutter_vertical=Decimal("0"),
+            crease_lines=[{"enabled": False}],
+        )
+    )
+    assert empty.longitudinal_cut_positions_pt == ()
+    assert empty.transverse_cut_positions_pt == ()
+    assert empty.slitter_slot_units == (0,) * 8
+    validation = validate_duplo_profile(
+        _profile(
+            sheet_size=_size("432.000", "648.000"),
+            cut_size=_size("432.000", "648.000"),
+            bleed=Decimal("0"),
+            columns=1,
+            rows=1,
+            gutter_horizontal=Decimal("0"),
+            gutter_vertical=Decimal("0"),
+            crease_lines=[{"enabled": False}],
+        )
+    )
+    assert validation.ok is True
+
+
+def test_marks_validation_and_job_settings_summary():
+    marks = validate_duplo_profile(
+        _profile(
+            duplo_settings={"side_mark_units": 30, "lead_mark_units": 30},
+        )
+    )
+    assert marks.ok is True
+    by_name = {check.name: check for check in marks.checks}
+    assert by_name["Duplo job settings"].ok is True
+
+    invalid = validate_duplo_profile(_profile(duplo_settings={"side_mark_units": 300}))
+    assert invalid.ok is False
+    by_name = {check.name: check for check in invalid.checks}
+    assert by_name["Duplo job settings"].ok is False
+
+
+def test_capacity_limits_use_confirmed_slots():
+    # 4 columns with gapped cuts + 2 outer trims fills all 8 slitter channels.
+    layout = derive_duplo_layout(
+        _profile(
+            sheet_size=_size("936.000", "1368.000"),
+            cut_size=_size("216.000", "648.000"),
+            bleed=Decimal("0"),
+            columns=4,
+            rows=2,
+            gutter_horizontal=Decimal("4.500"),
+            gutter_vertical=Decimal("18.000"),
+        )
+    )
+    assert len(layout.slitter_slot_units) == 8
+    assert sum(1 for value in layout.slitter_slot_units if value) == 8
+    assert (
+        validate_duplo_profile(
+            _profile(
+                sheet_size=_size("936.000", "1368.000"),
+                cut_size=_size("216.000", "648.000"),
+                bleed=Decimal("0"),
+                columns=4,
+                rows=2,
+                gutter_horizontal=Decimal("4.500"),
+                gutter_vertical=Decimal("18.000"),
+            )
+        ).ok
+        is True
+    )

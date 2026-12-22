@@ -88,6 +88,7 @@ class CutterProfileAdminForm(forms.ModelForm):
             "crease_lines",
             "slit_lines",
             "perforation_lines",
+            "duplo_settings",
         ]
 
     def __init__(self, *args, **kwargs):
@@ -145,6 +146,13 @@ class CutterProfileAdminForm(forms.ModelForm):
         self.fields["crease_lines"].label = "Crease lines (JSON list)"
         self.fields["slit_lines"].label = "Slit lines (JSON list)"
         self.fields["perforation_lines"].label = "Perforation lines (JSON list)"
+        self.fields["duplo_settings"].label = "Duplo job settings (JSON object)"
+        self.fields["duplo_settings"].help_text = (
+            "Validated PC Controller settings: marks, slot modules/tools/patterns, "
+            "machine flags, exact slitter/cut/crease units and opaque bytes. "
+            "Imported jobs populate this automatically."
+        )
+        self.fields["duplo_settings"].widget.attrs.setdefault("rows", 5)
         for name in ("crease_lines", "slit_lines", "perforation_lines"):
             self.fields[name].widget.attrs.setdefault("rows", 3)
 
@@ -172,4 +180,6 @@ class CutterProfileAdminForm(forms.ModelForm):
         for name in ("crease_lines", "slit_lines", "perforation_lines"):
             if cleaned.get(name) is None:
                 cleaned[name] = []
+        if cleaned.get("duplo_settings") is None:
+            cleaned["duplo_settings"] = {}
         return cleaned

@@ -233,6 +233,45 @@
             <div id="cutter-duplo-layout-body">
               {% if preview_duplo.layout %}
                 <div class="cutter-duplo-block">
+                  <h3>Slitter channels (1–8, from right edge)</h3>
+                  <ul id="cutter-duplo-slitters">
+                    {% for slitter in preview_duplo.layout.slitters %}
+                      <li>
+                        Slitter {{ slitter.channel }}:
+                        {% if slitter.unused %}unused{% else %}{{ slitter.in }} in / {{ slitter.mm }} mm{% endif %}
+                      </li>
+                    {% endfor %}
+                  </ul>
+                </div>
+                <div class="cutter-duplo-block">
+                  <h3>Slot modules &amp; tools</h3>
+                  <ul id="cutter-duplo-slots">
+                    {% for slot_key, slot in preview_duplo.settings.slots.items %}
+                      <li>
+                        Slot {{ slot_key }}: {{ slot.module }} — L {{ slot.tools.left }}, R {{ slot.tools.right }}
+                      </li>
+                    {% endfor %}
+                  </ul>
+                </div>
+                <div class="cutter-duplo-block">
+                  <h3>Machine settings</h3>
+                  <ul id="cutter-duplo-machine">
+                    {% for key, value in preview_duplo.settings.machine.items %}
+                      <li>{{ key }}: {{ value }}</li>
+                    {% endfor %}
+                  </ul>
+                </div>
+                <div class="cutter-duplo-block">
+                  <h3>Marks, fold &amp; flags</h3>
+                  <ul id="cutter-duplo-jobmeta">
+                    <li>Side mark: {{ preview_duplo.settings.side_mark_units }} units (0.1 mm)</li>
+                    <li>Lead mark: {{ preview_duplo.settings.lead_mark_units }} units (0.1 mm)</li>
+                    <li>Fold: {{ preview_duplo.settings.fold.fold_type }} {{ preview_duplo.settings.fold.folds }}</li>
+                    <li>Header flags: c0={{ preview_duplo.settings.flags.c0 }}, c1={{ preview_duplo.settings.flags.c1 }}</li>
+                    <li>Opaque preserved bytes: {{ preview_duplo.settings.opaque|length }}</li>
+                  </ul>
+                </div>
+                <div class="cutter-duplo-block">
                   <h3>Longitudinal cuts/slits (from right edge)</h3>
                   <ul id="cutter-duplo-longitudinal">
                     {% for line in preview_duplo.layout.longitudinal_cuts %}

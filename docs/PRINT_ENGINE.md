@@ -66,6 +66,10 @@ grid / barcode fields previously duplicated on `ImpositionTemplate`.
   `barcode_width`, `barcode_height`, `print_barcode`.
 - Duplo line data: `crease_lines`, `slit_lines`, `perforation_lines` (structured
   JSON lists of line definitions; empty lists by default). See Stage 3 below.
+- Duplo job settings (`duplo_settings`, JSON object, validated): marks, slot
+  modules/tools/pattern units, machine flags, exact 0.1 mm slitter/cut/crease
+  arrays and preserved opaque bytes. Leave `{}` to derive defaults from the
+  geometry fields (migration `cutter/0005_cutterprofile_duplo_settings`).
 - Stage 1 traceability: `legacy_cutter_program` FK → old `CutterProgram`.
 - Validation (`clean()` / `full_clean()`): grid width/height fit the sheet
   including bleed and gutters; positive dimensions; non-negative margins/
@@ -475,63 +479,137 @@ adds no database migration.
   task code is ever stamped as a barcode; an invalid/blank code logs a warning
   and stamps no barcode.
 
-**`.Jm646` codec (`apps/cutter/duplo.py`)**
+**Confirmed format map (2026-12-22 ground-truth correction)**
 
-The 696-byte DC-646 PC Controller single-job format has five chunks with
-4-byte headers (`0x006c` marker + tag) in observed order tags
-`0, 0x0101, 3, 2, 4` and sizes `190, 64, 190, 126, 126`.
+The earlier Stage 3 map was inferred from one sample (`0x006c` was read as a
+chunk marker, `0x0101`/`3`/`2`/`4` as chunk tags, `0x102` as a task number, and
+the duplicated sheet-length words as duplicates) and was wrong in several
+places. The shop's `jobs.Am646` (250 × 696-byte records) was correlated against
+all 69 active rows of `jobs.CSV` (jobs 1–64, 240, 247–250; the other 181 slots
+are empty zero records). The standalone `.Jm646` sample is the same 696-byte
+record layout, not a different container.
 
-| Offset | Field | Confidence | Notes |
+All words are little-endian unless noted. **The job/task number (1–250) is
+repeated as a 16-bit word at all five block starts:** `0x000`, `0x0BE`,
+`0x0FE`, `0x1BC`, `0x23A`. There is no magic `0x006c` marker; the earlier
+sample's repeated `0x006c` is job/task **108** (the filename prefix `0003` is
+not the job number).
+
+| Offset | Size | Field | Encoding / evidence |
 |---|---|---|---|
-| `0x004` / `0x006` | sheet length / width (0.1 mm) | high | 19 in / 13 in in sample |
-| `0x00A` / `0x00C` | right trim / left trim position from right | high | 0.375 in / 12.625 in |
-| `0x00E` + 4-byte records | up to 4 inner longitudinal slit records (position + secondary word) | medium | sample records 6.375 in, 6.625 in, 0; secondary word unverified (zero) |
-| `0x01E` | up to 25 transverse cut positions from lead edge | high | sample 0.375, 9.375, 9.625, 18.625 in |
-| `0x050` | up to 24 crease positions from lead edge | high | sample 4.875, 14.125 in |
-| `0x080` / `0x082` | unknown words | unverified | sample 4738 (≈ trailing cut + 0.8 mm) and 1; writer uses those heuristics |
-| `0x084` | job name (58-byte NUL-padded ASCII buffer) | high | manual max 30 chars |
-| `0x0C2` / `0x0C4` | lead / right trim margins | medium | sample 0.375 in |
-| `0x0C6` / `0x0C8` | finished card width / length | high | sample 6×9 in |
-| `0x0CA` | cards-per-sheet bytes | medium | sample 2×2; axes order unverified |
-| `0x0CC` / `0x0D0` | inferred longitudinal / transverse gutter counts | low | sample 1 / 1; writer uses columns−1 / rows−1 |
-| `0x0CE`, `0x0D2`, `0x0EA` | zero/unmapped padding | unverified | preserved/flagged when non-zero |
-| `0x0E6` / `0x0E8` | duplicated sheet-length words | unverified | equal sheet length in sample |
-| `0x102` | **candidate task/job number** | low | sample value 1; filename prefix `0003` is not assumed to be the task number |
-| `0x104`–`0x1BB` | remaining job chunk payload | unverified | zero in sample |
-| `0x1BC` / `0x23A` chunks | optional-module channels (tags 2 and 4) | unverified | all zero in sample; no perforation fields known |
+| `0x000` | 2 | job/task number | Repeated at all 5 block starts; `0` = empty Am646 slot; range 1–250 |
+| `0x002` | 2 | lock | 0 in all 69 ground-truth rows; CSV `Lock` blank (unconfirmed) |
+| `0x004` | 2 | sheet length | CSV `Length`, 0.1 mm |
+| `0x006` | 2 | sheet width | CSV `Width`, 0.1 mm |
+| `0x008` | 1 | side mark | CSV `Side Mark`, 0.1 mm byte (e.g. 3.0 mm → 30) |
+| `0x009` | 1 | lead mark | CSV `Lead Mark`, 0.1 mm byte |
+| `0x00A`–`0x019` | 16 | Slitter1–8 | 8 × u16, 0.1 mm from right edge; channel slots match CSV Slitter order exactly |
+| `0x01A`/`0x01C` | 4 | reserved | Zero in all ground-truth rows; preserved as opaque when non-zero |
+| `0x01E`–`0x04F` | 50 | Cut1–25 | 25 × u16, 0.1 mm from lead edge, ascending order. CSV has Cut1–30 columns; Cut26–30 have no slot in this record and were always zero |
+| `0x050`–`0x077` | 40 | Crease1–20 | 20 × u16, 0.1 mm from lead edge, ascending order (CSV Crease1–20) |
+| `0x078`–`0x07F` | 8 | reserved | Zero in all ground-truth rows; preserved as opaque |
+| `0x080` | 1 | machine flags 1 | bit0 Air Knife (1=Enable); bits1–2 Fan Register (1=Min, 2=Mid, 3=Max); bit4 Slitter Guide (1=Enable); bits6–7 Crease Depth (1=Mid, 2=Max); bits3/5 reserved |
+| `0x081` | 1 | machine flags 2 | bit1 Speed (1=Fast, 0=Slow); bits4–5 Cut Trim Setting (1=Full Bleed mode, 3=Process All; bit4 is set in both observed modes) |
+| `0x082` | 1 | Auto Trail Cut | 0=Disable, 1=Enable |
+| `0x083` | 1 | reserved | Zero in ground truth; opaque when non-zero |
+| `0x084`–`0x0BD` | 58 | job name | ASCII, NUL-padded; CSV `JOB Name` (ground truth max 30 chars) |
+| `0x0BE` | 2 | job/task number repeat | Block B header |
+| `0x0C0`/`0x0C1` | 2 | opaque flags `c0`/`c1` | Observed 0/1 each (values 0x0000/0x0001/0x0100/0x0101); meaning unresolved, preserved |
+| `0x0C2` | 2 | lead trim | 0.1 mm from lead edge; 0 when no lead trim cut |
+| `0x0C4` | 2 | right trim | 0.1 mm from right edge; equals Slitter1 (0 when absent) |
+| `0x0C6`/`0x0C8` | 4 | finished cell width / length | 0.1 mm |
+| `0x0CA`/`0x0CB` | 2 | columns / rows | bytes: cards across / cards along |
+| `0x0CC` | 1 | column gutter mask | bitmask of internal column boundaries that have a two-cut gutter (0 when shared cuts) |
+| `0x0D0` | 1 | row gutter mask | bitmask of internal row boundaries that have a two-cut gutter (e.g. 7 row gaps → 127) |
+| `0x0D2`–`0x0E5` | 20 | reserved | Zero in ground truth; opaque when non-zero |
+| `0x0E6`/`0x0E8` | 4 | duplicate sheet length words | Equal sheet length in all 69 rows; purpose unresolved but written deterministically |
+| `0x0EA`–`0x0FD` | 20 | reserved | Zero except `0x0EC=20` on job 57; preserved opaque |
+| `0x0FE` | 2 | job/task number repeat | Block C (Slot2) header |
+| `0x100` | 2 | Slot2 module code | 1=Standard Module, 2=Slitter Module, 3=CPM Module, 6=RTM Module |
+| `0x102`/`0x103` | 2 | Slot2 Tool L/R flags | bytes 1=Micro, 0=Perf. (RTM) or N/A; old "task number" reading was actually this tool flag |
+| `0x104`–`0x1BB` | — | Slot2 module payload | Module-specific X/Y pattern positions (below); unused bytes opaque |
+| `0x1BC` | 2 | job/task number repeat | Block D (Slot3) header |
+| `0x1BE` | 2 | Slot3 module code | 2=Slitter Module, 6=RTM Module |
+| `0x1C0`/`0x1C1` | 2 | Slot3 Tool L/R flags | bytes (1=Micro, 0=Perf./N/A) |
+| `0x23A` | 2 | job/task number repeat | Block E (Slot4) header |
+| `0x23C` | 2 | Slot4 module code | 4=Slitter Module (all 69 rows) |
+| `0x23E`/`0x23F` | 2 | Slot4 Tool L/R flags | bytes (all N/A in ground truth) |
 
-Reader (`parse_duplo_file`) validates the 696-byte length and chunk headers,
-decodes the known fields, and returns a `DuploJob` with an `unknown_fields`
-list (offset, raw value/hex, note, non-zero flag) plus warnings. It preserves
-raw chunk payloads so read→write with no field changes is byte-identical even
-when unknown bytes are populated.
+Slot pattern field layouts (relative to block start; all u16 0.1 mm):
 
-Writer (`duplo_job_from_profile` / `write_duplo_file` / `serialize_duplo_job`)
-validates the profile and emits the observed byte layout for a CutterProfile:
-job name, sheet/trim/cut lines, creases, grid counts, gutter counts,
-finished size, task number, chunk tags and unused slots zeroed. Profiles with
-`perforation_lines` are rejected for `.Jm646` export because the optional
-module/perforation bytes are not verified.
+- **Slot2 CPM module (code 3):** `X1-1..X1-12`, `X2-1..X2-12`, `X3-1..X3-12`,
+  `X4-1..X4-12` start at `+0x0A` (48 words, CSV SLOT2 X1-1..X4-12), then
+  `Y1..Y24` start at `+0x6A` (CSV SLOT2 Y1..Y24). Confirmed by jobs 12, 27,
+  39, 41, 42 (X1-1/X1-2 and Y1–Y4 nonzero).
+- **Slot2 RTM module (code 6):** `X1-1..X1-12` start at `+0x0E`, then `Y1..Y24`
+  start at `+0x26`. Confirmed by jobs 11, 13, 29, 54 (X1-1/X1-2 and Y1–Y4).
+- **Slot3 RTM module (code 6):** block-relative layout is the same as RTM:
+  CSV `X1-R`, `X1-L`, `X2-R`, `X2-L` are the first four X words at
+  `+0x0E..+0x14` (observed X1-R/X1-L), and `Y1..Y24` start at `+0x26`
+  (observed Y1–Y8). Confirmed by job 12.
+- **Standard/Slitter modules and Slot4:** no pattern fields were nonzero in the
+  ground truth; Slot4 X/Y columns were all zero and their encoding is
+  unconfirmed.
 
-Import conversion (`duplo_job_to_profile_fields` /
-`apply_duplo_job_to_profile`) reconstructs a CutterProfile with:
+Action/CSV-only fields not separately encoded in the record (stored in
+`duplo_settings` with defaults and rejected for non-default export):
+CSV `Fold Type`/`Fold1–3` (always `No fold`/0), `Side Blow Fan` (always `Off`),
+`REG. Mark` (always `Disable`), `REG. Mark Spec` (always `Standard`),
+`Cut26–30`, and `Lock`. `Perf.` vs `N/A` tool labels share flag byte 0 for their
+respective module types; the module code disambiguates them.
 
-- sheet/cut `Size` rows and rows/columns from the file,
-- **bleed = 0** (not encoded in `.Jm646`) with the full trim gap stored as the
-  gutter, so derived cut lines round-trip exactly,
-- explicit crease overrides from the file's crease positions; a no-crease file
-  stores `[{"enabled": false}]` so default midpoint creases are not invented,
-- the candidate task number as a 3-digit `duplo_code` (e.g. `1` → `"001"`),
-- preserves name, notes, active, and barcode placement when populating an
-  existing profile; new profiles leave barcode placement unset (not in file).
+**Sample correction.** Re-parsing the earlier 13 × 19 `.Jm646` sample with the confirmed map gives: job/task
+**108** (not 1), sheet 13 × 19 in (330.2 × 482.6 mm), 2 × 2 6 × 9 in cells,
+0.375 in trims, 0.25 in gutters, Slitter slots `(95, 3206, 1619, 0, 1682, 0, 0,
+0)` = [0.375, 12.625, 6.375, unused, 6.625, …] in from the right, Cut slots
+[0.375, 9.375, 9.625, 18.625] in from lead, Creases [4.875, 14.125] in,
+Slot2=CPM Module (Tool L=Micro, R=N/A), Slot3=Slitter, Slot4=Slitter, machine
+settings Air Knife Disable / Fan Min / Slitter Guide Disable / Crease Depth Max
+/ Speed Fast / Full Bleed mode / Auto Trail Cut Enable, and flags `c0=1,c1=1`.
+
+**Codec (`apps/cutter/duplo.py`).** `parse_duplo_file` / `parse_duplo_record`
+read a 696-byte record, validate that the five job-number words agree and are
+1–250, decode every field above, and collect non-zero unknown bytes into
+`opaque_bytes`/`unknown_fields`. `parse_am646_file` reads a multi-record
+`.Am646` (returning empty slots as job 0); `parse_am646_jobs` filters active
+jobs. `serialize_duplo_job`/`serialize_duplo_record` and
+`serialize_am646_file` write records byte-exactly, preserving opaque bytes and
+using the exact per-line 0.1 mm arrays from `duplo_settings` when present.
+
+**Geometry corrections (`apps/cutter/duplo_geometry.py`).** Derived cut lines
+now omit cuts at the sheet edge (margin + bleed == 0), so a 2×2 full-sheet grid
+with shared cuts emits only the internal lines. Gutter counts are bitmasks of
+gapped column/row boundaries, not simple column−1/row−1 counts. Longitudinal
+lines are ordered from the right edge; transverse cuts and creases are ordered
+ascending from the lead edge. Slitter channels follow the confirmed hardware
+order: outer right=1, outer left=2, inner channels 3/5/6/4 etc. Trims use the
+first/last outer cuts and bleed (`margin + bleed`); marks are stored as
+0.1 mm byte units from `duplo_settings` (validated 0–255). Task/barcode
+validation remains 1–250 with barcode value = task/job number.
+
+**Import command.**
+
+```sh
+.venv/bin/python manage.py import_duplo_jobs /path/to/jobs.Am646 [--csv /path/to/jobs.CSV] [--dry-run] [--json]
+```
+
+It reads the `.Am646` records (skipping empty slots), optionally cross-checks
+them against the CSV export, matches existing `CutterProfile` rows by numeric
+`duplo_code`/job number, and creates/updates profiles while preserving template
+pairing FKs, existing names, notes, barcode placement and active state. The
+binary record's job name is preserved in `duplo_settings.job_name` so export
+stays byte-exact even when an existing profile keeps its old name. Geometry
+fields, 0.1 mm line arrays, slot modules/tools/patterns, machine flags, marks
+and opaque bytes are populated from the record.
 
 **Admin (`/admin/cutter/cutterprofile/`)**
 
-- The change form shows a **Duplo DC-646 layout** card with derived
-  longitudinal cuts/slits (from right), transverse cuts (from lead), creases,
-  perforations, grid rows/cols, job name, task number and barcode, plus
-  pass/fail consistency checks. The live preview endpoint returns the same
-  payload as fields change (including JSON line overrides).
+- The change form shows a **Duplo DC-646 layout** card with Slitter channels
+  1–8, slot modules & tools, machine settings, marks/fold/flags, longitudinal
+  cuts/slits (from right), transverse cuts (from lead), creases, perforations,
+  grid rows/cols, job name, task number and barcode, plus pass/fail consistency
+  checks. The live preview endpoint returns the same payload as fields change
+  (including JSON line overrides and `duplo_settings`).
 - **Export `.Jm646`** downloads a generated file for the saved profile
   (attachment; invalid/incomplete profiles get an explanatory admin error).
 - **Import `.Jm646`** (changelist action, add-form link, profile object tool)
@@ -543,7 +621,7 @@ Import conversion (`duplo_job_to_profile_fields` /
 
 **End-to-end verification tests**
 
-- Synthetic 13×19 ThankYou fixture (no customer binary committed): decoded
+- Synthetic 13×19 2×2 6×9 fixture (no customer binary committed): decoded
   sheet 13×19, 2×2 6×9, 0.375 in trims, 0.25 in gutters, creases
   4.875/14.125 in; `read → profile → write → read` round-trips identically and
   reproduces the fixture bytes for the same task/name. A read-only local
@@ -561,26 +639,30 @@ Import conversion (`duplo_job_to_profile_fields` /
 
 **Hardware validation still required (explicit caveat)**
 
-The `.Jm646` format is reverse-engineered from one sample file, not a public
-Duplo specification. Before relying on generated files on the press/cutter:
+The `.Jm646`/`.Am646` field map is now grounded in 250 records × 69 active CSV
+rows, not a public Duplo specification. Before relying on generated files on
+the press/cutter:
 
 1. Open a generated `.Jm646` in Duplo PC Controller and compare every screen
    value (sheet, trims, slits, cuts, creases, cards per sheet, job name,
-   **task number**, lock/optional module settings).
+   job/task number, slot modules/tools, machine settings, lock).
 2. Test-download it to a real DC-646 and run a test sheet to confirm cut and
-   crease positions, slot ordering, gutter/count words, duplicated
-   sheet-length words, `0x080`/`0x082`, and the task-number location
-   (`0x102` is a low-confidence candidate; the sample's `0003` filename
-   prefix is not assumed to be the task number).
+   crease positions, slitter channel ordering, gutter bitmasks, machine flag
+   bits, and the meaning of the opaque `0x0C0`/`0x0C1` flags and `0x0EC`.
 3. Confirm barcode-to-task matching on the cutter (Code-39 barcode printed
    from `CutterProfile.duplo_code` selects the stored task).
-4. Verify no-crease profiles, multi-column/row layouts, and (when hardware
-   supports it) optional-module/perforation settings that are not yet encoded.
+4. Verify no-crease profiles, multi-column/row layouts, Slot3/Slot4 patterns,
+   fold settings, Side Blow Fan / REG. Mark settings, and Cut26–30 if hardware
+   supports them.
 
 Never auto-send generated files to the cutter/PC Controller; there is no
 hardware/network path in this code. Barcode placement and the cutter's
 `Read Barcode` setting are not encoded in `.Jm646`; bleed is also not encoded
-and is reconstructed as 0 with gutters absorbing the trim gap on import.
+and is reconstructed as 0 with trim positions/margins/gutters reconstructed in
+points (exact 0.1 mm lines live in `duplo_settings`). Non-default
+Fold Type/Fold1–3, Side Blow Fan, REG. Mark/Spec, Cut26–30 and Slot4 X/Y are
+not encodable until confirmed. The duplicate sheet-length words are written
+equal to sheet length for compatibility; their purpose remains unresolved.
 
 ## Stage 2 cutover and retirement steps
 
