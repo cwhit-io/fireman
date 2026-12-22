@@ -20,7 +20,13 @@ from apps.jobs.models import PrintJob
 from core.admin_mixins import ImportExportAdminMixin
 
 from .forms import ImpositionTemplateAdminForm, points_to_inches_text
-from .models import POINTS_PER_INCH, ImpositionTemplate, PrintSize, ProductCategory
+from .models import (
+    POINTS_PER_INCH,
+    ImpositionTemplate,
+    PrintSize,
+    ProductCategory,
+    Size,
+)
 from .preview import build_preview_payload, preview_payload_from_form
 from .serialization import (
     EXPORT_VERSION,
@@ -111,6 +117,36 @@ class ProductCategoryAdmin(ImportExportAdminMixin, admin.ModelAdmin):
             return ("skipped", None)
         ProductCategory.objects.create(name=name, description=d.get("description", ""))
         return ("created", None)
+
+
+@admin.register(Size)
+class SizeAdmin(admin.ModelAdmin):
+    list_display = ["name", "width", "height", "label", "print_size_count"]
+    search_fields = ["name"]
+    ordering = ["name"]
+    readonly_fields = ["created_at", "updated_at"]
+    fieldsets = [
+        (None, {"fields": ["name", ("width", "height")]}),
+        (
+            "Timestamps",
+            {"fields": [("created_at", "updated_at")], "classes": ["collapse"]},
+        ),
+    ]
+
+    def get_queryset(self, request):
+        return (
+            super()
+            .get_queryset(request)
+            .annotate(_print_size_count=Count("print_sizes"))
+        )
+
+    @admin.display(description="Dimensions")
+    def label(self, obj):
+        return obj.label
+
+    @admin.display(description="Print sizes")
+    def print_size_count(self, obj):
+        return getattr(obj, "_print_size_count", 0)
 
 
 _PT = POINTS_PER_INCH
@@ -366,6 +402,17 @@ class ImpositionTemplateAdmin(admin.ModelAdmin):
             },
         ),
         (
+            "Print engine pairing",
+            {
+                "fields": ["cutter_profile", "printer_profile", "paper_stock"],
+                "description": (
+                    "Stage 1 pairing: geometry-only CutterProfile, PrinterProfile "
+                    "with its PaperStock, and an optional default PaperStock. "
+                    "Legacy cutter/routing fields above remain until Stage 2."
+                ),
+            },
+        ),
+        (
             "Publishing & options",
             {
                 "fields": [("is_published", "allow_mailmerge")],
@@ -510,6 +557,9 @@ class ImpositionTemplateAdmin(admin.ModelAdmin):
             "barcode_width": _in(source.barcode_width),
             "barcode_height": _in(source.barcode_height),
             "routing_preset": source.routing_preset_id,
+            "cutter_profile": source.cutter_profile_id,
+            "printer_profile": source.printer_profile_id,
+            "paper_stock": source.paper_stock_id,
             "allow_mailmerge": source.allow_mailmerge,
             "notes": source.notes,
             "is_published": source.is_published,

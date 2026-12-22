@@ -97,6 +97,22 @@ class PrintSizeSelect(forms.Select):
         return option
 
 
+class SizeSelect(forms.Select):
+    """Select that exposes unified Size dimensions to preview/admin scripts."""
+
+    def create_option(
+        self, name, value, label, selected, index, subindex=None, attrs=None
+    ):
+        option = super().create_option(
+            name, value, label, selected, index, subindex=subindex, attrs=attrs
+        )
+        instance = getattr(value, "instance", None)
+        if instance is not None:
+            option["attrs"]["data-width-in"] = _decimal_text(instance.width_in)
+            option["attrs"]["data-height-in"] = _decimal_text(instance.height_in)
+        return option
+
+
 class CutterProgramSelect(forms.Select):
     """Select that exposes cutter barcode placement to the preview script."""
 
@@ -116,6 +132,28 @@ class CutterProgramSelect(forms.Select):
                 option["attrs"]["data-barcode-y-in"] = points_to_inches_text(
                     instance.barcode_y
                 )
+        return option
+
+
+class CutterProfileSelect(forms.Select):
+    """Select exposing cutter profile geometry/barcode to the template preview."""
+
+    def create_option(
+        self, name, value, label, selected, index, subindex=None, attrs=None
+    ):
+        option = super().create_option(
+            name, value, label, selected, index, subindex=subindex, attrs=attrs
+        )
+        instance = getattr(value, "instance", None)
+        if instance is not None:
+            if instance.sheet_size_id:
+                option["attrs"]["data-sheet-width-in"] = points_to_inches_text(
+                    instance.sheet_size.width
+                )
+                option["attrs"]["data-sheet-height-in"] = points_to_inches_text(
+                    instance.sheet_size.height
+                )
+            option["attrs"]["data-duplo-code"] = instance.duplo_code or ""
         return option
 
 
@@ -192,6 +230,9 @@ class ImpositionTemplateAdminForm(forms.ModelForm):
             "barcode_width",
             "barcode_height",
             "routing_preset",
+            "cutter_profile",
+            "printer_profile",
+            "paper_stock",
             "allow_mailmerge",
             "cut_width",
             "cut_height",
@@ -279,6 +320,24 @@ class ImpositionTemplateAdminForm(forms.ModelForm):
         self.fields["routing_preset"].help_text = (
             "Printer preset (paper and Fiery options) used when routing jobs "
             "from this template."
+        )
+        self.fields["cutter_profile"].label = "Cutter profile"
+        self.fields[
+            "cutter_profile"
+        ].help_text = "Geometry-only cutter profile (Stage 1 pairing)."
+        self.fields["cutter_profile"].widget = CutterProfileSelect()
+        self.fields["cutter_profile"].widget.choices = self.fields[
+            "cutter_profile"
+        ].choices
+        self.fields["printer_profile"].label = "Printer profile"
+        self.fields[
+            "printer_profile"
+        ].help_text = "Print settings profile linked to a PaperStock (Stage 1 pairing)."
+        self.fields["paper_stock"].label = "Default paper stock"
+        self.fields[
+            "paper_stock"
+        ].help_text = (
+            "Default paper stock for jobs from this template (Stage 1 pairing)."
         )
         self.fields["allow_mailmerge"].label = "Allow in mail merge"
         self.fields[

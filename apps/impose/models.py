@@ -30,6 +30,68 @@ class ProductCategory(models.Model):
         return self.name
 
 
+class Size(models.Model):
+    """Unified width/height in points shared by templates, stocks, and cutters.
+
+    ``PrintSize`` remains the staff-facing catalogue (with thumbnails and
+    Canva links) for now; each ``PrintSize`` maps to one ``Size`` row so
+    ``PaperStock`` and ``CutterProfile`` can reference geometry without
+    duplicating dimensions.
+    """
+
+    name = models.CharField(max_length=100)
+    width = models.DecimalField(
+        max_digits=8,
+        decimal_places=3,
+        help_text="Width in points (1 pt = 1/72 in)",
+    )
+    height = models.DecimalField(
+        max_digits=8,
+        decimal_places=3,
+        help_text="Height in points",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = "Size"
+        verbose_name_plural = "Sizes"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["width", "height"],
+                name="impose_size_unique_dimensions",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.name} ({self.label})"
+
+    @property
+    def label(self):
+        """Human-readable dimensions, e.g. '3.5 × 2 in'."""
+        w = round(float(self.width) / POINTS_PER_INCH, 4)
+        h = round(float(self.height) / POINTS_PER_INCH, 4)
+        return f"{w:g} × {h:g} in"
+
+    @property
+    def width_in(self):
+        return round(float(self.width) / POINTS_PER_INCH, 4)
+
+    @property
+    def height_in(self):
+        return round(float(self.height) / POINTS_PER_INCH, 4)
+
+    @property
+    def preview_box(self):
+        return shape_preview_box(self.width, self.height)
+
+    @property
+    def dimensions_key(self):
+        """Canonical ``(width, height)`` tuple in points."""
+        return (self.width, self.height)
+
+
 class PrintSize(models.Model):
     """Named size for cut sizes (finished product) or press sheet sizes."""
 
@@ -77,6 +139,14 @@ class PrintSize(models.Model):
     is_published = models.BooleanField(
         default=True,
         help_text="Published sizes appear on the public Templates page.",
+    )
+    size = models.ForeignKey(
+        "impose.Size",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="print_sizes",
+        help_text="Unified geometry row matching these dimensions (Stage 1 bridge).",
     )
 
     class Meta:
@@ -226,6 +296,31 @@ class ImpositionTemplate(models.Model):
         on_delete=models.SET_NULL,
         related_name="imposition_templates",
         help_text="Printer preset to use when routing jobs with this template.",
+    )
+    # ── Print engine pairing (Stage 1; old fields above stay until Stage 2) ──
+    cutter_profile = models.ForeignKey(
+        "cutter.CutterProfile",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="imposition_templates",
+        help_text="Geometry-only cutter profile paired with this template.",
+    )
+    printer_profile = models.ForeignKey(
+        "routing.PrinterProfile",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="imposition_templates",
+        help_text="Print settings profile paired with this template.",
+    )
+    paper_stock = models.ForeignKey(
+        "estimates.PaperStock",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="imposition_templates",
+        help_text="Default paper stock for jobs from this template.",
     )
     notes = models.TextField(blank=True)
     is_published = models.BooleanField(
@@ -463,8 +558,30 @@ class ImpositionTemplate(models.Model):
                     f'{rows} row(s) × {ch_in:g}" cell = {rows * ch_in:g}" '
                     f'exceeds sheet height {sh_in:g}"'
                 )
+        pairing_error = self._pairing_validation_error()
+        if pairing_error:
+            errors["paper_stock"] = pairing_error
         if errors:
             raise ValidationError(errors)
+
+    def _pairing_validation_error(self):
+        """Validate paired cutter profile and paper stock share a sheet size."""
+        if self.cutter_profile_id is None or self.paper_stock_id is None:
+            return None
+        profile = self.cutter_profile
+        stock = self.paper_stock
+        if profile is None or stock is None:
+            return None
+        if not profile.sheet_matches_paper_stock(stock):
+            profile_sheet = (
+                profile.sheet_size.label if profile.sheet_size_id else "unknown"
+            )
+            stock_sheet = stock.sheet_size.label if stock.sheet_size_id else "unknown"
+            return (
+                f"Cutter profile sheet size ({profile_sheet}) does not match "
+                f"paper stock sheet size ({stock_sheet})."
+            )
+        return None
 
 
 def _parse_grid_count(value, field_name: str):

@@ -46,6 +46,9 @@ _SOURCE_KEYS = {
     "sheet_size_id": "sheet_size",
     "routing_preset_id": "routing_preset",
     "cutter_program_id": "cutter_program",
+    "cutter_profile_id": "cutter_profile",
+    "printer_profile_id": "printer_profile",
+    "paper_stock_id": "paper_stock",
 }
 
 
@@ -82,6 +85,11 @@ def template_to_dict(tmpl: ImpositionTemplate) -> dict:
     d["sheet_size"] = tmpl.sheet_size.name if tmpl.sheet_size_id else None
     d["routing_preset"] = tmpl.routing_preset.name if tmpl.routing_preset_id else None
     d["cutter_program"] = tmpl.cutter_program.name if tmpl.cutter_program_id else None
+    d["cutter_profile"] = tmpl.cutter_profile.name if tmpl.cutter_profile_id else None
+    d["printer_profile"] = (
+        tmpl.printer_profile.name if tmpl.printer_profile_id else None
+    )
+    d["paper_stock"] = tmpl.paper_stock.key if tmpl.paper_stock_id else None
     return d
 
 
@@ -218,8 +226,9 @@ def template_fields_from_dict(d: dict, *, unresolved: list | None = None) -> dic
         unresolved=unresolved,
     )
 
-    from apps.cutter.models import CutterProgram
-    from apps.routing.models import RoutingPreset
+    from apps.cutter.models import CutterProfile, CutterProgram
+    from apps.estimates.models import PaperStock
+    from apps.routing.models import PrinterProfile, RoutingPreset
 
     _reference_field(
         fields,
@@ -236,6 +245,32 @@ def template_fields_from_dict(d: dict, *, unresolved: list | None = None) -> dic
         CutterProgram,
         "cutter_program_id",
         aliases=("duplo_code",),
+        unresolved=unresolved,
+    )
+    _reference_field(
+        fields,
+        d.get("cutter_profile"),
+        "cutter_profile",
+        CutterProfile,
+        "cutter_profile_id",
+        aliases=("duplo_code",),
+        unresolved=unresolved,
+    )
+    _reference_field(
+        fields,
+        d.get("printer_profile"),
+        "printer_profile",
+        PrinterProfile,
+        "printer_profile_id",
+        unresolved=unresolved,
+    )
+    _reference_field(
+        fields,
+        d.get("paper_stock"),
+        "paper_stock",
+        PaperStock,
+        "paper_stock_id",
+        aliases=("key",),
         unresolved=unresolved,
     )
 
@@ -290,6 +325,9 @@ def import_template_entry(d, overwrite: bool = False) -> tuple[str, str | None]:
             "sheet_size",
             "routing_preset",
             "cutter_program",
+            "cutter_profile",
+            "printer_profile",
+            "paper_stock",
         ):
             obj._state.fields_cache.pop(relation, None)
     else:

@@ -3,8 +3,10 @@ from decimal import Decimal
 from django import forms
 from django.forms import formset_factory
 
+from apps.impose.forms import SizeSelect
 from apps.impose.models import ImpositionTemplate, ProductCategory
 
+from .models import PaperStock
 from .pricing import (
     _STOCK_SIZE_NAMES,
     BOOKLET_SIZES,
@@ -86,6 +88,50 @@ class EstimateHeaderForm(forms.Form):
             if isinstance(cleaned.get(key), str):
                 cleaned[key] = cleaned[key].strip()
         return cleaned
+
+
+class PaperStockAdminForm(forms.ModelForm):
+    """Admin form for local paper identity + pricing (Fiery attrs are readonly)."""
+
+    class Meta:
+        model = PaperStock
+        fields = [
+            "key",
+            "name",
+            "kind",
+            "active",
+            "sheet_size",
+            "core",
+            "cmp_item",
+            "carton",
+            "price_per_m",
+            "notes",
+        ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["key"].label = "Key / slug"
+        self.fields[
+            "key"
+        ].help_text = "Stable key used by saved estimates. Do not change once used."
+        self.fields[
+            "kind"
+        ].help_text = "Sheets need a press sheet size; envelopes leave it blank."
+        self.fields["sheet_size"].widget = SizeSelect()
+        self.fields["sheet_size"].widget.choices = self.fields["sheet_size"].choices
+        self.fields["sheet_size"].label = "Sheet size"
+        self.fields[
+            "sheet_size"
+        ].help_text = (
+            "Press sheet geometry in points. Must match a paired cutter profile."
+        )
+        self.fields["price_per_m"].label = "Price per 1,000"
+        self.fields[
+            "price_per_m"
+        ].help_text = "Local CMP carton price per 1,000. Leave blank when unknown."
+        self.fields["carton"].widget.attrs.setdefault("step", "1")
+        self.fields["price_per_m"].widget.attrs.setdefault("step", "0.01")
+        self.fields["notes"].widget.attrs.setdefault("rows", 2)
 
 
 class EstimateLineForm(forms.Form):
