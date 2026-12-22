@@ -203,13 +203,30 @@ def _build_preview_svg(data: dict) -> str:
     svg_w = sheet_w * scale
     svg_h = sheet_h * scale
 
+    def _opt_f(key):
+        raw = data.get(key)
+        if raw in (None, ""):
+            return None
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            return None
+
+    # Optional grid placement resolved by the payload builder (mirrors the
+    # impose engine's margin handling); falls back to legacy auto-centring.
+    offset_x_override = _opt_f("grid_offset_x")
+    offset_y_override = _opt_f("grid_offset_y")
+
     if cut_w > 0 and cut_h > 0:
         # Cell size = cut size + bleed on all sides
         cell_w = cut_w + 2 * bleed
         cell_h = cut_h + 2 * bleed
         grid_w = cols * cell_w
         grid_h = rows * cell_h
-        if grid_w <= sheet_w and grid_h <= sheet_h:
+        if offset_x_override is not None and offset_y_override is not None:
+            offset_x = offset_x_override
+            offset_y = offset_y_override
+        elif grid_w <= sheet_w and grid_h <= sheet_h:
             # Auto-centre the grid on the sheet
             offset_x = (sheet_w - grid_w) / 2
             offset_y = (sheet_h - grid_h) / 2
@@ -228,6 +245,39 @@ def _build_preview_svg(data: dict) -> str:
         # Sheet background
         f'<rect width="{svg_w:.1f}" height="{svg_h:.1f}" fill="#f9fafb" stroke="#d1d5db" stroke-width="1.5"/>',
     ]
+
+    # Derived cutter-line overlays (e.g. creases) at absolute sheet positions.
+    # Conventions match the Duplo derivation: transverse lines are measured
+    # from the lead (top) edge, longitudinal lines from the right edge.
+    drawn_kinds: list[str] = []
+    for overlay in data.get("lines") or []:
+        try:
+            position_in = float(overlay.get("position_in"))
+        except (TypeError, ValueError):
+            continue
+        orientation = overlay.get("orientation")
+        kind = str(overlay.get("kind") or "line")
+        if orientation == "transverse":
+            if not 0.0 <= position_in <= sheet_h:
+                continue
+            y = position_in * scale
+            lines.append(
+                f'<line x1="0" y1="{y:.2f}" x2="{svg_w:.2f}" y2="{y:.2f}" '
+                'stroke="#d97706" stroke-width="1.2" stroke-dasharray="6,3"/>'
+            )
+        elif orientation == "longitudinal":
+            x_in = sheet_w - position_in
+            if not 0.0 <= x_in <= sheet_w:
+                continue
+            x = x_in * scale
+            lines.append(
+                f'<line x1="{x:.2f}" y1="0" x2="{x:.2f}" y2="{svg_h:.2f}" '
+                'stroke="#d97706" stroke-width="1.2" stroke-dasharray="6,3"/>'
+            )
+        else:
+            continue
+        if kind not in drawn_kinds:
+            drawn_kinds.append(kind)
 
     # Draw cells
     for r in range(rows):
@@ -320,6 +370,16 @@ def _build_preview_svg(data: dict) -> str:
     lines.append(
         f'<text x="4" y="{svg_h / 2:.1f}" text-anchor="middle" font-size="9" fill="#6b7280" transform="rotate(-90 4 {svg_h / 2:.1f})">{sheet_h:g}" tall</text>'
     )
+
+    if drawn_kinds:
+        legend = "   ".join(f"– – {kind}" for kind in drawn_kinds)
+        lines.append(
+            f'<rect x="2" y="2" width="{max(64.0, len(legend) * 4.8):.0f}" height="13" '
+            'fill="#fffbeb" fill-opacity="0.9" stroke="#fcd34d" stroke-width="0.5"/>'
+        )
+        lines.append(
+            f'<text x="6" y="11.5" font-size="8" fill="#b45309">{legend}</text>'
+        )
 
     lines.append("</svg>")
     svg = "\n".join(lines)
