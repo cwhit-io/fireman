@@ -26,7 +26,7 @@ def send_job_task(job_id: str, duplex_override: str | None = None) -> dict | Non
     """
     from apps.impose.jobspec import JobSpecError, job_spec_from_job
     from apps.jobs.models import PrintJob
-    from apps.jobs.services import compute_fiery_name
+    from apps.jobs.services import compute_fiery_name, resolve_job_spec_for_job
     from apps.routing.services import get_fiery_transport, send_to_fiery
 
     try:
@@ -36,19 +36,26 @@ def send_job_task(job_id: str, duplex_override: str | None = None) -> dict | Non
             "imposition_template__printer_profile__paper_stock",
             "printer_profile__paper_stock",
             "paper_stock",
+            "product",
+            "cutter_profile",
         ).get(pk=job_id)
     except PrintJob.DoesNotExist:
         return None
 
-    spec = None
-    if job.imposition_template_id:
+    # Resolve through the persisted snapshot when present, else live through
+    # the job's product option or legacy template pairing — never keyed off
+    # template presence alone, so product-option jobs send without a bridge
+    # template.
+    try:
+        spec = job_spec_from_job(job, use_snapshot=True)
+    except JobSpecError:
         try:
-            spec = job_spec_from_job(job, use_snapshot=True)
-        except JobSpecError as exc:
+            spec = resolve_job_spec_for_job(job)
+        except (JobSpecError, ValueError) as exc:
             logger.warning("Could not resolve JobSpec for job %s: %s", job_id, exc)
-            spec = None
-    if spec is None or not spec.print.has_target:
-        logger.warning("No resolvable PrinterProfile JobSpec for job %s", job_id)
+            return None
+    if not (spec.print.has_target or spec.print.source == "paper_stock"):
+        logger.warning("No resolvable print preset JobSpec for job %s", job_id)
         return None
 
     update_fields = []

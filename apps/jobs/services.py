@@ -35,7 +35,9 @@ def printer_profile_override_for_job(job, template):
     return None
 
 
-def resolve_job_spec_for_job(job, *, fiery_properties=None):
+def resolve_job_spec_for_job(
+    job, *, fiery_properties=None, validate_fiery: bool = True, warn: bool = True
+):
     """Resolve a job's JobSpec through its Option A product option when set.
 
     Product-option jobs (``uses_product_option`` with product + cutter
@@ -62,6 +64,8 @@ def resolve_job_spec_for_job(job, *, fiery_properties=None):
             job.paper_stock,
             printer_profile=printer_profile,
             fiery_properties=fiery_properties,
+            validate_fiery=validate_fiery,
+            warn=warn,
         )
 
     from apps.impose.jobspec import resolve_job_spec
@@ -74,6 +78,8 @@ def resolve_job_spec_for_job(job, *, fiery_properties=None):
         paper_stock_override=getattr(job, "paper_stock", None),
         printer_profile_override=printer_profile_override_for_job(job, template),
         fiery_properties=fiery_properties,
+        validate_fiery=validate_fiery,
+        warn=warn,
     )
 
 
@@ -359,19 +365,12 @@ def _persist_job_spec(job, spec) -> None:
 def _profile_imposition_target(profile):
     """Shim exposing a CutterProfile through the template-shaped interface.
 
-    ``apps.impose.services.impose_from_template`` reads all geometry, grid,
-    barcode, and line definitions from ``template.cutter_profile`` via
-    ``resolve_geometry``/``get_template_effective_margins``; this namespace
-    lets Option A product jobs impose straight from their chosen CutterProfile
-    without touching the impose layer.
+    Delegates to the shared Option A helper
+    :func:`apps.impose.services.profile_imposition_target`.
     """
-    from types import SimpleNamespace
+    from apps.impose.services import profile_imposition_target
 
-    return SimpleNamespace(
-        cutter_profile=profile,
-        name=str(getattr(profile, "name", "") or ""),
-        pk=getattr(profile, "pk", None),
-    )
+    return profile_imposition_target(profile)
 
 
 def impose_job_to_storage(job, tmpl=None) -> None:

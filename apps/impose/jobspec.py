@@ -837,7 +837,14 @@ def job_spec_from_job(
     validate_fiery: bool = True,
     warn: bool = True,
 ) -> JobSpec:
-    """Return the persisted snapshot, or resolve one from the job's template."""
+    """Return the persisted snapshot, or resolve one live from the job.
+
+    Live resolution delegates to
+    :func:`apps.jobs.services.resolve_job_spec_for_job`, which covers both the
+    Option A product-option path (product + cutter profile + paper stock) and
+    the legacy ImpositionTemplate pairing, so callers never inspect template
+    presence themselves.
+    """
     if use_snapshot:
         snapshot = getattr(job, "job_spec", None)
         if isinstance(snapshot, dict) and snapshot.get("geometry"):
@@ -846,24 +853,14 @@ def job_spec_from_job(
             except JobSpecError:
                 logger.warning("Ignoring invalid JobSpec snapshot on job %s", job)
 
-    template = _related(job, "imposition_template")
-    if template is None:
-        raise JobSpecError("Job has no imposition template.")
+    from apps.jobs.services import resolve_job_spec_for_job
 
-    # An explicit PrinterProfile on the job overrides the template pairing.
-    override_profile = _related(job, "printer_profile")
-    template_profile_id = getattr(template, "printer_profile_id", None)
-    if (
-        override_profile is not None
-        and getattr(job, "printer_profile_id", None) == template_profile_id
-    ):
-        override_profile = None
-
-    return resolve_job_spec(
-        template,
-        paper_stock_override=_related(job, "paper_stock"),
-        printer_profile_override=override_profile,
-        fiery_properties=fiery_properties,
-        validate_fiery=validate_fiery,
-        warn=warn,
-    )
+    try:
+        return resolve_job_spec_for_job(
+            job,
+            fiery_properties=fiery_properties,
+            validate_fiery=validate_fiery,
+            warn=warn,
+        )
+    except ValueError as exc:
+        raise JobSpecError(str(exc)) from None

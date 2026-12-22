@@ -333,3 +333,100 @@ def test_fresh_migrate_creates_no_products_without_cut_fks():
     """The migration-seeded DB has no profiles with cut_size FKs set."""
     assert not CutterProfile.objects.filter(cut_size__isnull=False).exists()
     assert Product.objects.count() == 0
+
+
+# ── Product.allow_mailmerge backfill (Lane G) ──────────────────────────────
+
+
+def test_allow_mailmerge_backfill_flags_matching_product():
+    from apps.impose.product_backfill import backfill_product_allow_mailmerge
+
+    cut = make_size(252, 144, "3.5 × 2 in")
+    sheet = make_size(936, 1368, "13 × 19 in")
+    profile = make_profile(
+        "MM Profile",
+        cut_size=cut,
+        sheet_size=sheet,
+        cut_width=Decimal("252.000"),
+        cut_height=Decimal("144.000"),
+    )
+    product = Product.objects.create(
+        name="Business Card",
+        final_width=Decimal("252.000"),
+        final_height=Decimal("144.000"),
+    )
+    ImpositionTemplate.objects.create(
+        name="MM Template", cutter_profile=profile, allow_mailmerge=True
+    )
+    result = backfill_product_allow_mailmerge(Product, ImpositionTemplate)
+    assert result["products_flagged"] == 1
+    product.refresh_from_db()
+    assert product.allow_mailmerge is True
+
+
+def test_allow_mailmerge_backfill_tolerance_match():
+    from apps.impose.product_backfill import backfill_product_allow_mailmerge
+
+    cut = make_size(252, 144, "3.5 × 2 in")
+    profile = make_profile(
+        "MM Tol Profile",
+        cut_size=cut,
+        cut_width=Decimal("252.005"),
+        cut_height=Decimal("144.004"),
+    )
+    product = Product.objects.create(
+        name="BC Tol",
+        final_width=Decimal("252.000"),
+        final_height=Decimal("144.000"),
+    )
+    ImpositionTemplate.objects.create(
+        name="MM Tol Template", cutter_profile=profile, allow_mailmerge=True
+    )
+    result = backfill_product_allow_mailmerge(Product, ImpositionTemplate)
+    assert result["products_flagged"] == 1
+    product.refresh_from_db()
+    assert product.allow_mailmerge is True
+
+
+def test_allow_mailmerge_backfill_is_idempotent_and_never_clears():
+    from apps.impose.product_backfill import backfill_product_allow_mailmerge
+
+    cut = make_size(252, 144, "3.5 × 2 in")
+    profile = make_profile(
+        "MM Idem Profile",
+        cut_size=cut,
+        cut_width=Decimal("252.000"),
+        cut_height=Decimal("144.000"),
+    )
+    product = Product.objects.create(
+        name="BC Idem",
+        final_width=Decimal("252.000"),
+        final_height=Decimal("144.000"),
+        allow_mailmerge=True,
+    )
+    ImpositionTemplate.objects.create(
+        name="MM Idem Template", cutter_profile=profile, allow_mailmerge=True
+    )
+    result = backfill_product_allow_mailmerge(Product, ImpositionTemplate)
+    assert result["products_flagged"] == 0
+    assert result["products_already_flagged"] == 1
+    product.refresh_from_db()
+    assert product.allow_mailmerge is True
+
+
+def test_allow_mailmerge_backfill_reports_unmatched_templates():
+    from apps.impose.product_backfill import backfill_product_allow_mailmerge
+
+    cut = make_size(999, 888, "Unmatched Cut")
+    profile = make_profile(
+        "MM Unmatched Profile",
+        cut_size=cut,
+        cut_width=Decimal("999.000"),
+        cut_height=Decimal("888.000"),
+    )
+    ImpositionTemplate.objects.create(
+        name="MM Unmatched Template", cutter_profile=profile, allow_mailmerge=True
+    )
+    result = backfill_product_allow_mailmerge(Product, ImpositionTemplate)
+    assert result["products_flagged"] == 0
+    assert result["templates_without_product_match"] == ["MM Unmatched Template"]

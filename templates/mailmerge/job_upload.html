@@ -36,7 +36,7 @@
                  class="input input-bordered w-full" maxlength="255">
         </div>
 
-        <!-- Product + option (Option A); legacy template select as fallback -->
+        <!-- Product + option (Option A) -->
         {% if products %}
         <div x-data="{ product: '', option: '',
                        filterMmOptions() {
@@ -84,21 +84,6 @@
               <span class="label-text-alt text-base-content/50">The option sets the sheet size, grid, paper stock, and print preset for the gang-up and addresses PDFs.</span>
             </label>
           </div>
-        </div>
-        {% elif impose_templates %}
-        <div class="form-control">
-          <label class="label" for="impose_template_id">
-            <span class="label-text font-medium">Imposition Template <span class="text-base-content/40">(optional)</span></span>
-          </label>
-          <select name="impose_template_id" id="impose_template_id" class="select select-bordered w-full">
-            <option value="">— None (auto-compute gang-up grid) —</option>
-            {% for tmpl in impose_templates %}
-            <option value="{{ tmpl.pk }}">{{ tmpl.name }}{% if tmpl.sheet_size %} ({{ tmpl.sheet_size_label }}, {{ tmpl.columns }}×{{ tmpl.rows }}){% endif %}</option>
-            {% endfor %}
-          </select>
-          <label class="label">
-            <span class="label-text-alt text-base-content/50">Select a template to use its sheet size and grid for the gang-up and addresses PDFs.</span>
-          </label>
         </div>
         {% endif %}
 

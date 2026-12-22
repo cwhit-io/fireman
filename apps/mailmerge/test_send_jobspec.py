@@ -9,7 +9,7 @@ from pypdf import PageObject, PdfWriter
 
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
-from apps.impose.models import ImpositionTemplate
+from apps.impose.models import Product
 from apps.mailmerge.models import MailMergeJob
 from apps.routing.models import PrinterProfile
 
@@ -24,15 +24,27 @@ def _pdf_bytes(width=432, height=288):
     return buf.getvalue()
 
 
-def _mailmerge_template(with_profile=True):
+def _option_setup(with_profile=True):
+    """A mail-merge eligible product option on 13×19 stock."""
     stock = PaperStock.objects.get(key="13x19-60-omnilux")
+    sheet = stock.sheet_size
     cutter = CutterProfile.objects.create(
         name="Mailmerge Send Cutter",
-        sheet_size=stock.sheet_size,
-        cut_size=stock.sheet_size,
+        sheet_size=sheet,
+        cut_size=sheet,
+        sheet_width=sheet.width,
+        sheet_height=sheet.height,
+        cut_width=sheet.width,
+        cut_height=sheet.height,
         bleed=Decimal("0"),
         columns=1,
         rows=1,
+    )
+    product = Product.objects.create(
+        name="Mailmerge Send Product",
+        final_width=sheet.width,
+        final_height=sheet.height,
+        allow_mailmerge=True,
     )
     printer = (
         PrinterProfile.objects.create(
@@ -41,13 +53,7 @@ def _mailmerge_template(with_profile=True):
         if with_profile
         else None
     )
-    template = ImpositionTemplate.objects.create(
-        name="Mailmerge Send Template",
-        cutter_profile=cutter,
-        printer_profile=printer,
-        allow_mailmerge=True,
-    )
-    return template, stock, printer
+    return product, cutter, stock, printer
 
 
 def _staff(client, django_user_model):
@@ -61,10 +67,12 @@ def _staff(client, django_user_model):
     return user
 
 
-def _job(template, file_field="gangup_file"):
+def _job(product, cutter, stock, file_field="gangup_file"):
     job = MailMergeJob.objects.create(
         name="Mailmerge send job",
-        impose_template=template,
+        product=product,
+        cutter_profile=cutter,
+        paper_stock=stock,
         status=MailMergeJob.Status.DONE,
     )
     getattr(job, file_field).save("gangup.pdf", ContentFile(_pdf_bytes()), save=True)
@@ -72,10 +80,10 @@ def _job(template, file_field="gangup_file"):
 
 
 def test_gangup_and_address_sends_resolve_jobspec(client, django_user_model):
-    template, stock, printer = _mailmerge_template()
+    product, cutter, stock, printer = _option_setup()
     _staff(client, django_user_model)
 
-    gangup_job = _job(template, "gangup_file")
+    gangup_job = _job(product, cutter, stock, "gangup_file")
     with mock.patch(
         "apps.routing.services.send_to_fiery", return_value={"fiery_job_id": "X"}
     ) as send:
@@ -93,7 +101,7 @@ def test_gangup_and_address_sends_resolve_jobspec(client, django_user_model):
     assert args[1] is None
     assert kwargs["extra_attributes"] == {"EFCreateMaster": "formC1"}
 
-    addr_job = _job(template, "address_pdf_file")
+    addr_job = _job(product, cutter, stock, "address_pdf_file")
     with mock.patch(
         "apps.routing.services.send_to_fiery", return_value={"fiery_job_id": "Y"}
     ) as send:
@@ -107,15 +115,34 @@ def test_gangup_and_address_sends_resolve_jobspec(client, django_user_model):
     assert kwargs["extra_attributes"] == {"EFUseMaster": "formC1"}
 
 
-def test_mailmerge_send_requires_paired_printer_profile(client, django_user_model):
-    template, _stock, _printer = _mailmerge_template(with_profile=False)
+def test_mailmerge_send_uses_stock_preset_without_mapped_profile(
+    client, django_user_model
+):
+    """Without a mapped PrinterProfile the stock's own preset drives the send."""
+    product, cutter, stock, _printer = _option_setup(with_profile=False)
     _staff(client, django_user_model)
-    job = _job(template, "gangup_file")
+    job = _job(product, cutter, stock, "gangup_file")
+    with mock.patch(
+        "apps.routing.services.send_to_fiery", return_value={"fiery_job_id": "Z"}
+    ) as send:
+        response = client.post(
+            reverse("mailmerge:send_gangup_to_fiery", kwargs={"pk": job.pk})
+        )
+    assert response.status_code == 302
+    send.assert_called_once()
+    _args, kwargs = send.call_args
+    assert kwargs["job_spec"].print.source == "paper_stock"
+
+
+def test_mailmerge_send_requires_product_option(client, django_user_model):
+    _staff(client, django_user_model)
+    job = MailMergeJob.objects.create(name="No option", status=MailMergeJob.Status.DONE)
+    job.gangup_file.save("gangup.pdf", ContentFile(_pdf_bytes()), save=True)
     with mock.patch("apps.routing.services.send_to_fiery") as send:
         response = client.post(
             reverse("mailmerge:send_gangup_to_fiery", kwargs={"pk": job.pk}),
             follow=True,
         )
     assert response.status_code == 200
-    assert "No PrinterProfile is paired" in response.content.decode()
+    assert "Could not resolve job specification" in response.content.decode()
     send.assert_not_called()

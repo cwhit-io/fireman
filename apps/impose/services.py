@@ -1038,6 +1038,25 @@ def impose_business_card_21up(
     )
 
 
+def profile_imposition_target(profile, *, name: str = ""):
+    """Expose a CutterProfile through the template-shaped impose interface.
+
+    ``impose_from_template`` / ``get_template_effective_margins`` read all
+    geometry, grid, barcode, and line definitions from ``target.cutter_profile``
+    (plus ``name``/``pk`` for messages), so a derived product option can drive
+    the exact same imposition code path straight from its CutterProfile. This
+    is the shared Option A option-impose helper used by the jobs and
+    mail-merge lanes.
+    """
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        cutter_profile=profile,
+        name=name or str(getattr(profile, "name", "") or "") or "product option",
+        pk=getattr(profile, "pk", None),
+    )
+
+
 def get_template_effective_margins(template) -> dict:
     """Return the effective margins and cell geometry for *template*.
 

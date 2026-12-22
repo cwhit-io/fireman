@@ -172,6 +172,10 @@ class Product(models.Model):
         help_text="Published products appear on the public Templates page.",
     )
     is_active = models.BooleanField(default=True)
+    allow_mailmerge = models.BooleanField(
+        default=False,
+        help_text="Allow this product's derived options in the mail-merge picker.",
+    )
     notes = models.TextField(blank=True)
     default_cutter_profile = models.ForeignKey(
         "cutter.CutterProfile",

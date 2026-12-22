@@ -60,9 +60,8 @@
                  class="input input-bordered w-full" maxlength="255">
         </div>
 
-        <!-- Product + option (Option A); legacy template select for old jobs -->
-        {% if job.product_id or not job.impose_template_id %}
-          {% if products %}
+        <!-- Product + option (Option A) -->
+        {% if products %}
         <div x-data="{ product: '{{ job.product_id|default:'' }}', option: '{{ current_option }}',
                        filterMmOptions() {
                          const sel = this.$refs.mmOption;
@@ -107,37 +106,6 @@
               {% endfor %}
             </select>
           </div>
-        </div>
-          {% endif %}
-        {% endif %}
-        {% if job.impose_template_id and not job.product_id %}
-          {% if impose_templates %}
-        <div class="form-control">
-          <label class="label" for="impose_template_id">
-            <span class="label-text font-medium">Imposition Template <span class="text-base-content/40">(legacy — optional)</span></span>
-          </label>
-          <select name="impose_template_id" id="impose_template_id" class="select select-bordered w-full">
-            <option value="">— None (auto-compute gang-up grid) —</option>
-            {% for tmpl in impose_templates %}
-            <option value="{{ tmpl.pk }}" {% if job.impose_template_id == tmpl.pk %}selected{% endif %}>{{ tmpl.name }}{% if tmpl.sheet_size %} ({{ tmpl.sheet_size_label }}, {{ tmpl.columns }}×{{ tmpl.rows }}){% endif %}</option>
-            {% endfor %}
-          </select>
-          <label class="label">
-            <span class="label-text-alt text-base-content/50">This job uses the older template list. Pick a product above to move it to the current option list.</span>
-          </label>
-        </div>
-          {% endif %}
-        {% elif not products and impose_templates %}
-        <div class="form-control">
-          <label class="label" for="impose_template_id">
-            <span class="label-text font-medium">Imposition Template <span class="text-base-content/40">(optional)</span></span>
-          </label>
-          <select name="impose_template_id" id="impose_template_id" class="select select-bordered w-full">
-            <option value="">— None (auto-compute gang-up grid) —</option>
-            {% for tmpl in impose_templates %}
-            <option value="{{ tmpl.pk }}" {% if job.impose_template_id == tmpl.pk %}selected{% endif %}>{{ tmpl.name }}{% if tmpl.sheet_size %} ({{ tmpl.sheet_size_label }}, {{ tmpl.columns }}×{{ tmpl.rows }}){% endif %}</option>
-            {% endfor %}
-          </select>
         </div>
         {% endif %}
 

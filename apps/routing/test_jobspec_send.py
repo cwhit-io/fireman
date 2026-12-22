@@ -409,3 +409,70 @@ def test_profile_without_paper_stock_is_supported_with_warning():
     assert spec.print.attributes["EFMediaType"] == "CoatedMatteOffset"
     assert any("No paper stock resolved" in w for w in spec.warnings)
     assert any("needs review" in w for w in spec.warnings)
+
+
+def test_send_job_task_accepts_product_option_job_with_stock_preset(tmp_path, settings):
+    """Lane G: send_job_task resolves product-option jobs without a bridge
+    template and accepts paper_stock-sourced print presets."""
+    from apps.cutter.models import CutterProfile
+    from apps.impose.models import Product
+    from apps.routing.tasks import send_job_task
+
+    settings.FIERY_TRANSPORT = "api"
+    stock = PaperStock.objects.get(key="13x19-60-omnilux")
+    stock.fiery_pcmid = "123"
+    stock.printer_queue = "fiery_hold"
+    stock.hold = True
+    stock.duplex = "duplex_long"
+    stock.save()
+    sheet = stock.sheet_size
+    cutter = CutterProfile.objects.create(
+        name="Option Send Cutter",
+        sheet_size=sheet,
+        cut_size=sheet,
+        sheet_width=sheet.width,
+        sheet_height=sheet.height,
+        cut_width=sheet.width,
+        cut_height=sheet.height,
+        bleed=Decimal("0"),
+        columns=1,
+        rows=1,
+    )
+    product = Product.objects.create(
+        name="Option Send Product",
+        final_width=sheet.width,
+        final_height=sheet.height,
+    )
+    pdf = _sample_pdf(tmp_path, "option.pdf")
+    job = PrintJob.objects.create(
+        name="option.pdf",
+        product=product,
+        cutter_profile=cutter,
+        paper_stock=stock,
+        uses_product_option=True,
+    )
+    job.file.save("option.pdf", ContentFile(pdf.read_bytes()), save=True)
+    job.imposed_file.save(
+        "option_imposed.pdf", ContentFile(pdf.read_bytes()), save=True
+    )
+
+    with mock.patch(
+        "apps.routing.services.send_to_fiery_api",
+        return_value={
+            "transport": "api",
+            "fiery_job_id": "OPT1",
+            "status": "spooling",
+            "queue": "hold",
+            "elapsed_ms": 10.0,
+            "warnings": [],
+        },
+    ) as mock_api:
+        result = send_job_task(str(job.pk))
+    assert result is not None
+    assert result["status"] == PrintJob.Status.SENT
+    sent_spec = mock_api.call_args.kwargs["job_spec"]
+    assert sent_spec.print.source == "paper_stock"
+    assert sent_spec.media.paper_stock_key == stock.key
+    job.refresh_from_db()
+    assert job.status == PrintJob.Status.SENT
+    assert job.job_spec["print"]["source"] == "paper_stock"

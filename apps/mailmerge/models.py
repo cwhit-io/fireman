@@ -168,12 +168,9 @@ class MailMergeJob(models.Model):
 
     @property
     def option_cutter_profile(self):
-        """Cutter profile driving gang-up geometry: the option's, else the template's."""
+        """Cutter profile driving gang-up geometry (the selected option's)."""
         if self.cutter_profile_id:
             return self.cutter_profile
-        tmpl = self.impose_template if self.impose_template_id else None
-        if tmpl is not None and tmpl.cutter_profile_id:
-            return tmpl.cutter_profile
         return None
 
     @property
@@ -186,8 +183,7 @@ class MailMergeJob(models.Model):
             if self.paper_stock_id and self.paper_stock is not None:
                 parts.append(self.paper_stock.name)
             return " — ".join(parts)
-        tmpl = self.impose_template if self.impose_template_id else None
-        return tmpl.name if tmpl is not None else ""
+        return ""
 
     @property
     def printer_display_name(self) -> str:
@@ -197,11 +193,6 @@ class MailMergeJob(models.Model):
 
             profile = mapped_printer_profile(self.paper_stock)
             return profile.name if profile is not None else ""
-        tmpl = self.impose_template if self.impose_template_id else None
-        if tmpl is None:
-            return ""
-        if tmpl.printer_profile_id and tmpl.printer_profile is not None:
-            return tmpl.printer_profile.name
         return ""
 
     @property
