@@ -3,9 +3,19 @@
 
 {% block object-tools-items %}
   <a href="{% url 'admin:cutter_cutterprofile_import_jm646' %}"
-     class="btn btn-sm btn-secondary">
-    Import .Jm646
+     class="btn btn-sm btn-primary">
+    Upload .Jm646/.Am646
     <i class="fa fa-upload px-1"></i>
   </a>
+  {{ block.super }}
+{% endblock %}
+
+{% block content %}
+  <div class="tpl-callout">
+    Cutter profiles are created and updated by uploading Duplo PC Controller
+    <code>.Jm646</code>/<code>.Am646</code> job files — geometry is never
+    edited by hand. Use <strong>Upload .Jm646/.Am646</strong> to add a profile
+    or re-import into an existing one.
+  </div>
   {{ block.super }}
 {% endblock %}

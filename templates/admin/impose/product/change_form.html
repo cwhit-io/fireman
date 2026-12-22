@@ -3,7 +3,7 @@
 
 {% block object-tools-items %}
   {% if original %}
-    <a href="{% url 'admin:routing_printerprofile_duplicate' original.pk %}"
+    <a href="{% url 'admin:impose_product_duplicate' original.pk %}"
        class="btn btn-sm btn-info rounded-md">
       Duplicate
       <i class="fa fa-copy px-1"></i>
@@ -35,6 +35,13 @@
             </ul>
           {% endif %}
         </div>
+      </div>
+    {% endif %}
+
+    {% if duplicate_source %}
+      <div class="tpl-callout">
+        Starting from a copy of <strong>{{ duplicate_source.name }}</strong>.
+        Give the copy its own final size (the size pair is unique), then save.
       </div>
     {% endif %}
 
@@ -72,19 +79,18 @@
       <aside class="tpl-admin-aside">
         <section class="tpl-card">
           <header class="tpl-card-head">
-            <h2>Printer profile</h2>
+            <h2>How products work</h2>
           </header>
           <p class="tpl-card-desc">
-            A PrinterProfile says <strong>how to print</strong> on its linked
-            paper stock: copies, duplex, color mode, finishing, Fiery options,
-            and Hold/queue behaviour. Paper identity (pcmid and catalog media
-            attributes) stays on the <strong>PaperStock</strong>; geometry,
-            barcode placement, and Duplo lines stay on the
-            <strong>CutterProfile</strong>.
+            A <strong>Product</strong> is one final cut size. Its sellable
+            options are derived automatically: every active
+            <strong>CutterProfile</strong> whose cut size equals this final
+            size, paired with every active <strong>PaperStock</strong> whose
+            sheet size equals that profile's sheet size.
           </p>
           <p class="tpl-card-desc">
-            No geometry or tray numbers live here. PaperStock carries the
-            press media identity; PrinterProfile carries only how to print it.
+            To add an option, upload a matching cutter profile or activate a
+            matching paper stock — no pairing records to maintain.
           </p>
         </section>
         <div class="tpl-submit-wrap">

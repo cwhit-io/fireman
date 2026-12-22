@@ -1,7 +1,7 @@
 """Ember's admin home: the same shop, with the records behind the pages."""
 
 from django.db.models import Count
-from django.http import Http404
+from django.http import Http404, HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.urls import reverse
 from django_daisy.admin import DaisyAdminSite
@@ -22,34 +22,28 @@ _SHORTCUTS = (
         "Files in the shop",
     ),
     (
-        "impose.view_impositiontemplate",
-        "admin:impose_impositiontemplate_changelist",
-        "Templates",
-        "Pairings: cutter geometry + printer settings",
-    ),
-    (
-        "cutter.view_cutterprofile",
-        "admin:cutter_cutterprofile_changelist",
-        "Cutter profiles",
-        "Sheet/cut geometry, barcode, Duplo layout",
-    ),
-    (
-        "routing.view_printerprofile",
-        "admin:routing_printerprofile_changelist",
-        "Printer profiles",
-        "Print settings and Fiery options",
+        "impose.view_product",
+        "admin:impose_product_changelist",
+        "Products",
+        "Final cut sizes and their derived options",
     ),
     (
         "estimates.view_paperstock",
         "admin:estimates_paperstock_changelist",
         "Paper stocks",
-        "Paper identity, local pricing, Fiery pcmid",
+        "Paper, pricing, Fiery identity, print preset",
     ),
     (
-        "impose.view_size",
-        "admin:impose_size_changelist",
-        "Sizes",
-        "Sheet/cut dimensions and presentation metadata",
+        "impose.view_productcategory",
+        "admin:impose_productcategory_changelist",
+        "Categories",
+        "Product groupings",
+    ),
+    (
+        "cutter.view_cutterprofile",
+        "admin:cutter_cutterprofile_changelist",
+        "Cutter profiles",
+        "Uploaded Duplo geometry (technical)",
     ),
     (
         "brand_assets.view_brandcolor",
@@ -60,10 +54,210 @@ _SHORTCUTS = (
     ("core.view_user", "admin:core_user_changelist", "People", "Who can sign in"),
 )
 
+# Option A admin structure: the Daily section holds the screens staff use to
+# run the shop; everything else lives under Technical.
+_DAILY_MODELS = {
+    ("impose", "Product"),
+    ("impose", "ProductCategory"),
+    ("estimates", "PaperStock"),
+}
+
+# Display order inside the Daily section.
+_DAILY_ORDER = [
+    ("impose", "Product"),
+    ("estimates", "PaperStock"),
+    ("impose", "ProductCategory"),
+]
+
+# Display relabels that must not touch model Meta (no migrations).
+_MODEL_LABELS = {
+    ("impose", "ProductCategory"): "Categories",
+}
+_APP_LABELS = {
+    "impose": "Products",
+}
+
+# Retired admin screens (models remain for the retirement lane). Bookmarked
+# URLs and older {% url %} references keep resolving here and redirect to the
+# Option A screens.
+_RETIRED_REDIRECTS = (
+    # (pattern, url name, changelist target, add target)
+    (
+        r"^impose/impositiontemplate/$",
+        "impose_impositiontemplate_changelist",
+        "admin:impose_product_changelist",
+        None,
+    ),
+    (
+        r"^impose/impositiontemplate/add/$",
+        "impose_impositiontemplate_add",
+        "admin:impose_product_changelist",
+        "admin:impose_product_add",
+    ),
+    (
+        r"^impose/impositiontemplate/(?P<object_id>.+)/change/$",
+        "impose_impositiontemplate_change",
+        "admin:impose_product_changelist",
+        None,
+    ),
+    (
+        r"^impose/impositiontemplate(?:/.*)?$",
+        None,
+        "admin:impose_product_changelist",
+        "admin:impose_product_add",
+    ),
+    (
+        r"^impose/size/$",
+        "impose_size_changelist",
+        "admin:impose_product_changelist",
+        None,
+    ),
+    (
+        r"^impose/size/add/$",
+        "impose_size_add",
+        "admin:impose_product_changelist",
+        "admin:impose_product_add",
+    ),
+    (
+        r"^impose/size/(?P<object_id>.+)/change/$",
+        "impose_size_change",
+        "admin:impose_product_changelist",
+        None,
+    ),
+    (
+        r"^impose/size(?:/.*)?$",
+        None,
+        "admin:impose_product_changelist",
+        "admin:impose_product_add",
+    ),
+    (
+        r"^routing/printerprofile/$",
+        "routing_printerprofile_changelist",
+        "admin:estimates_paperstock_changelist",
+        None,
+    ),
+    (
+        r"^routing/printerprofile/add/$",
+        "routing_printerprofile_add",
+        "admin:estimates_paperstock_changelist",
+        "admin:estimates_paperstock_add",
+    ),
+    (
+        r"^routing/printerprofile/(?P<object_id>.+)/change/$",
+        "routing_printerprofile_change",
+        "admin:estimates_paperstock_changelist",
+        None,
+    ),
+    (
+        r"^routing/printerprofile(?:/.*)?$",
+        None,
+        "admin:estimates_paperstock_changelist",
+        "admin:estimates_paperstock_add",
+    ),
+    # The routing app has no registered models left; send its root too.
+    (r"^routing/$", None, "admin:estimates_paperstock_changelist", None),
+)
+
 
 class EmberAdminSite(DaisyAdminSite):
     # Daisy reads SITE_HEADER into index_title. The desk has its own heading.
     index_title = "Admin"
+
+    def get_urls(self):
+        from django.urls import re_path
+
+        patterns = []
+        for pattern, name, target, add_target in _RETIRED_REDIRECTS:
+            patterns.append(
+                re_path(
+                    pattern,
+                    self.admin_view(self._retired_redirect(target, add_target)),
+                    name=name,
+                )
+            )
+        return patterns + super().get_urls()
+
+    @staticmethod
+    def _retired_redirect(target, add_target=None):
+        """Send a retired admin URL to its Option A replacement screen."""
+
+        def view(request, *args, **kwargs):
+            if add_target and request.path.rstrip("/").endswith("/add"):
+                url = reverse(add_target)
+            else:
+                url = reverse(target)
+            query = request.META.get("QUERY_STRING")
+            if query:
+                url = f"{url}?{query}"
+            return HttpResponseRedirect(url)
+
+        return view
+
+    # ── Sidebar grouping: Daily vs Technical ────────────────────────────────
+
+    def get_app_list(self, request, app_label=None):
+        app_list = super().get_app_list(request, app_label)
+        if app_label is not None:
+            # App index pages keep the real app, with relabelled models.
+            return [self._relabel_app(app, relabel_models=True) for app in app_list]
+        daily_models = []
+        technical_apps = []
+        for app in app_list:
+            models = []
+            for model in app["models"]:
+                key = (app["app_label"], model["object_name"])
+                model = self._relabel_model(key, model)
+                if key in _DAILY_MODELS:
+                    daily_models.append({**model, "app_label": app["app_label"]})
+                else:
+                    models.append(model)
+            if models:
+                technical_apps.append({**app, "models": models})
+        grouped = []
+        if daily_models:
+            grouped.append(
+                {
+                    "name": "Daily",
+                    "app_label": "daily",
+                    "app_url": "",
+                    "divider_title": "Daily",
+                    "icon": "",
+                    "models": daily_models,
+                }
+            )
+        for index, app in enumerate(technical_apps):
+            app = self._relabel_app(app, relabel_models=False)
+            # One "Technical" section header; drop the old per-app dividers.
+            app["divider_title"] = "Technical" if index == 0 else None
+            grouped.append(app)
+        order = {key: position for position, key in enumerate(_DAILY_ORDER)}
+        daily_models.sort(
+            key=lambda model: order.get(
+                (model.get("app_label"), model["object_name"]), len(order)
+            )
+        )
+        return grouped
+
+    @staticmethod
+    def _relabel_model(key, model):
+        label = _MODEL_LABELS.get(key)
+        if label:
+            model = {**model, "name": label}
+        return model
+
+    def _relabel_app(self, app, *, relabel_models):
+        label = _APP_LABELS.get(app["app_label"])
+        if label:
+            app = {**app, "name": label}
+        if relabel_models:
+            app = {
+                **app,
+                "models": [
+                    self._relabel_model((app["app_label"], m["object_name"]), m)
+                    for m in app["models"]
+                ],
+            }
+        return app
 
     def index(self, request, extra_context=None):
         extra = dict(extra_context or {})

@@ -1,13 +1,26 @@
+"""Cutter profile admin: upload-only Duplo geometry.
+
+CutterProfiles are created and re-populated by uploading Duplo PC Controller
+``.Jm646`` / ``.Am646`` job files — geometry is never edited by hand here.
+The change form keeps name/active/notes editable and shows the geometry,
+crease/fold profile, derived Duplo layout, and preview read-only.
+"""
+
 from django.contrib import admin, messages
-from django.core.exceptions import PermissionDenied, ValidationError
-from django.db.models import Count
+from django.core.exceptions import PermissionDenied
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import path, reverse
 from django.utils.html import format_html_join
 
 from apps.impose.forms import points_to_inches_text
-from apps.impose.models import ImpositionTemplate, Size
+from apps.impose.models import Product
+from apps.impose.options import (
+    crease_label,
+    cutter_cut_dims,
+    cutter_sheet_dims,
+    dims_label,
+)
 
 from .duplo import (
     DuploFormatError,
@@ -18,55 +31,52 @@ from .duplo import (
     write_duplo_file,
 )
 from .duplo_geometry import DuploGeometryError
-from .forms import GEOMETRY_FIELDS, INCH_FIELDS, CutterProfileAdminForm
 from .models import CutterProfile
-from .preview import build_cutter_preview_payload, preview_payload_from_cutter_form
+from .preview import build_cutter_preview_payload
 
 
-def _unique_profile_name(base, *, suffix=" (copy)"):
-    base = (base or "Cutter profile").strip() or "Cutter profile"
-    candidate = f"{base[: 100 - len(suffix)]}{suffix}"
-    if not CutterProfile.objects.filter(name=candidate).exists():
-        return candidate
-    counter = 2
-    while True:
-        suffix = f" (copy {counter})"
-        candidate = f"{base[: 100 - len(suffix)]}{suffix}"
-        if not CutterProfile.objects.filter(name=candidate).exists():
-            return candidate
-        counter += 1
+def _dimension_column_values(profile):
+    """Dimension column values mirroring the Size FKs.
+
+    The FKs stay authoritative until the runtime cutover lane; the columns
+    are what option pairing reads first, so they must never go stale.
+    """
+    values = {
+        "cut_width": None,
+        "cut_height": None,
+        "sheet_width": None,
+        "sheet_height": None,
+    }
+    if profile.cut_size_id:
+        values["cut_width"] = profile.cut_size.width
+        values["cut_height"] = profile.cut_size.height
+    if profile.sheet_size_id:
+        values["sheet_width"] = profile.sheet_size.width
+        values["sheet_height"] = profile.sheet_size.height
+    return values
 
 
-def _available_profile_name(base):
-    """Use *base* when free, otherwise append a unique copy suffix."""
-    base = (base or "Cutter profile").strip() or "Cutter profile"
-    if not CutterProfile.objects.filter(name=base).exists():
-        return base
-    return _unique_profile_name(base)
+def _sync_dimension_columns(profile):
+    """Write the mirrored dimension columns to an already-saved profile."""
+    values = _dimension_column_values(profile)
+    changed = [
+        name for name, value in values.items() if getattr(profile, name) != value
+    ]
+    if not changed:
+        return False
+    for name in changed:
+        setattr(profile, name, values[name])
+    profile.save(update_fields=changed + ["updated_at"])
+    return True
 
 
-@admin.action(description="Duplicate selected cutter profile")
-def duplicate_profile_selected(modeladmin, request, queryset):
-    if queryset.count() != 1:
-        modeladmin.message_user(
-            request,
-            "Select exactly one cutter profile to duplicate.",
-            level=messages.WARNING,
-        )
-        return None
-    source = queryset.first()
-    add_url = reverse("admin:cutter_cutterprofile_add")
-    return HttpResponseRedirect(f"{add_url}?duplicate={source.pk}")
-
-
-@admin.action(description="Import a .Jm646 job file")
-def import_jm646_action(modeladmin, request, queryset):
+@admin.action(description="Import a .Jm646/.Am646 job file")
+def import_duplo_action(modeladmin, request, queryset):
     return HttpResponseRedirect(reverse("admin:cutter_cutterprofile_import_jm646"))
 
 
 @admin.register(CutterProfile)
 class CutterProfileAdmin(admin.ModelAdmin):
-    form = CutterProfileAdminForm
     change_form_template = "admin/cutter/cutterprofile/change_form.html"
     change_list_template = "admin/cutter/cutterprofile/change_list.html"
     list_display = [
@@ -75,86 +85,83 @@ class CutterProfileAdmin(admin.ModelAdmin):
         "sheet_column",
         "cut_column",
         "grid_column",
-        "barcode_column",
+        "crease_column",
         "active",
-        "template_count",
     ]
     list_filter = ["active", "sheet_size"]
     search_fields = ["name", "duplo_code", "notes"]
     list_select_related = ["sheet_size", "cut_size"]
     ordering = ["name"]
-    actions = [duplicate_profile_selected, import_jm646_action]
-    readonly_fields = ["paired_templates", "created_at", "updated_at"]
+    actions = [import_duplo_action]
+    readonly_fields = [
+        "duplo_code",
+        "sheet_display",
+        "cut_display",
+        "grid_display",
+        "measures_display",
+        "barcode_display",
+        "crease_display",
+        "duplo_settings",
+        "products_display",
+        "created_at",
+        "updated_at",
+    ]
     fieldsets = [
         (
             "Profile",
             {
-                "fields": [
-                    "name",
-                    "duplo_code",
-                    "active",
-                    "pair_template",
-                    "paired_templates",
-                    "notes",
-                ]
-            },
-        ),
-        (
-            "Geometry",
-            {
-                "fields": [
-                    ("sheet_size", "cut_size"),
-                    "bleed",
-                    ("margin_top", "margin_bottom"),
-                    ("margin_right", "margin_left"),
-                    ("gutter_horizontal", "gutter_vertical"),
-                    ("columns", "rows"),
-                ],
+                "fields": ["name", "duplo_code", "active", "notes"],
                 "description": (
-                    "Paper-agnostic cutter geometry, entered in inches and stored "
-                    "in points. A paired PaperStock must share this sheet size."
+                    "Only the name, active flag, and notes are edited here. "
+                    "Geometry comes from uploaded Duplo .Jm646/.Am646 job "
+                    "files — use Import to create or re-populate a profile."
                 ),
             },
         ),
         (
-            "Barcode placement",
+            "Geometry (read-only)",
             {
                 "fields": [
-                    "print_barcode",
-                    ("barcode_x", "barcode_y"),
-                    ("barcode_width", "barcode_height"),
+                    ("sheet_display", "cut_display"),
+                    "grid_display",
+                    "measures_display",
+                    "barcode_display",
                 ],
                 "description": (
-                    "Barcode X/Y are measured from the bottom-left of the sheet."
+                    "Uploaded Duplo geometry, shown in inches. To change it, "
+                    "import a new .Jm646/.Am646 job file into this profile."
                 ),
             },
         ),
         (
-            "Crease / slit / perforation lines",
+            "Crease / fold profile (read-only)",
             {
-                "fields": [
-                    "crease_lines",
-                    "slit_lines",
-                    "perforation_lines",
-                ],
-                "classes": ["collapse"],
+                "fields": ["crease_display"],
                 "description": (
-                    "Optional structured JSON line lists read and written by "
-                    "Duplo .Jm646 export/import. Leave as [] when not used."
+                    "Derived from the uploaded crease lines and Duplo fold "
+                    "settings; this label appears on the product's derived "
+                    "options."
                 ),
             },
         ),
         (
-            "Duplo DC-646 job settings",
+            "Duplo DC-646 job settings (read-only)",
             {
                 "fields": ["duplo_settings"],
                 "classes": ["collapse"],
                 "description": (
-                    "Validated JSON snapshot of PC Controller job settings: "
-                    "marks, slot modules/tools/pattern X/Y units, machine flags, "
-                    "exact 0.1 mm Slitter/Cut/Crease arrays and opaque bytes. "
-                    "Imported .Jm646/.Am646 jobs fill this automatically; leave "
-                    "as {} to derive defaults from the geometry fields."
+                    "Validated JSON snapshot of the uploaded PC Controller job "
+                    "settings. Re-import a job file to change it."
+                ),
+            },
+        ),
+        (
+            "Used by products",
+            {
+                "fields": ["products_display"],
+                "description": (
+                    "Products whose final size equals this profile's cut size; "
+                    "this profile is one of their derived options."
                 ),
             },
         ),
@@ -164,56 +171,112 @@ class CutterProfileAdmin(admin.ModelAdmin):
         ),
     ]
 
-    def get_queryset(self, request):
-        return (
-            super()
-            .get_queryset(request)
-            .annotate(_template_count=Count("imposition_templates"))
-        )
-
     @admin.display(description="Sheet")
     def sheet_column(self, obj):
-        return obj.sheet_size.label if obj.sheet_size_id else "—"
+        dims = cutter_sheet_dims(obj)
+        return dims_label(*dims) if dims else "—"
 
     @admin.display(description="Cut")
     def cut_column(self, obj):
-        return obj.cut_size.label if obj.cut_size_id else "—"
+        dims = cutter_cut_dims(obj)
+        return dims_label(*dims) if dims else "—"
 
     @admin.display(description="Grid")
     def grid_column(self, obj):
         return f"{obj.columns} × {obj.rows}"
 
+    @admin.display(description="Crease / fold")
+    def crease_column(self, obj):
+        return crease_label(obj)
+
+    @admin.display(description="Sheet")
+    def sheet_display(self, obj):
+        return self.sheet_column(obj)
+
+    @admin.display(description="Cut")
+    def cut_display(self, obj):
+        return self.cut_column(obj)
+
+    @admin.display(description="Grid")
+    def grid_display(self, obj):
+        return f"{obj.columns} × {obj.rows} ({obj.columns * obj.rows} cells)"
+
+    @admin.display(description="Bleed, margins & gutters")
+    def measures_display(self, obj):
+        def inches(value):
+            return points_to_inches_text(value) or "0"
+
+        return (
+            f"bleed {inches(obj.bleed)} in · margins "
+            f"T {inches(obj.margin_top)} / R {inches(obj.margin_right)} / "
+            f"B {inches(obj.margin_bottom)} / L {inches(obj.margin_left)} in · "
+            f"gutters H {inches(obj.gutter_horizontal)} / "
+            f"V {inches(obj.gutter_vertical)} in"
+        )
+
     @admin.display(description="Barcode")
-    def barcode_column(self, obj):
-        bits = []
+    def barcode_display(self, obj):
+        if not obj.print_barcode:
+            return "Overlay off"
+        bits = ["overlay on"]
         if obj.barcode_x is not None and obj.barcode_y is not None:
             bits.append(
-                f"@{points_to_inches_text(obj.barcode_x)}in,"
+                f"@{points_to_inches_text(obj.barcode_x)}in, "
                 f"{points_to_inches_text(obj.barcode_y)}in"
             )
-        if not obj.print_barcode:
-            bits.append("overlay off")
-        return " ".join(bits) or "—"
+        bits.append(
+            f"{points_to_inches_text(obj.barcode_width) or '0'} × "
+            f"{points_to_inches_text(obj.barcode_height) or '0'} in"
+        )
+        return " ".join(bits)
 
-    @admin.display(description="Templates")
-    def template_count(self, obj):
-        return getattr(obj, "_template_count", 0)
+    @admin.display(description="Crease / fold profile")
+    def crease_display(self, obj):
+        parts = [crease_label(obj)]
+        for name, lines in (
+            ("crease", obj.crease_lines),
+            ("slit", obj.slit_lines),
+            ("perforation", obj.perforation_lines),
+        ):
+            count = len(lines or [])
+            if count:
+                parts.append(f"{count} {name} line" + ("s" if count != 1 else ""))
+        return "; ".join(parts)
 
-    @admin.display(description="Paired templates")
-    def paired_templates(self, obj):
+    @admin.display(description="Products using this profile")
+    def products_display(self, obj):
         if not obj.pk:
             return "—"
-        templates = obj.imposition_templates.order_by("name")
-        if not templates:
-            return "Not paired yet"
+        dims = cutter_cut_dims(obj)
+        if dims is None:
+            return "—"
+        products = Product.objects.filter(
+            final_width=dims[0], final_height=dims[1]
+        ).order_by("name")
+        if not products:
+            return "No products match this cut size."
         return format_html_join(
             ", ",
             '<a href="{}">{}</a>',
             (
-                (reverse("admin:impose_impositiontemplate_change", args=[t.pk]), t.name)
-                for t in templates
+                (reverse("admin:impose_product_change", args=[p.pk]), p.name)
+                for p in products
             ),
         )
+
+    # ── Upload-only workflow ────────────────────────────────────────────────
+
+    def add_view(self, request, form_url="", extra_context=None):
+        # Profiles are created by uploading a Duplo job file, never by hand.
+        if not self.has_add_permission(request):
+            raise PermissionDenied
+        self.message_user(
+            request,
+            "Cutter profiles are created from uploaded Duplo .Jm646/.Am646 "
+            "job files. Upload a job file below to create a profile.",
+            level=messages.INFO,
+        )
+        return HttpResponseRedirect(reverse("admin:cutter_cutterprofile_import_jm646"))
 
     def get_urls(self):
         custom = [
@@ -237,11 +300,6 @@ class CutterProfileAdmin(admin.ModelAdmin):
                 self.admin_site.admin_view(self.import_jm646_view),
                 name="cutter_cutterprofile_import_jm646_profile",
             ),
-            path(
-                "<int:pk>/duplicate/",
-                self.admin_site.admin_view(self.duplicate_view),
-                name="cutter_cutterprofile_duplicate",
-            ),
         ]
         return custom + super().get_urls()
 
@@ -262,13 +320,6 @@ class CutterProfileAdmin(admin.ModelAdmin):
         return JsonResponse(
             build_cutter_preview_payload(values, geometry_changed=geometry_changed)
         )
-
-    def duplicate_view(self, request, pk):
-        if not self.has_add_permission(request):
-            raise PermissionDenied
-        source = get_object_or_404(CutterProfile, pk=pk)
-        add_url = reverse("admin:cutter_cutterprofile_add")
-        return HttpResponseRedirect(f"{add_url}?duplicate={source.pk}")
 
     def export_jm646_view(self, request, pk):
         """Download a generated .Jm646 file (read-only, never sent to hardware)."""
@@ -302,7 +353,7 @@ class CutterProfileAdmin(admin.ModelAdmin):
         return response
 
     def import_jm646_view(self, request, pk=None):
-        """Parse an existing .Jm646 and create/populate a CutterProfile.
+        """Parse an uploaded .Jm646/.Am646 and create/populate a CutterProfile.
 
         Read-only parsing: no PC Controller or DC-646 network/serial action.
         """
@@ -320,9 +371,9 @@ class CutterProfileAdmin(admin.ModelAdmin):
             **self.admin_site.each_context(request),
             "opts": self.model._meta,
             "title": (
-                f"Import .Jm646 into {target.name}"
+                f"Import .Jm646/.Am646 into {target.name}"
                 if target is not None
-                else "Import .Jm646"
+                else "Upload Duplo job file (.Jm646/.Am646)"
             ),
             "target_profile": target,
             "errors": [],
@@ -333,7 +384,7 @@ class CutterProfileAdmin(admin.ModelAdmin):
         if request.method == "POST":
             upload = request.FILES.get("jm646_file")
             if upload is None:
-                context["errors"] = ["Choose a .Jm646 file to import."]
+                context["errors"] = ["Choose a .Jm646 or .Am646 file to import."]
                 return render(
                     request,
                     "admin/cutter/cutterprofile/import_jm646.html",
@@ -341,7 +392,9 @@ class CutterProfileAdmin(admin.ModelAdmin):
                     status=400,
                 )
             if upload.size > 1_000_000:
-                context["errors"] = ["File is too large for a .Jm646 single-job file."]
+                context["errors"] = [
+                    "File is too large for a .Jm646/.Am646 single-job file."
+                ]
                 return render(
                     request,
                     "admin/cutter/cutterprofile/import_jm646.html",
@@ -361,6 +414,7 @@ class CutterProfileAdmin(admin.ModelAdmin):
                     context,
                     status=400,
                 )
+            _sync_dimension_columns(profile)
             context["parsed"] = job.to_dict()
             context["warnings"] = fields.get("warnings", [])
             action = "Updated" if target is not None else "Created"
@@ -383,133 +437,48 @@ class CutterProfileAdmin(admin.ModelAdmin):
             context,
         )
 
-    def _initial_from_profile(self, source):
-        data = {
-            "name": _unique_profile_name(source.name),
-            "duplo_code": source.duplo_code,
-            "active": source.active,
-            "notes": source.notes,
-            "sheet_size": source.sheet_size_id,
-            "cut_size": source.cut_size_id,
-            "columns": source.columns,
-            "rows": source.rows,
-            "print_barcode": source.print_barcode,
-            "crease_lines": source.crease_lines,
-            "slit_lines": source.slit_lines,
-            "perforation_lines": source.perforation_lines,
-            "duplo_settings": source.duplo_settings,
-        }
-        for name in INCH_FIELDS:
-            data[name] = points_to_inches_text(getattr(source, name)) or ""
-        return data
+    # ── Read-only change form with server-rendered preview ──────────────────
 
-    def _initial_from_template(self, template):
-        profile = template.cutter_profile if template.cutter_profile_id else None
-        if profile is not None:
-            data = self._initial_from_profile(profile)
-            data["name"] = _available_profile_name(template.name)
-            data["notes"] = template.notes or profile.notes
-            data["pair_template"] = template.pk
-            return data
+    def _preview_values_from_profile(self, profile):
+        """Form-style values dict so the preview builders read the instance."""
         return {
-            "name": _available_profile_name(template.name),
-            "duplo_code": "",
-            "active": True,
-            "notes": template.notes,
-            "sheet_size": None,
-            "cut_size": None,
-            "columns": 1,
-            "rows": 1,
-            "print_barcode": True,
-            "barcode_x": "",
-            "barcode_y": "",
-            "barcode_width": "1.25",
-            "barcode_height": "0.35",
-            "bleed": "0",
-            "margin_top": "0",
-            "margin_right": "0",
-            "margin_bottom": "0",
-            "margin_left": "0",
-            "gutter_horizontal": "0",
-            "gutter_vertical": "0",
-            "crease_lines": [],
-            "slit_lines": [],
-            "perforation_lines": [],
-            "duplo_settings": {},
-            "pair_template": template.pk,
+            "name": profile.name,
+            "duplo_code": profile.duplo_code or "",
+            "sheet_size": profile.sheet_size_id,
+            "cut_size": profile.cut_size_id,
+            "bleed": points_to_inches_text(profile.bleed),
+            "margin_top": points_to_inches_text(profile.margin_top),
+            "margin_right": points_to_inches_text(profile.margin_right),
+            "margin_bottom": points_to_inches_text(profile.margin_bottom),
+            "margin_left": points_to_inches_text(profile.margin_left),
+            "gutter_horizontal": points_to_inches_text(profile.gutter_horizontal),
+            "gutter_vertical": points_to_inches_text(profile.gutter_vertical),
+            "columns": profile.columns,
+            "rows": profile.rows,
+            "print_barcode": "1" if profile.print_barcode else "0",
+            "barcode_x": points_to_inches_text(profile.barcode_x),
+            "barcode_y": points_to_inches_text(profile.barcode_y),
+            "barcode_width": points_to_inches_text(profile.barcode_width),
+            "barcode_height": points_to_inches_text(profile.barcode_height),
+            "crease_lines": profile.crease_lines,
+            "slit_lines": profile.slit_lines,
+            "perforation_lines": profile.perforation_lines,
+            "duplo_settings": profile.duplo_settings,
         }
-
-    def get_changeform_initial_data(self, request):
-        template_id = request.GET.get("template")
-        template = None
-        if template_id:
-            template = (
-                ImpositionTemplate.objects.select_related(
-                    "cutter_profile__sheet_size",
-                    "cutter_profile__cut_size",
-                )
-                .filter(pk=template_id)
-                .first()
-            )
-        duplicate = request.GET.get("duplicate")
-        if duplicate:
-            source = CutterProfile.objects.filter(pk=duplicate).first()
-            if source is not None:
-                data = self._initial_from_profile(source)
-                if template is not None:
-                    data["pair_template"] = template.pk
-                return data
-        if template is not None:
-            return self._initial_from_template(template)
-        initial = super().get_changeform_initial_data(request)
-        initial.setdefault("active", True)
-        initial.setdefault("print_barcode", True)
-        initial.setdefault("columns", 1)
-        initial.setdefault("rows", 1)
-        initial.setdefault("bleed", "0")
-        initial.setdefault("margin_top", "0")
-        initial.setdefault("margin_right", "0")
-        initial.setdefault("margin_bottom", "0")
-        initial.setdefault("margin_left", "0")
-        initial.setdefault("gutter_horizontal", "0")
-        initial.setdefault("gutter_vertical", "0")
-        initial.setdefault("barcode_width", "1.25")
-        initial.setdefault("barcode_height", "0.35")
-        if "sheet_size" not in initial:
-            sheet = Size.objects.filter(width=936, height=1368).first()
-            if sheet is not None:
-                initial["sheet_size"] = sheet.pk
-        return initial
 
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
         extra_context = extra_context or {}
         extra_context["layout_preview_url"] = reverse(
             "admin:cutter_cutterprofile_layout_preview"
         )
-        if object_id is None:
-            duplicate = request.GET.get("duplicate")
-            if duplicate:
-                source = CutterProfile.objects.filter(pk=duplicate).first()
-                if source is not None:
-                    extra_context["duplicate_source"] = source
-            template_id = request.GET.get("template")
-            if template_id:
-                template = ImpositionTemplate.objects.filter(pk=template_id).first()
-                if template is not None:
-                    extra_context["pair_template_source"] = template
-            if not duplicate and not template_id:
-                extra_context["start_from_templates"] = list(
-                    ImpositionTemplate.objects.only("id", "name").order_by("name")
-                )
-                extra_context["start_from_profiles"] = list(
-                    CutterProfile.objects.only("id", "name").order_by("name")
-                )
         response = super().changeform_view(request, object_id, form_url, extra_context)
         context = getattr(response, "context_data", None)
         if context is not None:
-            adminform = context.get("adminform")
-            if adminform is not None:
-                payload = preview_payload_from_cutter_form(adminform.form)
+            original = context.get("original")
+            if original is not None:
+                payload = build_cutter_preview_payload(
+                    self._preview_values_from_profile(original)
+                )
                 context["preview_payload"] = payload
                 context["preview_svg"] = payload["svg"]
                 context["preview_metrics"] = payload["metrics"]
@@ -518,35 +487,6 @@ class CutterProfileAdmin(admin.ModelAdmin):
         return response
 
     def save_model(self, request, obj, form, change):
-        if (
-            any(field in form.changed_data for field in GEOMETRY_FIELDS)
-            and isinstance(obj.duplo_settings, dict)
-            and obj.duplo_settings
-        ):
-            # Let the codec re-derive exact line arrays from the edited
-            # geometry while keeping marks/module/machine settings.
-            obj.duplo_settings = {
-                key: value
-                for key, value in obj.duplo_settings.items()
-                if key not in {"slitters", "cuts", "creases"}
-            }
+        for name, value in _dimension_column_values(obj).items():
+            setattr(obj, name, value)
         super().save_model(request, obj, form, change)
-        template = form.cleaned_data.get("pair_template")
-        if template is not None and template.cutter_profile_id != obj.pk:
-            template.cutter_profile = obj
-            try:
-                template.full_clean()
-            except ValidationError as exc:
-                self.message_user(
-                    request,
-                    f"Could not pair cutter profile '{obj.name}' into template "
-                    f"'{template.name}': " + "; ".join(exc.messages),
-                    level=messages.ERROR,
-                )
-            else:
-                template.save(update_fields=["cutter_profile", "updated_at"])
-                self.message_user(
-                    request,
-                    f"Paired cutter profile '{obj.name}' into template '{template.name}'.",
-                    level=messages.SUCCESS,
-                )

@@ -8,10 +8,9 @@ from django.urls import reverse
 
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
-from apps.impose import admin as impose_admin
 from apps.impose import views as impose_views
 from apps.impose.models import ImpositionTemplate, ProductCategory, Size
-from apps.impose.serialization import import_template_entry
+from apps.impose.serialization import import_template_entry, template_to_dict
 from apps.routing.models import PrinterProfile
 
 pytestmark = pytest.mark.django_db
@@ -49,7 +48,7 @@ def _catalogue():
 def test_template_export_includes_pairing_and_flags():
     template, category, cutter, stock, printer = _catalogue()
 
-    data = impose_admin._tmpl_to_dict(template)
+    data = template_to_dict(template)
 
     assert data == {
         "name": "Round Trip Template",
@@ -79,7 +78,7 @@ def test_template_export_includes_pairing_and_flags():
 
 def test_template_import_round_trip_restores_pairing():
     template, category, cutter, stock, printer = _catalogue()
-    exported = impose_admin._tmpl_to_dict(template)
+    exported = template_to_dict(template)
     copy_data = {**exported, "name": "Round Trip Template Copy"}
 
     action, warning = import_template_entry(copy_data, overwrite=False)
@@ -315,9 +314,10 @@ def test_legacy_template_routes_still_redirect(client, url_name, args):
     assert response.status_code == 302
 
 
-def test_admin_changelist_import_skips_bad_entry_and_keeps_going(
+def test_retired_template_admin_changelist_import_redirects_and_imports_nothing(
     client, django_user_model
 ):
+    """The template admin (incl. its JSON import) is retired; POSTs redirect."""
     _template, _category, cutter, stock, _printer = _catalogue()
     upload = SimpleUploadedFile(
         "templates.json",
@@ -325,7 +325,6 @@ def test_admin_changelist_import_skips_bad_entry_and_keeps_going(
             {
                 "version": 2,
                 "templates": [
-                    {"name": "Bad Ref", "cutter_profile": "Missing Cutter"},
                     {
                         "name": "Good After Bad",
                         "cutter_profile": cutter.name,
@@ -344,57 +343,11 @@ def test_admin_changelist_import_skips_bad_entry_and_keeps_going(
     response = client.post(
         reverse("admin:impose_impositiontemplate_changelist"),
         {"import_json": "1", "import_file": upload},
-        follow=True,
     )
 
-    assert response.status_code == 200
-    assert ImpositionTemplate.objects.filter(
-        name="Bad Ref"
-    ).exists()  # unresolved links allowed? no: missing cutter -> unresolved, created with null warning
-    good = ImpositionTemplate.objects.get(name="Good After Bad")
-    assert good.cutter_profile_id == cutter.pk
-    assert good.paper_stock_id == stock.pk
-
-
-def test_admin_changelist_import_catches_unexpected_entry_exception(
-    client, django_user_model, monkeypatch
-):
-    original = impose_admin.import_template_entry
-    calls = {"count": 0}
-
-    def flaky(entry, overwrite):
-        calls["count"] += 1
-        if calls["count"] == 1:
-            raise RuntimeError("unexpected boom")
-        return original(entry, overwrite)
-
-    monkeypatch.setattr(impose_admin, "import_template_entry", flaky)
-    upload = SimpleUploadedFile(
-        "templates.json",
-        json.dumps(
-            {
-                "templates": [
-                    {"name": "Explodes"},
-                    {"name": "Survives"},
-                ]
-            }
-        ).encode(),
-        content_type="application/json",
-    )
-    staff = django_user_model.objects.create_superuser(
-        "template-admin-boom", "template-admin-boom@example.com", "pw-test-123"
-    )
-    client.force_login(staff)
-
-    response = client.post(
-        reverse("admin:impose_impositiontemplate_changelist"),
-        {"import_json": "1", "import_file": upload},
-        follow=True,
-    )
-
-    assert response.status_code == 200
-    assert not ImpositionTemplate.objects.filter(name="Explodes").exists()
-    assert ImpositionTemplate.objects.filter(name="Survives").exists()
+    assert response.status_code == 302
+    assert response.url == reverse("admin:impose_product_changelist")
+    assert not ImpositionTemplate.objects.filter(name="Good After Bad").exists()
 
 
 def test_effective_margins_read_profile_geometry():
