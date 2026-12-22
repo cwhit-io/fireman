@@ -1,0 +1,119 @@
+{% extends "admin/base_site.html" %}
+{% load i18n admin_urls %}
+
+{% block breadcrumbs %}
+  <div class="breadcrumbs">
+    <a href="{% url 'admin:index' %}">{% translate 'Dashboard' %}</a>
+    &rsaquo; <a href="{% url 'admin:app_list' app_label='estimates' %}">Catalog</a>
+    &rsaquo; <a href="{% url 'admin:estimates_paperstock_changelist' %}">Paper stocks</a>
+    &rsaquo; Create from Fiery catalog
+  </div>
+{% endblock %}
+
+{% block content %}
+<div id="content-main" class="tpl-admin-page">
+  <h1>Create from Fiery catalog</h1>
+  <div class="tpl-callout">
+    Search the read-only Fiery paper catalog (live, with cached fallback) by
+    pcmid, catalog name, dimension, weight, media type, or media color. Create a
+    PaperStock from an entry to prefill every press-derived field and the
+    catalog sheet dimensions; local pricing is never invented.
+  </div>
+
+  {% if catalog_error %}
+    <div class="alert alert-warning tpl-callout" role="alert">
+      <strong>Fiery paper catalog unavailable.</strong> {{ catalog_error }}
+    </div>
+  {% endif %}
+
+  <section class="tpl-card">
+    <header class="tpl-card-head">
+      <h2>Fiery catalog entries</h2>
+    </header>
+    <div class="tpl-card-body">
+      <form method="get" class="flex flex-wrap gap-2 items-end" style="margin-bottom:1rem">
+        <div style="flex:1;min-width:220px">
+          <label for="catalog-q"><strong>Search</strong></label>
+          <input id="catalog-q" type="search" name="q" value="{{ query }}"
+                 class="input input-bordered w-full"
+                 placeholder="pcmid, catalog name, dimension, weight, media type/color">
+        </div>
+        <div>
+          <label for="catalog-media-type"><strong>Media type</strong></label>
+          <input id="catalog-media-type" type="text" name="media_type"
+                 value="{{ filters.media_type }}" class="input input-bordered">
+        </div>
+        <div>
+          <label for="catalog-color"><strong>Media color</strong></label>
+          <input id="catalog-color" type="text" name="media_color"
+                 value="{{ filters.media_color }}" class="input input-bordered">
+        </div>
+        <button type="submit" class="btn btn-sm btn-primary">Search</button>
+        <a href="{% url 'admin:estimates_paperstock_catalog_lookup' %}"
+           class="btn btn-sm btn-ghost">Reset</a>
+      </form>
+
+      {% if catalog_error %}
+        <p class="tpl-muted">No catalog entries are available right now.</p>
+      {% else %}
+        <p class="tpl-muted">{{ rows|length }} catalog entr{{ rows|length|pluralize:"y,ies" }} shown.</p>
+      {% endif %}
+
+      <div class="overflow-auto">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>pcmid</th>
+              <th>Catalog name</th>
+              <th>Kind</th>
+              <th>Dimension</th>
+              <th>Weight</th>
+              <th>Media type / weight / color</th>
+              <th>Print size</th>
+              <th>Local stocks</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in rows %}
+              <tr>
+                <td><code>{{ row.entry.pcmid }}</code></td>
+                <td>{{ row.entry.name }}</td>
+                <td>{{ row.entry.kind }}</td>
+                <td>{{ row.entry.dimension }}</td>
+                <td>{{ row.entry.weight_gsm|default:"—" }} gsm</td>
+                <td>{{ row.entry.media_type }} {{ row.entry.media_weight }} {{ row.entry.media_color }}</td>
+                <td>{{ row.entry.print_size }}</td>
+                <td>
+                  {% for stock in row.linked_stocks %}
+                    <a href="{% url 'admin:estimates_paperstock_change' stock.pk %}"
+                       class="link">{{ stock.name }} ({{ stock.key }})</a>
+                    {% if not forloop.last %}, {% endif %}
+                  {% empty %}
+                    <span class="tpl-muted">—</span>
+                  {% endfor %}
+                  {% if row.collision %}
+                    <div class="alert alert-warning" style="margin-top:.25rem">
+                      Collision: {{ row.linked_stocks|length }} stocks share this pcmid.
+                    </div>
+                  {% endif %}
+                </td>
+                <td>
+                  <a class="btn btn-sm btn-primary"
+                     href="{{ add_url }}?catalog={{ row.entry.pcmid|urlencode }}">
+                    Create PaperStock
+                  </a>
+                </td>
+              </tr>
+            {% empty %}
+              <tr>
+                <td colspan="9" class="tpl-muted">No matching Fiery catalog entries.</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>
+{% endblock %}

@@ -27,7 +27,7 @@ from apps.impose.curation import (
 from apps.impose.models import Product, ProductCategory
 from apps.jobs.models import PrintJob
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("legacy_active_stocks")]
 
 
 def make_size(width, height, name):
@@ -51,6 +51,7 @@ def make_profile(name, *, cut=None, sheet=None, pk=None, **fields):
 
 def make_stock(key, name, *, sheet=None, kind=PaperStock.Kind.SHEET, **fields):
     kwargs = {"key": key, "name": name, "kind": kind}
+    kwargs.setdefault("fiery_pcmid", f"test-{key}")
     kwargs.update(fields)
     if sheet is not None:
         kwargs["sheet_width"] = sheet.width

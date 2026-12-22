@@ -498,6 +498,19 @@ def map_job_spec_to_fiery_attributes(
     # 3. Media identity from the resolved PaperStock (pcmid + catalog attrs)
     if media_spec is not None:
         pcmid = str(getattr(media_spec, "pcmid", "") or "").strip()
+        has_stock_identity = bool(
+            getattr(media_spec, "paper_stock_id", None)
+            or str(getattr(media_spec, "paper_stock_key", "") or "").strip()
+            or str(getattr(media_spec, "paper_stock_name", "") or "").strip()
+            or str(getattr(media_spec, "catalog_name", "") or "").strip()
+        )
+        if has_stock_identity and not pcmid:
+            raise FieryValidationError(
+                "Paper stock "
+                f"{getattr(media_spec, 'paper_stock_key', '') or getattr(media_spec, 'paper_stock_name', '')!r} "
+                "has no Fiery paper catalog pcmid. Link a catalog entry in the "
+                "PaperStock admin before sending."
+            )
         if pcmid:
             attributes["pcmid"] = pcmid
         for source_attr, target_key in (

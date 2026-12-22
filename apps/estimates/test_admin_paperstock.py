@@ -11,6 +11,11 @@ from apps.estimates.models import PaperStock
 pytestmark = pytest.mark.django_db
 
 
+@pytest.fixture(autouse=True)
+def _fiery_catalog(patched_fiery_catalog):
+    return patched_fiery_catalog
+
+
 def _staff(client, django_user_model, username="preset-admin"):
     staff = django_user_model.objects.create_superuser(
         username, f"{username}@example.com", "pw-test-123"
@@ -25,6 +30,7 @@ def _stock_post(**overrides):
         "name": "Preset Stock 13×19",
         "kind": "sheet",
         "active": "on",
+        "catalog_entry": "123691",
         "sheet_width": "13",
         "sheet_height": "19",
         "core": "",
@@ -50,6 +56,10 @@ def test_paperstock_print_preset_saves_through_admin(client, django_user_model):
     response = client.post(reverse("admin:estimates_paperstock_add"), _stock_post())
     assert response.status_code == 302
     stock = PaperStock.objects.get(key="preset-stock")
+    assert stock.fiery_pcmid == "123691"
+    assert stock.fiery_catalog_name == "13x19_118gsm_Text_080#_Satin"
+    assert stock.sheet_width == Decimal("936.000")
+    assert stock.sheet_height == Decimal("1368.000")
     assert stock.duplex == PaperStock.Duplex.DUPLEX_LONG
     assert stock.color_mode == PaperStock.ColorMode.COLOR
     assert stock.finishing == "trim"
@@ -96,44 +106,35 @@ def test_paperstock_print_preset_saves_through_admin(client, django_user_model):
     assert stock.fiery_options == {}
 
 
-def test_paperstock_admin_saves_sheet_dimension_columns(client, django_user_model):
+def test_paperstock_admin_sheet_dims_come_from_catalog_and_cannot_be_overtyped(
+    client, django_user_model
+):
     _staff(client, django_user_model)
     response = client.post(reverse("admin:estimates_paperstock_add"), _stock_post())
     assert response.status_code == 302
     stock = PaperStock.objects.get(key="preset-stock")
-    # Inch entries are stored as point columns (option pairing reads these).
+    # Catalog dimension populates the authoritative press sheet columns.
     assert stock.sheet_width == Decimal("936.000")
     assert stock.sheet_height == Decimal("1368.000")
+    assert stock.fiery_ppd_settings["EFPCMID"] == "123691"
 
+    # Sheet dimensions are read-only; a relink changes them from the catalog.
     response = client.post(
         reverse("admin:estimates_paperstock_change", args=[stock.pk]),
         _stock_post(
             key=stock.key,
             name=stock.name,
+            catalog_entry="1005",
             sheet_width="12",
             sheet_height="18",
         ),
     )
     assert response.status_code == 302
     stock.refresh_from_db()
-    assert stock.sheet_width == Decimal("864.000")
-    assert stock.sheet_height == Decimal("1296.000")
-
-    # Envelopes carry no sheet dimensions.
-    response = client.post(
-        reverse("admin:estimates_paperstock_change", args=[stock.pk]),
-        _stock_post(
-            key=stock.key,
-            name=stock.name,
-            kind="envelope",
-            sheet_width="",
-            sheet_height="",
-        ),
-    )
-    assert response.status_code == 302
-    stock.refresh_from_db()
-    assert stock.sheet_width is None
-    assert stock.sheet_height is None
+    assert stock.fiery_pcmid == "1005"
+    assert stock.sheet_width == Decimal("612.000")
+    assert stock.sheet_height == Decimal("792.000")
+    assert stock.price_per_m == Decimal("42.00")
 
 
 def test_paperstock_duplicate_copies_the_print_preset(client, django_user_model):
@@ -147,6 +148,7 @@ def test_paperstock_duplicate_copies_the_print_preset(client, django_user_model)
     assert response.status_code == 200
     form = response.context["adminform"].form
     assert form.initial["key"] == "preset-stock-copy"
+    assert form.initial["catalog_entry"] == "123691"
     assert form.initial["duplex"] == PaperStock.Duplex.DUPLEX_LONG
     assert form.initial["color_mode"] == PaperStock.ColorMode.COLOR
     assert form.initial["finishing"] == "trim"
@@ -165,21 +167,24 @@ def test_paperstock_fiery_identity_stays_readonly(client, django_user_model):
     html = response.content.decode()
     assert 'name="fiery_pcmid"' not in html
     assert 'name="fiery_catalog_name"' not in html
+    assert 'name="sheet_width"' not in html
     assert "Fiery press identity (read-only)" in html
 
-    # Attempted identity POST fields are ignored; preset fields still save.
+    # Attempted raw identity POST fields are ignored; preset fields still save.
     response = client.post(
         reverse("admin:estimates_paperstock_change", args=[stock.pk]),
         _stock_post(
             key=stock.key,
             name=stock.name,
             fiery_pcmid="hacked",
+            fiery_catalog_name="Hacked",
             duplex="duplex_short",
         ),
     )
     assert response.status_code == 302
     stock.refresh_from_db()
-    assert stock.fiery_pcmid == ""
+    assert stock.fiery_pcmid == "123691"
+    assert stock.fiery_catalog_name == "13x19_118gsm_Text_080#_Satin"
     assert stock.duplex == PaperStock.Duplex.DUPLEX_SHORT
 
 

@@ -1,13 +1,16 @@
 from decimal import Decimal
 
 from django import forms
+from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.forms import formset_factory
+from django.utils import timezone
 
 from apps.cutter.models import CutterProfile
-from apps.impose.forms import InchesDecimalField, points_to_inches_text
+from apps.impose.forms import points_to_inches_text
 from apps.impose.models import Product, ProductCategory
 
 from .models import PaperStock
+from .paper_catalog import catalog_entry_search_text
 from .pricing import (
     BOOKLET_SIZES,
     DEFAULT_13X19_STOCK,
@@ -95,15 +98,56 @@ class EstimateHeaderForm(forms.Form):
         return cleaned
 
 
-class PaperStockAdminForm(forms.ModelForm):
-    """Admin form for local paper identity + pricing (Fiery attrs are readonly).
+class CatalogEntrySelect(forms.Select):
+    """Select widget whose options carry searchable catalog-entry metadata."""
 
-    Press sheet dimensions are entered in inches and stored as point columns
-    (the Size FK picker is retired).
+    entry_map: dict = {}
+
+    def create_option(
+        self, name, value, label, selected, index, subindex=None, attrs=None
+    ):
+        option = super().create_option(
+            name, value, label, selected, index, subindex=subindex, attrs=attrs
+        )
+        entry = getattr(self, "entry_map", {}).get(str(option["value"]))
+        if entry is not None:
+            option["attrs"].update(
+                {
+                    "data-search": catalog_entry_search_text(entry),
+                    "data-pcmid": entry.pcmid,
+                    "data-name": entry.name,
+                    "data-dimension": entry.dimension,
+                    "data-media-type": entry.media_type,
+                    "data-media-weight": entry.media_weight,
+                    "data-media-color": entry.media_color,
+                    "data-print-size": entry.print_size,
+                    "data-weight-gsm": (
+                        str(entry.weight_gsm) if entry.weight_gsm is not None else ""
+                    ),
+                }
+            )
+        return option
+
+
+class PaperStockAdminForm(forms.ModelForm):
+    """Admin form for local paper identity/pricing + Fiery catalog linking.
+
+    Choosing a Fiery catalog entry populates every press-derived field
+    (pcmid, catalog name, media type/weight/color, print size, dimension,
+    raw ppd_settings, and authoritative sheet dimensions). Local identity,
+    pricing, notes, active, and print-preset fields stay editable.
     """
 
-    sheet_width = InchesDecimalField(label="Sheet width (in)")
-    sheet_height = InchesDecimalField(label="Sheet height (in)")
+    catalog_entry = forms.CharField(
+        required=False,
+        label="Fiery catalog entry",
+        widget=CatalogEntrySelect(attrs={"class": "select select-bordered w-full"}),
+        help_text=(
+            "Search by pcmid, catalog name, dimension, weight, media type, "
+            "or color. Choosing an entry populates all press-derived fields "
+            "and links this stock to the Fiery catalog."
+        ),
+    )
 
     class Meta:
         model = PaperStock
@@ -112,8 +156,6 @@ class PaperStockAdminForm(forms.ModelForm):
             "name",
             "kind",
             "active",
-            "sheet_width",
-            "sheet_height",
             "core",
             "cmp_item",
             "carton",
@@ -123,6 +165,36 @@ class PaperStockAdminForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.catalog_entries = []
+        self.catalog_entries_by_key = {}
+        self.catalog_error = ""
+        self.selected_catalog_entry = None
+        self._stored_catalog_key = (
+            (self.instance.fiery_pcmid or "").strip()
+            if getattr(self.instance, "pk", None)
+            else ""
+        )
+        self._load_catalog_choices()
+        if not self.is_bound and getattr(self.instance, "pk", None) is None:
+            # Show catalog-prefilled press fields on the add form (read-only
+            # display) before the first save.
+            for name in (
+                "fiery_pcmid",
+                "fiery_catalog_name",
+                "fiery_media_type",
+                "fiery_media_weight",
+                "fiery_weight_gsm",
+                "fiery_media_color",
+                "fiery_print_size",
+                "fiery_dimension",
+                "fiery_ppd_settings",
+                "fiery_synced_at",
+                "sheet_width",
+                "sheet_height",
+            ):
+                value = self.initial.get(name)
+                if value is not None:
+                    setattr(self.instance, name, value)
         self.fields["key"].label = "Key / slug"
         self.fields[
             "key"
@@ -130,14 +202,15 @@ class PaperStockAdminForm(forms.ModelForm):
         self.fields[
             "kind"
         ].help_text = "Sheets need a press sheet size; envelopes leave it blank."
+        # Keep inch-formatted sheet dimensions available in form.initial for
+        # duplicate/prefill tests and read-only display, even though the fields
+        # are not editable inputs (they are catalog-derived).
         for name in ("sheet_width", "sheet_height"):
-            # Stored values are points; show inches in the input.
             value = self.initial.get(name)
+            if value is None and getattr(self.instance, "pk", None):
+                value = getattr(self.instance, name, None)
             if value is not None and not self.is_bound:
                 self.initial[name] = points_to_inches_text(value)
-            self.fields[
-                name
-            ].help_text = "Press sheet geometry. Must match a paired cutter profile."
         self.fields["price_per_m"].label = "Price per 1,000"
         self.fields[
             "price_per_m"
@@ -145,6 +218,87 @@ class PaperStockAdminForm(forms.ModelForm):
         self.fields["carton"].widget.attrs.setdefault("step", "1")
         self.fields["price_per_m"].widget.attrs.setdefault("step", "0.01")
         self.fields["notes"].widget.attrs.setdefault("rows", 2)
+
+    def _load_catalog_choices(self):
+        from .paper_catalog import (
+            catalog_entries_by_key,
+            catalog_entry_label,
+            load_catalog_entries,
+        )
+
+        try:
+            entries = load_catalog_entries()
+        except Exception as exc:  # noqa: BLE001 - graceful admin fallback
+            self.catalog_error = str(exc)
+            entries = []
+        self.catalog_entries = entries
+        self.catalog_entries_by_key = catalog_entries_by_key(entries)
+        choices = [("", "— Select a Fiery catalog entry —")]
+        for entry in sorted(entries, key=lambda item: (item.name.lower(), item.pcmid)):
+            choices.append((entry.pcmid or entry.id, catalog_entry_label(entry)))
+        if self._stored_catalog_key and self._stored_catalog_key not in {
+            key for key, _label in choices
+        }:
+            label = (
+                f"[{self._stored_catalog_key}] "
+                f"{getattr(self.instance, 'fiery_catalog_name', '') or 'stored mapping'}"
+                " (stored mapping)"
+            )
+            choices.append((self._stored_catalog_key, label))
+
+        widget = self.fields["catalog_entry"].widget
+        widget.choices = choices
+        widget.entry_map = dict(self.catalog_entries_by_key)
+
+        desired = ""
+        if self.is_bound:
+            desired = str(self.data.get("catalog_entry") or "").strip()
+        else:
+            desired = str(self.initial.get("catalog_entry") or "").strip()
+            if not desired:
+                desired = str(self.initial.get("fiery_pcmid") or "").strip()
+            if not desired and getattr(self.instance, "pk", None):
+                desired = self._stored_catalog_key
+        if desired:
+            self.initial["catalog_entry"] = desired
+
+    def clean(self):
+        from .paper_catalog import apply_catalog_entry
+
+        cleaned = super().clean()
+        value = str(cleaned.get("catalog_entry") or "").strip()
+        self.selected_catalog_entry = None
+        if value:
+            entry = self.catalog_entries_by_key.get(value)
+            if entry is not None:
+                self.selected_catalog_entry = entry
+                apply_catalog_entry(self.instance, entry, now=timezone.now())
+            elif self._stored_catalog_key and value == self._stored_catalog_key:
+                # Preserve the stored mapping when the live catalog is offline
+                # or the stored entry has disappeared from the catalog.
+                pass
+            elif self.catalog_error:
+                self.add_error(
+                    "catalog_entry",
+                    f"Cannot apply Fiery catalog entry: {self.catalog_error}",
+                )
+            else:
+                self.add_error(
+                    "catalog_entry",
+                    f"Unknown Fiery catalog entry {value!r}.",
+                )
+        return cleaned
+
+    def _update_errors(self, errors):
+        """Map model errors on readonly press fields to non-field form errors."""
+        error_dict = getattr(errors, "error_dict", None)
+        if error_dict:
+            mapped = {}
+            for field, field_errors in error_dict.items():
+                target = field if field in self.fields else NON_FIELD_ERRORS
+                mapped.setdefault(target, []).extend(field_errors)
+            errors = ValidationError(mapped)
+        super()._update_errors(errors)
 
 
 class EstimateLineForm(forms.Form):

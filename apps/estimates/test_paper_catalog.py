@@ -299,6 +299,23 @@ def test_shadow_matching_reports_matches_ambiguity_and_possible_candidates():
 
 def test_sync_upserts_only_matched_identity_and_never_touches_pricing():
     target = PaperStock.objects.get(key="13x19-80-blazer-text")
+    # Reset the target to its pre-sync unmapped state; a fresh database is
+    # linked by the frozen live-catalog snapshot in the data migration.
+    PaperStock.objects.filter(pk=target.pk).update(
+        fiery_pcmid="",
+        fiery_catalog_name="",
+        fiery_media_type="",
+        fiery_media_weight="",
+        fiery_weight_gsm=None,
+        fiery_media_color="",
+        fiery_print_size="",
+        fiery_dimension="",
+        fiery_ppd_settings={},
+        fiery_synced_at=None,
+        active=False,
+        needs_manual_mapping=True,
+    )
+    target.refresh_from_db()
     pricing_before = {
         "name": target.name,
         "kind": target.kind,
@@ -307,7 +324,6 @@ def test_sync_upserts_only_matched_identity_and_never_touches_pricing():
         "carton": target.carton,
         "core": target.core,
         "notes": target.notes,
-        "active": target.active,
         "sheet_width": target.sheet_width,
         "sheet_height": target.sheet_height,
     }
@@ -333,6 +349,7 @@ def test_sync_upserts_only_matched_identity_and_never_touches_pricing():
     target.refresh_from_db()
     assert target.fiery_pcmid == ""
     assert target.fiery_synced_at is None
+    assert target.active is False
 
     result = sync_paper_catalog(catalog=catalog)
     assert result["updated"] == ["13x19-80-blazer-text"]
@@ -345,7 +362,10 @@ def test_sync_upserts_only_matched_identity_and_never_touches_pricing():
     assert target.fiery_media_color == "White"
     assert target.fiery_print_size == "13x19"
     assert target.fiery_dimension == "936.0 1368.0"
+    assert target.fiery_ppd_settings["EFPCMID"] == "123691"
     assert target.fiery_synced_at is not None
+    assert target.active is True
+    assert target.needs_manual_mapping is False
 
     # Local pricing and identity fields are untouched by the sync.
     for field, before in pricing_before.items():
@@ -366,6 +386,20 @@ def test_sync_upserts_only_matched_identity_and_never_touches_pricing():
 
 def test_sync_command_uses_fiery_client_list_paper_catalog_and_task_runs():
     catalog = _sample_catalog()
+    PaperStock.objects.filter(key="13x19-80-blazer-text").update(
+        fiery_pcmid="",
+        fiery_catalog_name="",
+        fiery_media_type="",
+        fiery_media_weight="",
+        fiery_weight_gsm=None,
+        fiery_media_color="",
+        fiery_print_size="",
+        fiery_dimension="",
+        fiery_ppd_settings={},
+        fiery_synced_at=None,
+        active=False,
+        needs_manual_mapping=True,
+    )
 
     class FakeClient:
         def __init__(self):

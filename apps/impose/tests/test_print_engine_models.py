@@ -113,7 +113,11 @@ def test_cutter_profile_sheet_matches_paper_stock():
 
 def test_paper_stock_print_preset_defaults():
     """The stock's own preset columns carry the print defaults post-drop."""
-    stock = PaperStock.objects.create(key="preset-defaults", name="Preset Defaults")
+    stock = PaperStock.objects.create(
+        key="preset-defaults",
+        name="Preset Defaults",
+        fiery_pcmid="test-preset-defaults",
+    )
     assert stock.duplex == PaperStock.Duplex.AUTO
     assert stock.color_mode == PaperStock.ColorMode.AUTO
     assert stock.hold is True

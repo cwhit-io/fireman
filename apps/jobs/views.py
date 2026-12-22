@@ -85,8 +85,10 @@ def _matching_paper_stocks_for_profile(profile):
     sheet = cutter_sheet_dims(profile)
     if sheet is None:
         return PaperStock.objects.none()
-    qs = PaperStock.objects.filter(active=True, kind=PaperStock.Kind.SHEET).order_by(
-        "id"
+    qs = (
+        PaperStock.objects.filter(active=True, kind=PaperStock.Kind.SHEET)
+        .exclude(fiery_pcmid="")
+        .order_by("id")
     )
     return [stock for stock in qs if dims_match(stock_sheet_dims(stock), sheet)]
 
@@ -753,7 +755,11 @@ class JobApplyPaperStockView(LoginRequiredMixin, View):
         raw_id = request.POST.get("paper_stock_id", "").strip()
         selected = None
         if raw_id:
-            selected = PaperStock.objects.filter(pk=raw_id, active=True).first()
+            selected = (
+                PaperStock.objects.filter(pk=raw_id, active=True)
+                .exclude(fiery_pcmid="")
+                .first()
+            )
             if selected is None:
                 messages.error(request, "Selected paper stock not found.")
                 return redirect("jobs:detail", pk=pk)

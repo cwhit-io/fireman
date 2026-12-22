@@ -4,7 +4,7 @@ from apps.estimates.models import PaperStock
 from apps.jobs.models import PrintJob
 from apps.tracking.services import _build_print_log
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("legacy_active_stocks")]
 
 
 def _entry(**overrides):

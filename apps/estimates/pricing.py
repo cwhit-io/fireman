@@ -115,7 +115,9 @@ def active_paper_stocks() -> list:
     """Return active PaperStock rows in stable legacy order."""
     from .models import PaperStock
 
-    return list(PaperStock.objects.filter(active=True).order_by("id"))
+    return list(
+        PaperStock.objects.filter(active=True).exclude(fiery_pcmid="").order_by("id")
+    )
 
 
 def active_stocks() -> list[Stock]:

@@ -187,6 +187,7 @@ def test_sync_admin(offline):
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("legacy_active_stocks")
 def test_resend_replaces_old_ids(client, django_user_model):
     from decimal import Decimal
 

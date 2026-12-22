@@ -88,7 +88,11 @@ def resolve_option_choice(product_pk, option_value) -> tuple | None:
     if product is None:
         return None
     profile = CutterProfile.objects.filter(pk=cutter_id, active=True).first()
-    stock = PaperStock.objects.filter(pk=stock_id, active=True).first()
+    stock = (
+        PaperStock.objects.filter(pk=stock_id, active=True)
+        .exclude(fiery_pcmid="")
+        .first()
+    )
     if profile is None or stock is None:
         return None
     # The pairing must be a derived option (orientation-normalized cut and

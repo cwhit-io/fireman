@@ -19,7 +19,7 @@ from apps.jobs.models import PrintJob
 
 from .tests import _make_minimal_pdf, _make_product_with_option
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("legacy_active_stocks")]
 
 
 def _pdf(name="option.pdf"):

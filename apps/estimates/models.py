@@ -6,6 +6,29 @@ from django.db import models
 from django.urls import reverse
 
 
+def parse_catalog_dimension(dimension) -> tuple[Decimal, Decimal] | None:
+    """Parse a Fiery catalog ``Dimension`` string into canonical point dims.
+
+    Catalog dimensions are in points, but their orientation is not guaranteed.
+    PaperStock stores the press sheet as a canonical, orientation-normalized
+    ``(short_edge, long_edge)`` pair so pairing with cutter profiles is
+    consistent with the rest of the engine.
+    """
+    parts = str(dimension or "").replace(",", " ").split()
+    if len(parts) < 2:
+        return None
+    try:
+        width = Decimal(parts[0])
+        height = Decimal(parts[1])
+    except Exception:
+        return None
+    if width <= 0 or height <= 0:
+        return None
+    low, high = sorted((width, height))
+    quantum = Decimal("0.001")
+    return low.quantize(quantum), high.quantize(quantum)
+
+
 class Estimate(models.Model):
     """A saved in-house print quote. Lines are priced again from current rates."""
 
@@ -183,10 +206,22 @@ class PaperStock(models.Model):
         blank=True,
         help_text="Catalog dimension string in points (e.g. '936.0 1368.0').",
     )
+    fiery_ppd_settings = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Raw Fiery paper catalog ppd_settings for the linked entry.",
+    )
     fiery_synced_at = models.DateTimeField(
         null=True,
         blank=True,
         help_text="When the press identity fields were last synced.",
+    )
+    needs_manual_mapping = models.BooleanField(
+        default=False,
+        help_text=(
+            "Catalog sync could not link this stock; choose a Fiery catalog "
+            "entry in admin before activating it."
+        ),
     )
 
     # ── Local pricing (never touched by catalog sync) ──────────────────────
@@ -209,23 +244,92 @@ class PaperStock(models.Model):
         ordering = ["name"]
         verbose_name = "Paper Stock"
         verbose_name_plural = "Paper Stocks"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(active=False) | ~models.Q(fiery_pcmid=""),
+                name="paperstock_active_requires_fiery_pcmid",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.name} ({self.key})"
+
+    def save(self, *args, **kwargs):
+        # Catalog-populated dimensions are authoritative: when a linked stock
+        # has a Fiery catalog Dimension, keep sheet_width/sheet_height in sync
+        # with it so cutter-profile pairing always uses the real press size.
+        if self.fiery_dimension:
+            dims = parse_catalog_dimension(self.fiery_dimension)
+            if dims is not None:
+                width, height = dims
+                if (self.sheet_width, self.sheet_height) != (width, height):
+                    self.sheet_width = width
+                    self.sheet_height = height
+                    update_fields = kwargs.get("update_fields")
+                    if update_fields is not None:
+                        fields = set(update_fields)
+                        fields.update({"sheet_width", "sheet_height"})
+                        kwargs["update_fields"] = list(fields)
+        super().save(*args, **kwargs)
 
     def clean(self):
         super().clean()
         if self.price_per_m is not None and self.price_per_m < 0:
             raise ValidationError({"price_per_m": "Price cannot be negative."})
+        has_pcmid = bool((self.fiery_pcmid or "").strip())
+        if self.active and not has_pcmid:
+            raise ValidationError(
+                {
+                    "fiery_pcmid": (
+                        "Active paper stocks must be linked to a Fiery paper "
+                        "catalog entry (pcmid). Choose a catalog entry in the "
+                        "Fiery catalog lookup."
+                    )
+                }
+            )
         has_sheet = self.sheet_width is not None and self.sheet_height is not None
         if self.kind == self.Kind.SHEET and not has_sheet:
             raise ValidationError(
                 {"sheet_width": "Sheet stocks need a sheet size in points."}
             )
         if self.kind == self.Kind.ENVELOPE and has_sheet:
-            raise ValidationError(
-                {"sheet_width": "Envelope stocks should not have a press sheet size."}
-            )
+            catalog_dims = parse_catalog_dimension(self.fiery_dimension)
+            if not has_pcmid or catalog_dims is None:
+                raise ValidationError(
+                    {
+                        "sheet_width": (
+                            "Envelope stocks should not have a press sheet size "
+                            "unless populated from a linked Fiery catalog entry."
+                        )
+                    }
+                )
+            current = sorted((float(self.sheet_width), float(self.sheet_height)))
+            expected = sorted((float(catalog_dims[0]), float(catalog_dims[1])))
+            if any(abs(a - b) > 1.0 for a, b in zip(current, expected, strict=True)):
+                raise ValidationError(
+                    {
+                        "sheet_width": (
+                            "Envelope sheet dimensions must match the linked "
+                            "Fiery catalog dimension."
+                        )
+                    }
+                )
+        if has_sheet and has_pcmid and self.fiery_dimension:
+            catalog_dims = parse_catalog_dimension(self.fiery_dimension)
+            if catalog_dims is not None:
+                current = sorted((float(self.sheet_width), float(self.sheet_height)))
+                expected = sorted((float(catalog_dims[0]), float(catalog_dims[1])))
+                if any(
+                    abs(a - b) > 1.0 for a, b in zip(current, expected, strict=True)
+                ):
+                    raise ValidationError(
+                        {
+                            "sheet_width": (
+                                "Sheet dimensions must match the linked Fiery "
+                                "catalog dimension."
+                            )
+                        }
+                    )
 
     @property
     def slug(self):
@@ -260,10 +364,14 @@ class PaperStock(models.Model):
     @property
     def sync_status(self) -> str:
         """Human-readable catalog sync state for admin."""
+        if self.fiery_pcmid and self.active:
+            return "Synced"
+        if self.fiery_pcmid:
+            return "Linked (inactive)"
+        if self.needs_manual_mapping:
+            return "Needs manual mapping"
         if not self.active:
             return "Inactive"
-        if self.fiery_pcmid:
-            return "Synced"
         if self.fiery_synced_at is None:
             return "Not synced"
         return "No catalog match"

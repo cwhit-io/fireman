@@ -27,7 +27,11 @@
 >   columns (`duplex`, `color_mode`, `finishing`, `fiery_options`,
 >   `extra_lpr_options`, `fiery_preset_id`, `printer_queue`, `hold`) folded
 >   from the retired PrinterProfile. Sheet dimensions are point columns
->   (`sheet_width`/`sheet_height`).
+>   (`sheet_width`/`sheet_height`) populated authoritatively from the linked
+>   Fiery catalog entry's `Dimension`. Every active PaperStock must have a
+>   `fiery_pcmid` (model validation + DB check constraint); press-derived
+>   fields (`fiery_*`, `fiery_ppd_settings`, sheet dims) are read-only in admin
+>   and populated by the Fiery catalog lookup/selector or the sync command.
 > - **Derived options** (`apps/impose/options.py`) pair a Product with the
 >   CutterProfiles whose cut dimensions equal the product's final size and the
 >   PaperStocks whose sheet dimensions match the cutter's sheet (0.01 pt
@@ -84,7 +88,7 @@ joined by a pairing row (the template).
 | Business identity | `key` (unique stable slug, same as old STOCKS keys), `name`, `kind` (`sheet` / `envelope`), `active` |
 | Geometry | `sheet_size` FK → `Size` (null for envelopes; no invented envelope dimensions) |
 | Local pricing | `cmp_item`, `carton`, `price_per_m`, `core`, `notes` |
-| Fiery identity (read-only sync) | `fiery_pcmid`, `fiery_catalog_name`, `fiery_media_type`, `fiery_media_weight`, `fiery_weight_gsm`, `fiery_media_color`, `fiery_print_size`, `fiery_dimension`, `fiery_synced_at` |
+| Fiery identity (read-only sync) | `fiery_pcmid`, `fiery_catalog_name`, `fiery_media_type`, `fiery_media_weight`, `fiery_weight_gsm`, `fiery_media_color`, `fiery_print_size`, `fiery_dimension`, `fiery_ppd_settings` (raw catalog `ppd_settings`), `fiery_synced_at`, `needs_manual_mapping` |
 | Audit | `created_at`, `updated_at` |
 
 Rules:
@@ -94,8 +98,17 @@ Rules:
 - No tray numbers are stored as fields. (The one legacy source note
   `"Was tray 3."` is preserved verbatim as free-text history.)
 - **Local pricing is authoritative and is never overwritten by the Fiery
-  catalog sync.** The sync only writes `fiery_*` identity fields and never
-  creates or deletes `PaperStock` rows.
+  catalog sync or admin lookup.** The sync writes only press-derived fields
+  (`fiery_*`, raw `ppd_settings`, catalog sheet dimensions, `active` for
+  unambiguous matches, `needs_manual_mapping`) and never creates or deletes
+  `PaperStock` rows.
+- **Every active PaperStock must have a `fiery_pcmid`** (`PaperStock.clean()`
+  plus DB check constraint `paperstock_active_requires_fiery_pcmid`). Stocks
+  without a catalog link are inactive and `needs_manual_mapping=True`; they
+  remain valid rows so saved estimate keys/pricing references survive, but
+  product options/pickers and send/JobSpec resolution do not expose/accept
+  them. Use the admin Fiery catalog lookup to relink or create from the
+  catalog.
 - A cutter profile/paper stock pairing is valid only when both reference the
   same `Size` (same sheet dimensions in points).
 
@@ -192,6 +205,7 @@ read the snapshot.
 | `impose` | `0018_size_unification` | Creates `Size`, adds `PrintSize.size`, backfills `Size` from `PrintSize`, canonical stock sheet sizes (including 12×18), and template scalar fallbacks (including template 26 6×9) without creating `PrintSize` rows. |
 | `estimates` | `0002_paperstock` | Creates `PaperStock` (schema). |
 | `estimates` | `0003_backfill_paper_stocks` | Imports the frozen 30 `STOCKS` entries into `PaperStock` with stable keys, pricing, kinds, sizes, and notes; no tray fields and no invented Fiery identity/pricing. |
+| `estimates` | `0009_paperstock_fiery_catalog_link_required` | Adds `fiery_ppd_settings`, `needs_manual_mapping`, and the active-requires-pcmid check constraint; links the 6 unambiguous live-catalog matches, deactivates/marks the remaining 24 local stocks for manual mapping, and leaves pricing/rows intact. |
 | `cutter` | `0003_cutterprofile` | Creates `CutterProfile` and backfills profiles from current `CutterProgram` rows, the 60 seeded program codes (current rows win by code), and all `ImpositionTemplate` rows. |
 | `routing` | `0006_printerprofile` | Creates `PrinterProfile` and backfills the 6 existing `RoutingPreset` rows, mapping paper stock only where unambiguous and flagging the rest. |
 | `impose` | `0019_template_pairing` | Adds `cutter_profile`, `printer_profile`, `paper_stock` FKs and backfills them from legacy cutter/routing links. |
@@ -262,6 +276,8 @@ Read-only management command and Celery task (uses the existing
 .venv/bin/python manage.py sync_fiery_paper_catalog
 .venv/bin/python manage.py paper_catalog_shadow_report
 .venv/bin/python manage.py paper_catalog_shadow_report --json
+.venv/bin/python manage.py paper_catalog_coverage
+.venv/bin/python manage.py paper_catalog_coverage --json
 ```
 
 `apps/estimates/paper_catalog.py` parses catalog entries (`ppd_settings`
@@ -279,13 +295,27 @@ Read-only management command and Celery task (uses the existing
   Lynx vs A-6 Wove, or 13×19 100# Blazer Satin vs Platinum Silk) and
   orientation duplicates (`8.5x11` vs `8.5x11S` Letter/LetterR) are reported as
   ambiguous instead of being linked.
-- `sync_fiery_paper_catalog` writes only `fiery_*` fields + `fiery_synced_at`;
-  local pricing fields are never in the update list. Unmatched rows are left
-  alone (existing links are not cleared) and rows are never deleted.
+- `sync_fiery_paper_catalog` populates all press-derived fields (`fiery_*`,
+  raw `fiery_ppd_settings`, catalog `Dimension` -> `sheet_width`/`sheet_height`,
+  `fiery_synced_at`), activates unambiguous matches, refreshes already-linked
+  stocks from the current catalog by pcmid (including manual/ambiguous links),
+  and never touches local pricing/identity/print preset or deletes rows.
+  Stocks that remain without a pcmid are set inactive with
+  `needs_manual_mapping=True`; existing links whose catalog entry disappears
+  are reported as `missing_catalog` and left intact.
+- Catalog `ppd_settings` map to media type (coated / plain / envelope), media
+  weight bucket (thickness), media color, and print size; `Dimension` is
+  orientation-normalized in points and is authoritative
+  for cutter-profile pairing. Stock print settings (duplex, color mode,
+  finishing, fiery options, preset, queue, hold) still apply on send. Send
+  maps top-level `pcmid` plus the matching media attributes and validates
+  against cached/live Fiery v4 properties.
 - The shadow report lists matched pairs, ambiguous stocks with candidate
   catalog entries, unmatched local stocks with near-miss possible candidates
   and mismatch reasons, unmatched catalog entries (with possible local stocks),
-  and a local pricing drift check against `apps.estimates.pricing.STOCKS`.
+  a local pricing drift check against the approved rate sheet, and pcmid
+  coverage (`with`/`without` pcmid lists). `paper_catalog_coverage` gives the
+  fast coverage check/list.
 
 Celery task: `apps.estimates.tasks.sync_fiery_paper_catalog_task` (optional
 `dry_run=True`). It is not added to Celery Beat yet so it stays manual/read-only.
@@ -293,9 +323,18 @@ Celery task: `apps.estimates.tasks.sync_fiery_paper_catalog_task` (optional
 ### Admin (cohesive `ImpositionTemplate` card style)
 
 - **Paper stocks** (`/admin/estimates/paperstock/`): grouped cards; sync-status
-  badge (`Synced` / `No catalog match` / `Not synced` / `Inactive`) and
-  read-only Fiery identity fields; editable local pricing; sync-status filter;
-  duplicate action/button.
+  badge (`Synced` / `Linked (inactive)` / `Needs manual mapping` / `Inactive`)
+  and read-only press-derived fields (pcmid/catalog attrs, raw
+  `fiery_ppd_settings`, authoritative sheet dimensions). A Fiery catalog lookup
+  selector on add/change searches by pcmid, catalog name, dimension, weight,
+  media type, or color (live press with cached fallback) and populates/relinks
+  every press-derived field without touching local pricing. A "Create from
+  Fiery catalog" changelist action/lookup page prefills a new stock from an
+  entry. The change form shows the current mapping and collision warnings when
+  multiple stocks share a pcmid. If the press/catalog cache is unavailable the
+  admin shows a clear error and still allows local edits (no 500). Editable
+  local fields remain key/name/kind/pricing/core/notes/active plus the print
+  preset; duplicate action/button copies local pricing and the mapping.
 - **Cutter profiles** (`/admin/cutter/cutterprofile/`): grouped geometry +
   barcode + line-list cards, live geometry preview, fit-grid helper, duplicate,
   and fast pairing:
@@ -379,11 +418,13 @@ authoritative at runtime:
   columns until Stage 2b retires them. Mail merge geometry/send paths use the
   same resolver/imposition helpers.
 - **Send** (`apps/routing/services.py`, `fiery_api.py`): Fiery attributes come
-  from `PrinterProfile` (copies, duplex, color, finishing, fiery options, extra
-  lpr options, preset id, Hold/queue) and media identity from its `PaperStock`
-  (`fiery_pcmid` + catalog attrs). `pcmid` and `preset` are sent as the
-  top-level Fiery API submit fields / PUT query parameters; CUPS fallback uses
-  an equivalent preset adapter (`EFPCMID` + media/print options).
+  from the stock's print preset (copies, duplex, color, finishing, fiery
+  options, extra lpr options, preset id, Hold/queue) and media identity from
+  its `PaperStock` (`fiery_pcmid` + catalog media attrs/ppd_settings).
+  `pcmid` and `preset` are sent as the top-level Fiery API submit fields / PUT
+  query parameters; CUPS fallback uses an equivalent preset adapter
+  (`EFPCMID` + media/print options). JobSpec resolution and send refuse a stock
+  without a pcmid (clear error, no silent attributes-only fallback).
 - **Profiles** (`routing/0007_resolve_printer_profiles`): `13x19 Cover` is
   deterministically linked to `13x19-130-finch-cover` (13x19 Plain 301_350);
   `13x19 Text` (no local 13x19 80# cover stock) and `Print to PDF (Debug)`

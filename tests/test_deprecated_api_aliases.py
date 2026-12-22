@@ -40,7 +40,11 @@ def _product(**fields):
 def _stock(**fields):
     from apps.estimates.models import PaperStock
 
-    defaults = {"key": "test-stock", "name": "Test Stock"}
+    defaults = {
+        "key": "test-stock",
+        "name": "Test Stock",
+        "fiery_pcmid": "test-stock-pcmid",
+    }
     defaults.update(fields)
     return PaperStock.objects.create(**defaults)
 

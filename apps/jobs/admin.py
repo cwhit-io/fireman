@@ -94,7 +94,9 @@ def reprocess_and_reroute(modeladmin, request, queryset):
             )
         return None
 
-    stocks = PaperStock.objects.filter(active=True).order_by("name")
+    stocks = (
+        PaperStock.objects.filter(active=True).exclude(fiery_pcmid="").order_by("name")
+    )
     return render(
         request,
         "admin/jobs/printjob/reroute_action.html",

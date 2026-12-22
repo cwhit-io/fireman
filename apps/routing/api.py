@@ -104,7 +104,9 @@ def _stock_preset_out(stock) -> dict:
 def _list_stock_presets(request):
     from apps.estimates.models import PaperStock
 
-    stocks = PaperStock.objects.filter(active=True).order_by("name")
+    stocks = (
+        PaperStock.objects.filter(active=True).exclude(fiery_pcmid="").order_by("name")
+    )
     return [_stock_preset_out(stock) for stock in stocks]
 
 

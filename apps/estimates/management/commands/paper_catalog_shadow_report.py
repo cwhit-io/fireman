@@ -51,6 +51,18 @@ class Command(BaseCommand):
             f"  local pricing check: {pricing_problems} problem(s) against "
             f"{pricing.get('pricing_stocks', 0)} approved rate-sheet stocks"
         )
+        coverage = report.get("coverage", {})
+        if coverage:
+            self.stdout.write(
+                f"  pcmid coverage: {coverage['mapped_count']}/{coverage['total']} "
+                f"mapped, {coverage['unmapped_count']} unmapped, "
+                f"{coverage['needs_manual_mapping_count']} need manual mapping"
+            )
+            if coverage.get("unmapped"):
+                self.stdout.write(
+                    "  without pcmid: "
+                    + ", ".join(item["key"] for item in coverage["unmapped"])
+                )
 
         self.stdout.write("\nMatched:")
         for item in report["matched"]:

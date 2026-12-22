@@ -15,10 +15,15 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
-from .models import PaperStock
+from django.core.cache import cache
+from django.utils import timezone
+
+from .models import PaperStock, parse_catalog_dimension
 
 POINTS_PER_INCH = 72.0
 DIMENSION_TOLERANCE = 1.0
+CATALOG_CACHE_KEY = "fiery:papercatalog:raw"
+CATALOG_CACHE_TTL = 600
 
 # Fields the catalog sync may write. Local pricing fields are never included.
 FIERY_IDENTITY_FIELDS = (
@@ -30,9 +35,24 @@ FIERY_IDENTITY_FIELDS = (
     "fiery_media_color",
     "fiery_print_size",
     "fiery_dimension",
+    "fiery_ppd_settings",
     "fiery_synced_at",
+    "sheet_width",
+    "sheet_height",
     "updated_at",
 )
+
+
+class PaperCatalogUnavailable(RuntimeError):
+    """The Fiery paper catalog could not be read (and no cache is available)."""
+
+
+def _catalog_dimension_label(dimension: str) -> str:
+    dims = parse_catalog_dimension(dimension)
+    if dims is None:
+        return str(dimension or "")
+    return f"{dims[0]:g} x {dims[1]:g} pt"
+
 
 _COLOR_WORDS = (
     "white",
@@ -74,6 +94,7 @@ class CatalogEntry:
     finish: str | None
     color: str
     envelope_token: str | None
+    ppd_settings: dict
 
     def summary(self) -> dict:
         return {
@@ -90,6 +111,7 @@ class CatalogEntry:
             "finish": self.finish or "",
             "paper_class": self.paper_class or "",
             "color": self.color,
+            "ppd_settings": dict(self.ppd_settings),
         }
 
 
@@ -267,6 +289,7 @@ def parse_catalog_entry(raw: dict) -> CatalogEntry:
         finish=_extract_catalog_finish(media_type, name),
         color=media_color.lower() or "white",
         envelope_token=_envelope_token(name),
+        ppd_settings=dict(ppd),
     )
 
 
@@ -560,33 +583,366 @@ def fetch_paper_catalog(client=None) -> list[dict]:
     return data
 
 
+def cache_paper_catalog(raw_catalog: list[dict]) -> None:
+    """Cache the raw catalog for read-only fallback when the press is offline."""
+    if not isinstance(raw_catalog, list):
+        return
+    try:
+        cache.set(CATALOG_CACHE_KEY, raw_catalog, CATALOG_CACHE_TTL)
+    except Exception:  # noqa: BLE001 - cache must never break catalog reads
+        pass
+
+
+def get_cached_paper_catalog() -> list[dict] | None:
+    try:
+        cached = cache.get(CATALOG_CACHE_KEY)
+    except Exception:  # noqa: BLE001 - cache must never break catalog reads
+        return None
+    return cached if isinstance(cached, list) and cached else None
+
+
+def load_catalog_entries(
+    *, client=None, prefer_cache: bool = False
+) -> list[CatalogEntry]:
+    """Return parsed catalog entries from the live press or cached fallback.
+
+    Live reads go through :meth:`FieryClient.list_paper_catalog`. A successful
+    read refreshes the cache; if the press is unavailable the last cached raw
+    catalog is used. When neither is available :class:`PaperCatalogUnavailable`
+    is raised so callers can show a clear message instead of a 500.
+    """
+    if prefer_cache:
+        cached = get_cached_paper_catalog()
+        if cached:
+            return [parse_catalog_entry(raw) for raw in cached]
+    try:
+        raw_catalog = fetch_paper_catalog(client=client)
+    except Exception as exc:  # noqa: BLE001 - press/network boundary
+        cached = get_cached_paper_catalog()
+        if cached:
+            return [parse_catalog_entry(raw) for raw in cached]
+        raise PaperCatalogUnavailable(
+            f"Fiery paper catalog is unavailable ({exc})."
+        ) from exc
+    cache_paper_catalog(raw_catalog)
+    return [parse_catalog_entry(raw) for raw in raw_catalog]
+
+
+def catalog_entry_search_text(entry: CatalogEntry) -> str:
+    """Case-insensitive search haystack for one catalog entry."""
+    weight_lb = f"{entry.weight_lb}#" if entry.weight_lb is not None else ""
+    parts = [
+        entry.id,
+        entry.pcmid,
+        entry.name,
+        entry.unique_name,
+        entry.dimension,
+        _catalog_dimension_label(entry.dimension),
+        str(entry.weight_gsm) if entry.weight_gsm is not None else "",
+        f"{entry.weight_gsm} gsm" if entry.weight_gsm is not None else "",
+        weight_lb,
+        entry.media_type,
+        entry.media_weight,
+        entry.media_color,
+        entry.print_size,
+        entry.finish or "",
+        entry.paper_class or "",
+        entry.kind,
+        entry.color,
+    ]
+    return " ".join(part for part in parts if part).lower()
+
+
+def catalog_entry_label(entry: CatalogEntry) -> str:
+    weight = f"{entry.weight_gsm:g} gsm" if entry.weight_gsm is not None else "weight ?"
+    dims = _catalog_dimension_label(entry.dimension) or "no dimension"
+    media = " ".join(
+        part
+        for part in (entry.media_type, entry.media_weight, entry.media_color)
+        if part
+    )
+    return (
+        f"[{entry.pcmid}] {entry.name} · {entry.kind} · {dims} · {weight} · "
+        f"{media or 'no media attrs'} · {entry.print_size or 'no print size'}"
+    )
+
+
+def catalog_entries_by_key(
+    entries: list[CatalogEntry],
+) -> dict[str, CatalogEntry]:
+    """Index entries by both pcmid and catalog id."""
+    indexed: dict[str, CatalogEntry] = {}
+    for entry in entries:
+        for key in (entry.pcmid, entry.id):
+            if key:
+                indexed[str(key)] = entry
+    return indexed
+
+
+def search_catalog_entries(
+    query: str = "",
+    *,
+    pcmid: str = "",
+    name: str = "",
+    dimension: str = "",
+    weight: str = "",
+    media_type: str = "",
+    media_color: str = "",
+    entries: list[CatalogEntry] | None = None,
+    catalog: list[dict] | None = None,
+    client=None,
+) -> list[CatalogEntry]:
+    """Search catalog entries by pcmid, name, dimension, weight, type, or color."""
+    if entries is None:
+        if catalog is not None:
+            entries = [parse_catalog_entry(raw) for raw in catalog]
+        else:
+            entries = load_catalog_entries(client=client)
+    tokens = [token for token in str(query or "").lower().split() if token]
+    filters = {
+        "pcmid": str(pcmid or "").strip().lower(),
+        "name": str(name or "").strip().lower(),
+        "dimension": str(dimension or "").strip().lower(),
+        "weight": str(weight or "").strip().lower(),
+        "media_type": str(media_type or "").strip().lower(),
+        "media_color": str(media_color or "").strip().lower(),
+    }
+    results: list[CatalogEntry] = []
+    for entry in entries:
+        blob = catalog_entry_search_text(entry)
+        if any(token not in blob for token in tokens):
+            continue
+        if filters["pcmid"] and filters["pcmid"] not in (
+            entry.pcmid.lower(),
+            entry.id.lower(),
+        ):
+            continue
+        if filters["name"] and filters["name"] not in (
+            f"{entry.name} {entry.unique_name}".lower()
+        ):
+            continue
+        if filters["dimension"]:
+            dim_text = " ".join(
+                [
+                    entry.dimension.lower(),
+                    _catalog_dimension_label(entry.dimension).lower(),
+                    entry.print_size.lower(),
+                    entry.name.lower(),
+                ]
+            )
+            if filters["dimension"] not in dim_text:
+                continue
+        if filters["weight"]:
+            weight_bits = [
+                str(entry.weight_gsm or "").lower(),
+                entry.media_weight.lower(),
+                entry.name.lower(),
+                f"{entry.weight_lb}#".lower() if entry.weight_lb else "",
+            ]
+            if not any(filters["weight"] in bit for bit in weight_bits if bit):
+                continue
+        if filters["media_type"] and filters["media_type"] not in (
+            entry.media_type.lower()
+        ):
+            continue
+        if filters["media_color"] and filters["media_color"] not in (
+            f"{entry.media_color} {entry.color}".lower()
+        ):
+            continue
+        results.append(entry)
+    return sorted(results, key=lambda item: (item.name.lower(), item.pcmid, item.id))
+
+
+def catalog_entry_fields(entry: CatalogEntry, *, now=None) -> dict:
+    """All press-derived PaperStock fields populated from one catalog entry."""
+    dims = parse_catalog_dimension(entry.dimension)
+    sheet_width, sheet_height = dims if dims is not None else (None, None)
+    return {
+        "fiery_pcmid": entry.pcmid or entry.id,
+        "fiery_catalog_name": entry.name,
+        "fiery_media_type": entry.media_type,
+        "fiery_media_weight": entry.media_weight,
+        "fiery_weight_gsm": entry.weight_gsm,
+        "fiery_media_color": entry.media_color,
+        "fiery_print_size": entry.print_size,
+        "fiery_dimension": entry.dimension,
+        "fiery_ppd_settings": dict(entry.ppd_settings),
+        "fiery_synced_at": now or timezone.now(),
+        "sheet_width": sheet_width,
+        "sheet_height": sheet_height,
+        "needs_manual_mapping": False,
+    }
+
+
+def apply_catalog_entry(
+    stock: PaperStock,
+    entry: CatalogEntry | dict,
+    *,
+    activate: bool = False,
+    save: bool = False,
+    now=None,
+) -> PaperStock:
+    """Populate every press-derived field on *stock* from a catalog entry.
+
+    Local identity, pricing, print-preset, and active fields are left alone
+    unless ``activate=True`` explicitly requests activation.
+    """
+    if isinstance(entry, dict):
+        entry = parse_catalog_entry(entry)
+    fields = catalog_entry_fields(entry, now=now)
+    for field, value in fields.items():
+        setattr(stock, field, value)
+    if activate:
+        stock.active = True
+    if save:
+        stock.save()
+    return stock
+
+
+def find_catalog_entry(
+    pcmid: str,
+    *,
+    entries: list[CatalogEntry] | None = None,
+    catalog: list[dict] | None = None,
+    client=None,
+) -> CatalogEntry | None:
+    entries = (
+        entries
+        if entries is not None
+        else (
+            [parse_catalog_entry(raw) for raw in catalog]
+            if catalog is not None
+            else load_catalog_entries(client=client)
+        )
+    )
+    return catalog_entries_by_key(entries).get(str(pcmid or "").strip())
+
+
+def suggest_stock_key(
+    entry: CatalogEntry | dict, *, existing_keys: set[str] | list[str] | None = None
+) -> str:
+    if isinstance(entry, dict):
+        entry = parse_catalog_entry(entry)
+    base = entry.name or entry.pcmid or "stock"
+    slug = re.sub(r"[^a-z0-9]+", "-", base.lower()).strip("-") or f"fiery-{entry.pcmid}"
+    slug = slug[:100]
+    existing = set(existing_keys or ())
+    if slug not in existing:
+        return slug
+    counter = 2
+    while True:
+        suffix = f"-{counter}"
+        candidate = f"{slug[: 100 - len(suffix)]}{suffix}"
+        if candidate not in existing:
+            return candidate
+        counter += 1
+
+
+def catalog_entry_collisions(
+    pcmid: str, *, exclude_pk: int | None = None
+) -> list[PaperStock]:
+    """Other PaperStock rows already linked to the same catalog pcmid."""
+    pcmid = str(pcmid or "").strip()
+    if not pcmid:
+        return []
+    rows = PaperStock.objects.exclude(fiery_pcmid="").filter(fiery_pcmid=pcmid)
+    if exclude_pk is not None:
+        rows = rows.exclude(pk=exclude_pk)
+    return list(rows.order_by("key"))
+
+
+def catalog_coverage(stocks: list[PaperStock] | None = None) -> dict:
+    """Coverage check/list of PaperStock rows with and without a fiery_pcmid."""
+    rows = list(stocks if stocks is not None else PaperStock.objects.order_by("key"))
+
+    def row_summary(stock: PaperStock) -> dict:
+        return {
+            "key": stock.key,
+            "name": stock.name,
+            "active": bool(stock.active),
+            "fiery_pcmid": stock.fiery_pcmid or "",
+            "fiery_catalog_name": stock.fiery_catalog_name or "",
+            "needs_manual_mapping": bool(stock.needs_manual_mapping),
+            "sync_status": stock.sync_status,
+        }
+
+    mapped = [row_summary(stock) for stock in rows if stock.fiery_pcmid]
+    unmapped = [row_summary(stock) for stock in rows if not stock.fiery_pcmid]
+    return {
+        "total": len(rows),
+        "mapped_count": len(mapped),
+        "unmapped_count": len(unmapped),
+        "active_count": sum(1 for stock in rows if stock.active),
+        "active_mapped_count": sum(
+            1 for stock in rows if stock.active and stock.fiery_pcmid
+        ),
+        "active_unmapped_count": sum(
+            1 for stock in rows if stock.active and not stock.fiery_pcmid
+        ),
+        "needs_manual_mapping_count": sum(
+            1 for stock in rows if stock.needs_manual_mapping
+        ),
+        "mapped": mapped,
+        "unmapped": unmapped,
+        "needs_manual_mapping": [
+            stock.key for stock in rows if stock.needs_manual_mapping
+        ],
+    }
+
+
 def apply_catalog_matches(
     report: dict, catalog: list[dict], *, dry_run=False
 ) -> list[str]:
-    """Upsert press identity fields for unambiguous matches only."""
-    entries = {parse_catalog_entry(raw).id: parse_catalog_entry(raw) for raw in catalog}
-    stocks = {stock.key: stock for stock in PaperStock.objects.all()}
+    """Upsert catalog-derived press fields for matched and linked stocks.
+
+    Unambiguous matches are linked (and reactivated); stocks already carrying a
+    pcmid have their press-derived fields refreshed from the current catalog
+    entry. Local identity/pricing/print-preset fields are never touched.
+    """
+    parsed = [parse_catalog_entry(raw) for raw in catalog]
+    entries_by_id = {entry.id: entry for entry in parsed}
+    entries_by_pcmid = {entry.pcmid: entry for entry in parsed if entry.pcmid}
+    stocks = list(PaperStock.objects.order_by("key"))
+    stocks_by_key = {stock.key: stock for stock in stocks}
     updated: list[str] = []
     now = datetime.now(UTC)
+
+    def _lookup_entry(stock: PaperStock) -> CatalogEntry | None:
+        pcmid = (stock.fiery_pcmid or "").strip()
+        if not pcmid:
+            return None
+        return entries_by_pcmid.get(pcmid) or entries_by_id.get(pcmid)
+
+    pending: dict[int, tuple[PaperStock, dict, bool]] = {}
     for match in report.get("matched", []):
-        stock = stocks.get(match["stock_key"])
-        entry = entries.get(match["catalog_id"])
+        stock = stocks_by_key.get(match["stock_key"])
+        entry = entries_by_id.get(match["catalog_id"])
         if stock is None or entry is None:
             continue
-        if dry_run:
-            updated.append(stock.key)
+        fields = catalog_entry_fields(entry, now=now)
+        fields["active"] = True
+        pending[stock.pk] = (stock, fields, True)
+
+    for stock in stocks:
+        if stock.pk in pending:
             continue
-        stock.fiery_pcmid = entry.pcmid
-        stock.fiery_catalog_name = entry.name
-        stock.fiery_media_type = entry.media_type
-        stock.fiery_media_weight = entry.media_weight
-        stock.fiery_weight_gsm = entry.weight_gsm
-        stock.fiery_media_color = entry.media_color
-        stock.fiery_print_size = entry.print_size
-        stock.fiery_dimension = entry.dimension
-        stock.fiery_synced_at = now
-        stock.save(update_fields=list(FIERY_IDENTITY_FIELDS))
+        entry = _lookup_entry(stock)
+        if entry is None:
+            continue
+        fields = catalog_entry_fields(entry, now=now)
+        pending[stock.pk] = (stock, fields, False)
+
+    for stock, fields, _matched in pending.values():
         updated.append(stock.key)
+        if dry_run:
+            continue
+        for field, value in fields.items():
+            setattr(stock, field, value)
+        save_fields = set(FIERY_IDENTITY_FIELDS)
+        if "active" in fields:
+            save_fields.add("active")
+        save_fields.add("needs_manual_mapping")
+        stock.save(update_fields=sorted(save_fields))
     return updated
 
 
@@ -597,10 +953,51 @@ def sync_paper_catalog(catalog=None, *, dry_run=False, client=None) -> dict:
     stocks = list(PaperStock.objects.order_by("key"))
     report = build_match_report(stocks, catalog)
     public_report = {k: v for k, v in report.items() if not k.startswith("_")}
+    matched_keys = {item["stock_key"] for item in report.get("matched", [])}
     updated = apply_catalog_matches(report, catalog, dry_run=dry_run)
+    refreshed = [key for key in updated if key not in matched_keys]
+
+    parsed = [parse_catalog_entry(raw) for raw in catalog]
+    known_pcmids = {entry.pcmid for entry in parsed if entry.pcmid} | {
+        entry.id for entry in parsed if entry.id
+    }
+    missing_catalog = sorted(
+        stock.key
+        for stock in stocks
+        if stock.fiery_pcmid and stock.fiery_pcmid not in known_pcmids
+    )
+    current_stocks = stocks if dry_run else list(PaperStock.objects.order_by("key"))
+    deactivated: list[str] = []
+    needs_manual: list[str] = []
+    now = datetime.now(UTC)
+    for stock in current_stocks:
+        if stock.fiery_pcmid:
+            continue
+        if dry_run and stock.key in matched_keys:
+            continue
+        if dry_run:
+            needs_manual.append(stock.key)
+            if stock.active:
+                deactivated.append(stock.key)
+            continue
+        fields: list[str] = ["needs_manual_mapping", "fiery_synced_at"]
+        if stock.active:
+            stock.active = False
+            fields.append("active")
+            deactivated.append(stock.key)
+        stock.needs_manual_mapping = True
+        stock.fiery_synced_at = now
+        stock.save(update_fields=fields)
+        needs_manual.append(stock.key)
+
+    public_report["coverage"] = catalog_coverage()
     return {
         "dry_run": dry_run,
         "updated": updated,
+        "refreshed": refreshed,
+        "deactivated": deactivated,
+        "needs_manual_mapping": needs_manual,
+        "missing_catalog": missing_catalog,
         "report": public_report,
     }
 
@@ -613,4 +1010,5 @@ def paper_catalog_shadow_report(catalog=None, *, client=None) -> dict:
     report = build_match_report(stocks, catalog)
     public_report = {k: v for k, v in report.items() if not k.startswith("_")}
     public_report["local_pricing_check"] = _pricing_mismatches(stocks)
+    public_report["coverage"] = catalog_coverage(stocks)
     return public_report
