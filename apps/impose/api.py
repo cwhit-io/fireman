@@ -75,7 +75,7 @@ def list_products(request):
     products = (
         Product.objects.filter(is_active=True)
         .select_related("category")
-        .order_by("name")
+        .in_size_order()
     )
     # Defensive: zero-option products are deactivated by curation/data
     # migration, but are also excluded from the API so no picker can select

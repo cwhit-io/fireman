@@ -77,7 +77,7 @@ def estimate_options(request):
             "label": p.label,
             "category_id": p.category_id,
         }
-        for p in Product.objects.filter(is_active=True).order_by("name")
+        for p in Product.objects.filter(is_active=True).in_size_order()
     ]
     ink = [{"value": value, "label": label} for value, label in INK_CHOICES]
     return {

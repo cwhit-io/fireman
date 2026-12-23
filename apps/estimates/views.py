@@ -121,7 +121,7 @@ def _product_picker() -> tuple[list[dict], list[dict]]:
 
     products = []
     options = []
-    rows = Product.objects.filter(is_active=True).order_by("category__name", "name")
+    rows = Product.objects.filter(is_active=True).in_size_order("category__name")
     for product in rows:
         groups = derive_option_groups(product)
         if not groups:

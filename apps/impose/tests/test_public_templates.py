@@ -57,7 +57,8 @@ def test_published_products_grouped_by_category_with_counts_and_icons(client):
     for name in ("Long Strip", "Wide Card", "Square Thing", "Odd Leftover"):
         assert name in body
     assert "2 × 6 in" in body
-    assert "6 × 4 in" in body
+    # Labels are normalized short side first: 6x4 stored renders as "4 × 6 in".
+    assert "4 × 6 in" in body
     # Pills carry per-group counts and the grand total.
     assert "All<small>4</small>" in body
     assert "Bookmark<small>1</small>" in body

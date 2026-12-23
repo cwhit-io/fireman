@@ -37,8 +37,8 @@ def mailmerge_option_rows() -> tuple[list[dict], list[dict]]:
     """
     products: list[dict] = []
     options: list[dict] = []
-    rows = Product.objects.filter(is_active=True, allow_mailmerge=True).order_by(
-        "category__name", "name"
+    rows = Product.objects.filter(is_active=True, allow_mailmerge=True).in_size_order(
+        "category__name"
     )
     for product in rows:
         groups = derive_option_groups(product)

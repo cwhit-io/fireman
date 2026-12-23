@@ -1,6 +1,12 @@
 from django.db import models
+from django.db.models.functions import Greatest, Least
 
 POINTS_PER_INCH = 72.0
+
+
+def _format_inches(value: float) -> str:
+    """Format inches rounded to 2 decimals, trailing zeros stripped."""
+    return f"{value:.2f}".rstrip("0").rstrip(".")
 
 
 def shape_preview_box(width, height, longest=36):
@@ -27,8 +33,27 @@ class ProductCategory(models.Model):
         return self.name
 
 
+class ProductQuerySet(models.QuerySet):
+    def in_size_order(self, *prefix):
+        """Order smallest to biggest by orientation-normalized cut size.
+
+        Products can be stored in either orientation (e.g. 3.5x5 as
+        360x252 or 252x360), so sort by the short side then the long side.
+        ``prefix`` fields (e.g. ``"category__name"``) sort first.
+        """
+        return self.order_by(
+            *prefix,
+            Least("final_width", "final_height"),
+            Greatest("final_width", "final_height"),
+        )
+
+
 class Product(models.Model):
-    """One row per final (cut) size — the sellable product identity.
+    """One row per sellable product.
+
+    Several products can share a final (cut) size — e.g. an 8.5 × 11 in
+    postcard and an 8.5 × 11 in flyer — each with its own default cutter
+    profile.
 
     The Option A print structure: a Product's sellable options are the
     active CutterProfiles whose cut dimensions equal ``final_width`` /
@@ -96,26 +121,30 @@ class Product(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    objects = ProductQuerySet.as_manager()
+
     class Meta:
         ordering = ["final_width", "final_height"]
         verbose_name = "Product"
         verbose_name_plural = "Products"
-        constraints = [
-            models.UniqueConstraint(
-                fields=["final_width", "final_height"],
-                name="impose_product_unique_final_size",
-            )
-        ]
 
     def __str__(self):
         return self.name
 
     @property
     def label(self):
-        """Human-readable final dimensions, e.g. '3.5 × 2 in'."""
-        w = round(float(self.final_width) / POINTS_PER_INCH, 4)
-        h = round(float(self.final_height) / POINTS_PER_INCH, 4)
-        return f"{w:g} × {h:g} in"
+        """Human-readable final dimensions, short side first, e.g. '2 × 3.5 in'.
+
+        Rounded to 2 decimals with trailing zeros stripped so Am646 mm
+        conversions display as intended inches (17.252 → '17.25').
+        """
+        short, long_ = sorted(
+            (float(self.final_width), float(self.final_height))
+        )
+        return (
+            f"{_format_inches(short / POINTS_PER_INCH)}"
+            f" × {_format_inches(long_ / POINTS_PER_INCH)} in"
+        )
 
     @property
     def width_in(self):

@@ -533,7 +533,7 @@ class EstimateLineForm(forms.Form):
         )
         self.fields["product"].choices = [("", "Choose a size…")] + [
             (str(p.pk), p.name)
-            for p in Product.objects.filter(is_active=True).order_by("name")
+            for p in Product.objects.filter(is_active=True).in_size_order()
         ]
         self.fields["option"].choices = [("", "Choose a layout…")] + [
             (str(c.pk), c.name)

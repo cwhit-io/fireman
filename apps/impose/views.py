@@ -47,7 +47,7 @@ def print_templates(request):
     products_qs = (
         Product.objects.filter(is_published=True, is_active=True)
         .select_related("category")
-        .order_by("category__name", "name")
+        .in_size_order("category__name")
     )
 
     # Build a list of (category_name, [products]) groups.
