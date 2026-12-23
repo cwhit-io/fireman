@@ -112,6 +112,12 @@ CATEGORY_CONFLICT_PRIORITY = {
 # rather than creating a near-duplicate Product.
 NEAR_PRODUCT_TOLERANCE_PT = Decimal("0.2")
 
+# Old-only Product identities the owner explicitly wants hidden even though
+# the new batch contains templates with the same finished cut size (slots 82
+# 11.5x16.5 and 83 11.5x17.25). New Products are created for those slots and
+# the old rows/jobs stay hidden and preserved.
+OLD_ONLY_PRODUCT_NAMES = frozenset({"Poster w/ Bleed", "Sign Holder"})
+
 SOURCE_MODE_WIZARD = "WIZARD"
 SOURCE_MODE_DIRECT = "DIRECT"
 
@@ -764,15 +770,20 @@ def _canonical_product(candidates: list[Product]) -> Product:
 def _find_product_for_group(
     all_products: list[Product], norm: tuple[Decimal, Decimal]
 ) -> tuple[Product | None, bool]:
-    exact = [
+    reusable_products = [
         product
         for product in all_products
+        if product.name not in OLD_ONLY_PRODUCT_NAMES
+    ]
+    exact = [
+        product
+        for product in reusable_products
         if normalized_dims((product.final_width, product.final_height)) == norm
     ]
     if exact:
         return _canonical_product(exact), False
     near = []
-    for product in all_products:
+    for product in reusable_products:
         product_norm = normalized_dims((product.final_width, product.final_height))
         if product_norm is None:
             continue
@@ -1050,10 +1061,29 @@ def _import_batch_inner(
                         }
                     )
         else:
+            final_width, final_height = representative_w, representative_h
+            orientation_swapped = False
+            if Product.objects.filter(
+                final_width=final_width, final_height=final_height
+            ).exists():
+                # The exact-size row belongs to an excluded old-only Product
+                # (e.g. Poster w/ Bleed / Sign Holder). Ember's Product unique
+                # constraint is orientation-specific while option matching is
+                # orientation-normalized, so create the new Product rotated.
+                final_width, final_height = final_height, final_width
+                orientation_swapped = True
+                if Product.objects.filter(
+                    final_width=final_width, final_height=final_height
+                ).exists():
+                    raise TemplateImportError(
+                        "Cannot create Product for finished size "
+                        f"{representative_w}x{representative_h}: both orientations "
+                        "are occupied by non-reusable old Products."
+                    )
             product = Product.objects.create(
                 name=_product_name(specs, group_category),
-                final_width=representative_w,
-                final_height=representative_h,
+                final_width=final_width,
+                final_height=final_height,
                 category=categories[group_category],
                 is_published=True,
                 is_active=True,
@@ -1066,6 +1096,7 @@ def _import_batch_inner(
                     "final_height": str(product.final_height),
                     "category": group_category,
                     "profile_slots": [spec.slot for spec in specs],
+                    "orientation_swapped": orientation_swapped,
                 }
             )
         included_products[product.pk] = product

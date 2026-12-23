@@ -271,6 +271,22 @@ def test_apply_imports_batch_reuses_products_and_hides_old(catalog_env):
         is_active=False,
         is_published=False,
     )
+    # Old-only Products whose cut size now matches new slots 82/83 must stay
+    # hidden; fresh Products are created for the new Flyer templates.
+    old_poster = Product.objects.create(
+        name="Poster w/ Bleed",
+        final_width=Decimal("828.000"),
+        final_height=Decimal("1242.144"),
+        is_active=False,
+        is_published=False,
+    )
+    old_sign = Product.objects.create(
+        name="Sign Holder",
+        final_width=Decimal("828.000"),
+        final_height=Decimal("1188.000"),
+        is_active=False,
+        is_published=False,
+    )
 
     summary = import_batch(catalog_env.batch, apply=True)
     assert summary["applied"] is True
@@ -304,6 +320,8 @@ def test_apply_imports_batch_reuses_products_and_hides_old(catalog_env):
     reused_bc.refresh_from_db()
     near_product.refresh_from_db()
     near_duplicate.refresh_from_db()
+    old_poster.refresh_from_db()
+    old_sign.refresh_from_db()
     legacy_program_insert.refresh_from_db()
     legacy_pi_job.refresh_from_db()
     assert old_profile.active is False
@@ -320,6 +338,20 @@ def test_apply_imports_batch_reuses_products_and_hides_old(catalog_env):
     assert near_product.final_width == Decimal("396.000")
     assert near_product.final_height == Decimal("306.144")
     assert near_duplicate.is_active is False
+    assert old_poster.is_active is False
+    assert old_poster.is_published is False
+    assert old_sign.is_active is False
+    assert old_sign.is_published is False
+    new_poster = Product.objects.get(
+        name='11.5x17.25" poster', is_active=True, is_published=True
+    )
+    new_sign = Product.objects.get(
+        name='11.5x16.5" sign', is_active=True, is_published=True
+    )
+    assert new_poster.category.name == "Flyer"
+    assert new_sign.category.name == "Flyer"
+    assert new_poster.pk != old_poster.pk
+    assert new_sign.pk != old_sign.pk
 
     assert legacy_program_insert.active is True
     assert legacy_program_insert.print_barcode is False
