@@ -1,26 +1,30 @@
-"""Import the owner's Ember slots 68-110 template batch and curate the catalog.
+"""Import the owner's Ember slots 68-113 template batch and curate the catalog.
 
 The batch is described by three owner files bundled in
-``apps/impose/data/slots_68_110``:
+``apps/impose/data/slots_68_113``:
 
-* ``Ember_Impose_Templates_Slots68-110.json`` (authoritative names, metadata,
+* ``Ember_Impose_Templates_Slots68-113.json`` (authoritative names, metadata,
   finished sizes, grid, trim/gutter/cut/crease positions and cells),
-* ``Ember_Impose_Templates_Slots68-110.csv`` (flat mirror of the JSON), and
-* ``Ember_Impose_Slots68-110.Am646`` (Duplo DC-646 250-record file providing
+* ``Ember_Impose_Templates_Slots68-113.csv`` (flat mirror of the JSON), and
+* ``Ember_Impose_Slots68-113.Am646`` (Duplo DC-646 250-record file providing
   exact 0.1 mm line units, machine/slot settings and flags).
 
 Import behavior (idempotent, scoped to JSON ``slot_range``):
 
 * Creates/updates one active ``CutterProfile`` per template with ``duplo_code``
-  equal to the three-digit slot/barcode (068-110), exact geometry derived from
-  the Am646 units (with the six sparse DIRECT-mode records completed from the
+  equal to the three-digit slot/barcode (068-113), exact geometry derived from
+  the Am646 units (with the sparse DIRECT-mode records completed from the
   JSON), exact Duplo settings, crease lines, ``bleed=0`` and auto barcode.
+* Adds/updates the no-barcode Program Inserts cutter profile (5.5x8.5 4-up on
+  an 11x17 sheet: ``duplo_code=""``, ``print_barcode=False``, zero margins/
+  gutters/bleed) as an option on the 5.5x8.5 Product using 11x17 stock.
 * Archives (``active=False``, never deletes) every other CutterProfile so no
   old layout can feed derived product options.
 * Groups the batch by orientation-normalized finished cut size, reuses the
   canonical existing Product where the size matches (including one documented
   0.2 pt rounding reconciliation), creates the missing Products, assigns
-  owner categories, clears stale defaults, and hides (``is_active=False`` and
+  owner categories, seeds a valid default cutter profile + paper stock on
+  every listed Product, and hides (``is_active=False`` and
   ``is_published=False``, never deletes) every other Product.
 
 Callers are expected to take a database backup (e.g. ``pg_dump``) before
@@ -50,21 +54,31 @@ from apps.cutter.duplo import (
 )
 from apps.cutter.duplo_geometry import validate_duplo_profile
 from apps.cutter.models import CutterProfile
+from apps.estimates.models import PaperStock
 from apps.impose.barcode import (
     artwork_rects_for_geometry,
     resolve_barcode_placement,
 )
-from apps.impose.jobspec import resolve_profile_geometry
+from apps.impose.jobspec import (
+    JobSpecError,
+    resolve_option_job_spec,
+    resolve_profile_geometry,
+)
 from apps.impose.models import Product, ProductCategory
-from apps.impose.options import derive_options, normalized_dims
+from apps.impose.options import (
+    default_option,
+    derive_option_groups,
+    derive_options,
+    normalized_dims,
+)
 
 POINTS_PER_INCH = 72.0
 MM_PER_INCH = 25.4
 
-DATA_DIR = Path(__file__).resolve().parent / "data" / "slots_68_110"
-DEFAULT_JSON = DATA_DIR / "Ember_Impose_Templates_Slots68-110.json"
-DEFAULT_CSV = DATA_DIR / "Ember_Impose_Templates_Slots68-110.csv"
-DEFAULT_AM646 = DATA_DIR / "Ember_Impose_Slots68-110.Am646"
+DATA_DIR = Path(__file__).resolve().parent / "data" / "slots_68_113"
+DEFAULT_JSON = DATA_DIR / "Ember_Impose_Templates_Slots68-113.json"
+DEFAULT_CSV = DATA_DIR / "Ember_Impose_Templates_Slots68-113.csv"
+DEFAULT_AM646 = DATA_DIR / "Ember_Impose_Slots68-113.Am646"
 
 CATEGORY_BY_CODE = {
     "BC": "Business Card",
@@ -77,16 +91,19 @@ CATEGORY_BY_CODE = {
 }
 
 # Deterministic tie-break when one finished size has templates in two
-# categories. The documented conflict is slot 85 (GC_A2_4up) vs slot 98
-# (PC_5.5x8.5_4up); the existing 5.5x8.5 Product is "Half Page Postcard", so
-# Postcard wins and the folded greeting-card variant stays an option.
+# categories. The documented conflicts in the 68-113 batch are:
+#   * 3.5x4: slot 70 BC_3.5x4_12up (Business Card) vs slot 94 PC_3.5x4_12up
+#     (Postcard) -> Business Card (existing Product 20 identity).
+#   * 5.5x8.5: slot 87 GC_A2_4up (Greeting Card) vs slot 101 PC_5.5x8.5_4up
+#     (Postcard) -> Postcard (existing Product 31 identity; Program Inserts
+#     also shares this finished size).
 CATEGORY_CONFLICT_PRIORITY = {
-    "Postcard": 0,
-    "Flyer": 1,
-    "Greeting Card": 2,
-    "Rack Card": 3,
-    "Bookmark": 4,
-    "Business Card": 5,
+    "Business Card": 0,
+    "Postcard": 1,
+    "Flyer": 2,
+    "Greeting Card": 3,
+    "Rack Card": 4,
+    "Bookmark": 5,
     "Square Card": 6,
 }
 
@@ -97,6 +114,9 @@ NEAR_PRODUCT_TOLERANCE_PT = Decimal("0.2")
 
 SOURCE_MODE_WIZARD = "WIZARD"
 SOURCE_MODE_DIRECT = "DIRECT"
+
+PROGRAM_INSERT_NAME = "Program Inserts"
+PROGRAM_INSERT_SHEET_KEY = "11x17-60-omnilux"
 
 
 class TemplateImportError(ValueError):
@@ -154,6 +174,76 @@ def _parse_mm_list(raw: str) -> list[float]:
 
 def _expected_profile_name(template: dict[str, Any]) -> str:
     return str(template["name"]).strip()
+
+
+def _program_insert_values() -> dict[str, Any]:
+    """CutterProfile fields for the no-barcode Program Inserts layout."""
+    return {
+        "name": PROGRAM_INSERT_NAME,
+        "duplo_code": "",
+        "active": True,
+        "notes": ("Program Inserts · 5.5×8.5 4-up on 11×17 sheet · no Duplo barcode"),
+        "sheet_width": Decimal("792.000"),
+        "sheet_height": Decimal("1224.000"),
+        "cut_width": Decimal("396.000"),
+        "cut_height": Decimal("612.000"),
+        "bleed": Decimal("0.000"),
+        "margin_top": Decimal("0.000"),
+        "margin_right": Decimal("0.000"),
+        "margin_bottom": Decimal("0.000"),
+        "margin_left": Decimal("0.000"),
+        "gutter_horizontal": Decimal("0.000"),
+        "gutter_vertical": Decimal("0.000"),
+        "columns": 2,
+        "rows": 2,
+        "crease_lines": [],
+        "slit_lines": [],
+        "perforation_lines": [],
+        "duplo_settings": {},
+        "barcode_x": None,
+        "barcode_y": None,
+        "barcode_width": Decimal("102.331"),
+        "barcode_height": Decimal("17.008"),
+        "print_barcode": False,
+    }
+
+
+def _verify_program_insert() -> None:
+    values = _program_insert_values()
+    geometry, warnings = resolve_profile_geometry(
+        _profile_namespace(values), validate_fit=False, warn=True
+    )
+    if warnings:
+        raise TemplateImportError(
+            "Program Insert geometry resolver warnings: " + "; ".join(warnings)
+        )
+    if (
+        geometry.sheet_width,
+        geometry.sheet_height,
+        geometry.cut_width,
+        geometry.cut_height,
+        geometry.columns,
+        geometry.rows,
+    ) != (792.0, 1224.0, 396.0, 612.0, 2, 2):
+        raise TemplateImportError(
+            "Program Insert geometry is not 5.5x8.5 4-up on 11x17."
+        )
+    if (
+        geometry.bleed
+        or geometry.margin_top
+        or geometry.margin_right
+        or geometry.margin_bottom
+        or geometry.margin_left
+        or geometry.gutter_horizontal
+        or geometry.gutter_vertical
+    ):
+        raise TemplateImportError(
+            "Program Insert must have no bleed, margins, or gutters."
+        )
+    if values["print_barcode"] or values["duplo_code"]:
+        raise TemplateImportError(
+            "Program Insert must have no Duplo code and print_barcode=False."
+        )
 
 
 def load_batch(
@@ -298,6 +388,7 @@ def load_batch(
         raise TemplateImportError(
             "Batch does not satisfy Duplo barcode lead clearance (minimum 9 mm)."
         )
+    _verify_program_insert()
 
     return TemplateBatch(
         templates=tuple(specs),
@@ -504,7 +595,7 @@ def _profile_values(
         )
     category_name = CATEGORY_BY_CODE[category_code]
     note = (
-        f"Ember slots 68-110 · slot {template['slot']} · {category_name} · "
+        f"Ember slots 68-113 · slot {template['slot']} · {category_name} · "
         f"{template['mode']}"
     )
     description = str(template.get("description") or "").strip()
@@ -640,26 +731,15 @@ def _product_name(specs: list[TemplateSpec], category_name: str) -> str:
 
 def _resolve_category(
     specs: list[TemplateSpec],
-    existing_product: Product | None,
 ) -> tuple[str, dict[str, Any] | None]:
     categories = sorted({spec.category_name for spec in specs})
     if len(categories) == 1:
         return categories[0], None
-    chosen = None
-    reason = ""
-    if (
-        existing_product is not None
-        and existing_product.category_id
-        and existing_product.category.name in categories
-    ):
-        chosen = existing_product.category.name
-        reason = "existing Product category"
-    else:
-        chosen = min(
-            categories,
-            key=lambda name: (CATEGORY_CONFLICT_PRIORITY.get(name, 99), name),
-        )
-        reason = "category priority tie-break"
+    chosen = min(
+        categories,
+        key=lambda name: (CATEGORY_CONFLICT_PRIORITY.get(name, 99), name),
+    )
+    reason = "category priority tie-break"
     conflict = {
         "slots": [spec.slot for spec in specs],
         "categories": categories,
@@ -706,6 +786,78 @@ def _find_product_for_group(
     return None, False
 
 
+def _upsert_program_insert() -> tuple[CutterProfile, str]:
+    values = _program_insert_values()
+    matches = list(CutterProfile.objects.filter(name=PROGRAM_INSERT_NAME))
+    if len(matches) > 1:
+        raise TemplateImportError(
+            f"Multiple CutterProfiles already share name {PROGRAM_INSERT_NAME!r}."
+        )
+    if not matches:
+        profile = CutterProfile(**values)
+        profile.full_clean()
+        profile.save()
+        return profile, "created"
+    profile = matches[0]
+    for field, value in values.items():
+        setattr(profile, field, value)
+    profile.full_clean()
+    profile.save()
+    return profile, "updated"
+
+
+def _choose_default_option(
+    product: Product,
+    groups: list[Any],
+    spec_by_profile_pk: dict[int, TemplateSpec],
+    program_insert_profile_id: int,
+) -> tuple[Any, Any]:
+    """Pick a deterministic valid default profile+stock pair for *product*."""
+    product_category = product.category.name if product.category_id else None
+
+    def profile_rank(group: Any) -> tuple[int, int, int, int]:
+        profile = group.cutter_profile
+        if profile.pk == program_insert_profile_id:
+            return (1, 0, 9999, profile.pk)
+        spec = spec_by_profile_pk.get(profile.pk)
+        mismatch = (
+            0 if spec is not None and spec.category_name == product_category else 1
+        )
+        return (0, mismatch, spec.slot if spec is not None else 9999, profile.pk)
+
+    chosen_group = min(groups, key=profile_rank)
+    sheet_dims = sorted(
+        (
+            float(chosen_group.cutter_profile.sheet_width),
+            float(chosen_group.cutter_profile.sheet_height),
+        )
+    )
+    if sheet_dims == [936.0, 1368.0]:
+        preferred_stock_key = "13x19-130-finch-cover"
+    elif sheet_dims == [792.0, 1224.0]:
+        preferred_stock_key = PROGRAM_INSERT_SHEET_KEY
+    else:
+        preferred_stock_key = ""
+    options = sorted(
+        chosen_group.options,
+        key=lambda option: (
+            0 if option.paper_stock_key == preferred_stock_key else 1,
+            option.paper_stock_key,
+            option.paper_stock_id,
+        ),
+    )
+    existing_stock_ids = {option.paper_stock_id for option in chosen_group.options}
+    if product.default_paper_stock_id in existing_stock_ids:
+        chosen_option = next(
+            option
+            for option in chosen_group.options
+            if option.paper_stock_id == product.default_paper_stock_id
+        )
+    else:
+        chosen_option = options[0]
+    return chosen_group, chosen_option
+
+
 def import_batch(
     batch: TemplateBatch,
     *,
@@ -744,7 +896,8 @@ def _import_batch_inner(
         "products_hidden": [],
         "category_conflicts": [],
         "category_changes": [],
-        "defaults_cleared": [],
+        "defaults_seeded": [],
+        "program_insert": None,
         "warnings": [],
     }
 
@@ -783,7 +936,22 @@ def _import_batch_inner(
             )
         imported_profiles[spec.slot] = profile
 
-    imported_profile_ids = {profile.pk for profile in imported_profiles.values()}
+    batch_profile_ids = {profile.pk for profile in imported_profiles.values()}
+    program_insert_profile, program_insert_action = _upsert_program_insert()
+    imported_profile_ids = batch_profile_ids | {program_insert_profile.pk}
+    summary["program_insert"] = {
+        "profile_id": program_insert_profile.pk,
+        "name": program_insert_profile.name,
+        "action": program_insert_action,
+        "duplo_code": program_insert_profile.duplo_code,
+        "print_barcode": program_insert_profile.print_barcode,
+        "sheet_width": str(program_insert_profile.sheet_width),
+        "sheet_height": str(program_insert_profile.sheet_height),
+        "cut_width": str(program_insert_profile.cut_width),
+        "cut_height": str(program_insert_profile.cut_height),
+        "columns": program_insert_profile.columns,
+        "rows": program_insert_profile.rows,
+    }
     if archive_others:
         other_profiles = list(
             CutterProfile.objects.exclude(pk__in=imported_profile_ids).order_by("id")
@@ -817,7 +985,7 @@ def _import_batch_inner(
     for norm in sorted(groups.keys()):
         specs = sorted(groups[norm], key=lambda spec: spec.slot)
         existing, near = _find_product_for_group(all_products, norm)
-        group_category, conflict = _resolve_category(specs, existing)
+        group_category, conflict = _resolve_category(specs)
         if conflict is not None:
             summary["category_conflicts"].append(conflict)
         first_profile = imported_profiles[specs[0].slot]
@@ -903,27 +1071,30 @@ def _import_batch_inner(
         included_products[product.pk] = product
         included_specs_by_product.setdefault(product.pk, []).extend(specs)
 
-    # Clear stale defaults and verify every included Product has options.
+    # Seed a valid default profile + stock for every listed Product.
+    spec_by_profile_pk = {
+        imported_profiles[spec.slot].pk: spec for spec in batch.templates
+    }
     for product in included_products.values():
-        options = derive_options(product)
-        if not options:
+        groups_for_product = derive_option_groups(product)
+        if not groups_for_product:
             raise TemplateImportError(
                 f"Product {product.pk} {product.name!r} derived zero options."
             )
-        valid_pairs = {
-            (option.cutter_profile_id, option.paper_stock_id) for option in options
-        }
-        default_pair = (
+        chosen_group, chosen_option = _choose_default_option(
+            product,
+            groups_for_product,
+            spec_by_profile_pk,
+            program_insert_profile.pk,
+        )
+        previous_pair = (
             product.default_cutter_profile_id,
             product.default_paper_stock_id,
         )
-        if (
-            product.default_cutter_profile_id is not None
-            or product.default_paper_stock_id is not None
-        ) and default_pair not in valid_pairs:
-            old_pair = default_pair
-            product.default_cutter_profile = None
-            product.default_paper_stock = None
+        new_pair = (chosen_group.cutter_profile.pk, chosen_option.paper_stock_id)
+        if previous_pair != new_pair:
+            product.default_cutter_profile = chosen_group.cutter_profile
+            product.default_paper_stock_id = chosen_option.paper_stock_id
             product.save(
                 update_fields=[
                     "default_cutter_profile",
@@ -931,16 +1102,92 @@ def _import_batch_inner(
                     "updated_at",
                 ]
             )
-            summary["defaults_cleared"].append(
+            summary["defaults_seeded"].append(
                 {
                     "product_id": product.pk,
                     "name": product.name,
-                    "old_pair": [
-                        old_pair[0],
-                        old_pair[1],
-                    ],
+                    "profile_id": new_pair[0],
+                    "profile_name": chosen_group.cutter_profile.name,
+                    "paper_stock_id": new_pair[1],
+                    "paper_stock_key": chosen_option.paper_stock_key,
+                    "previous_pair": list(previous_pair),
                 }
             )
+        resolved_default = default_option(product)
+        if (
+            resolved_default is None
+            or (
+                resolved_default.cutter_profile_id,
+                resolved_default.paper_stock_id,
+            )
+            != new_pair
+        ):
+            raise TemplateImportError(
+                f"Product {product.pk} {product.name!r} has no valid default option."
+            )
+
+    # Verify the no-barcode Program Insert is a valid option on its Product.
+    program_insert_values = _program_insert_values()
+    pi_norm = _norm_key(
+        program_insert_values["cut_width"], program_insert_values["cut_height"]
+    )
+    pi_product = next(
+        (
+            product
+            for product in included_products.values()
+            if normalized_dims((product.final_width, product.final_height)) == pi_norm
+        ),
+        None,
+    )
+    if pi_product is None:
+        raise TemplateImportError(
+            "Program Insert finished size has no included Product."
+        )
+    pi_options = [
+        option
+        for option in derive_options(pi_product)
+        if option.cutter_profile_id == program_insert_profile.pk
+    ]
+    if not pi_options:
+        raise TemplateImportError(
+            "Program Insert option is missing from its finished-size Product."
+        )
+    pi_option = next(
+        (
+            option
+            for option in pi_options
+            if option.paper_stock_key == PROGRAM_INSERT_SHEET_KEY
+        ),
+        None,
+    )
+    if pi_option is None:
+        raise TemplateImportError(
+            "Program Insert is not paired with active 11x17-60-omnilux stock."
+        )
+    pi_stock = PaperStock.objects.filter(pk=pi_option.paper_stock_id).first()
+    try:
+        pi_spec = resolve_option_job_spec(
+            cutter_profile=program_insert_profile,
+            paper_stock=pi_stock,
+            template_name=pi_product.name,
+        )
+    except JobSpecError as exc:
+        raise TemplateImportError(f"Program Insert JobSpec failed: {exc}") from exc
+    if pi_spec.geometry.print_barcode or pi_spec.geometry.duplo_code:
+        raise TemplateImportError("Program Insert JobSpec would stamp a barcode.")
+    summary["program_insert"].update(
+        {
+            "product_id": pi_product.pk,
+            "product_name": pi_product.name,
+            "product_category": (
+                pi_product.category.name if pi_product.category_id else None
+            ),
+            "stock_keys": [pi_option.paper_stock_key],
+            "print_barcode": False,
+            "barcode_disabled": True,
+            "product_option_count": len(derive_options(pi_product)),
+        }
+    )
 
     included_ids = set(included_products)
     others = Product.objects.exclude(pk__in=included_ids).filter(
@@ -981,6 +1228,10 @@ def _import_batch_inner(
             raise TemplateImportError(
                 f"Imported Product {product.pk} {product.name!r} has zero options."
             )
+        if default_option(product) is None:
+            raise TemplateImportError(
+                f"Imported Product {product.pk} {product.name!r} has no valid default option."
+            )
     if archive_others:
         hidden_active = Product.objects.exclude(pk__in=included_ids).filter(
             Q(is_active=True) | Q(is_published=True)
@@ -991,6 +1242,9 @@ def _import_batch_inner(
             )
 
     summary["imported_profile_ids"] = sorted(imported_profile_ids)
+    summary["batch_profile_ids"] = sorted(batch_profile_ids)
+    summary["batch_profile_count"] = len(batch_profile_ids)
+    summary["program_insert_profile_id"] = program_insert_profile.pk
     summary["included_product_ids"] = sorted(included_ids)
     summary["active_profile_count"] = len(active_profile_ids)
     summary["active_product_count"] = len(active_products)
@@ -1026,9 +1280,9 @@ def _find_existing_profile(spec: TemplateSpec) -> CutterProfile | None:
 
 def verify_batch_against_database(batch: TemplateBatch) -> dict[str, Any]:
     """Read-only verification of the live DB after an import (for probes)."""
+    active_profiles = list(CutterProfile.objects.filter(active=True).order_by("id"))
     profiles = {
-        profile.duplo_code: profile
-        for profile in CutterProfile.objects.filter(active=True)
+        profile.duplo_code: profile for profile in active_profiles if profile.duplo_code
     }
     missing = [
         spec.barcode_id for spec in batch.templates if spec.barcode_id not in profiles
@@ -1052,14 +1306,58 @@ def verify_batch_against_database(batch: TemplateBatch) -> dict[str, Any]:
             bad_barcode.append(spec.slot)
     if bad_barcode:
         raise TemplateImportError(f"Barcode placement failed for slots: {bad_barcode}")
+    program_inserts = [
+        profile for profile in active_profiles if profile.name == PROGRAM_INSERT_NAME
+    ]
+    if len(program_inserts) != 1:
+        raise TemplateImportError(
+            f"Expected one active {PROGRAM_INSERT_NAME!r} profile; "
+            f"found {len(program_inserts)}."
+        )
+    program_insert = program_inserts[0]
+    if program_insert.print_barcode or program_insert.duplo_code:
+        raise TemplateImportError(
+            "Program Insert must have print_barcode=False and no Duplo code."
+        )
+    expected_active_count = len(batch.templates) + 1
+    if len(active_profiles) != expected_active_count:
+        raise TemplateImportError(
+            f"Expected {expected_active_count} active CutterProfiles; "
+            f"found {len(active_profiles)}."
+        )
     active_products = Product.objects.filter(is_active=True)
     zero_option = [str(p) for p in active_products if not derive_options(p)]
     if zero_option:
         raise TemplateImportError(f"Active products with zero options: {zero_option}")
+    missing_defaults = [
+        str(product) for product in active_products if default_option(product) is None
+    ]
+    if missing_defaults:
+        raise TemplateImportError(
+            f"Active products without a valid default option: {missing_defaults}"
+        )
+    pi_products = [
+        product
+        for product in active_products
+        if any(
+            option.cutter_profile_id == program_insert.pk
+            and option.paper_stock_key == PROGRAM_INSERT_SHEET_KEY
+            for option in derive_options(product)
+        )
+    ]
+    if len(pi_products) != 1:
+        raise TemplateImportError(
+            "Program Insert is not a derived option on exactly one active Product."
+        )
     return {
-        "active_profiles": len(profiles),
+        "active_profiles": len(active_profiles),
+        "batch_active_profiles": len(batch.templates),
+        "program_insert_profile": program_insert.pk,
+        "program_insert_product": pi_products[0].pk,
         "active_products": active_products.count(),
         "published_products": active_products.filter(is_published=True).count(),
         "zero_option_products": zero_option,
+        "products_without_default": missing_defaults,
         "barcode_all_ok": True,
+        "program_insert_barcode_disabled": True,
     }

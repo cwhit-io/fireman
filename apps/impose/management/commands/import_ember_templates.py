@@ -1,13 +1,14 @@
-"""Import the Ember slots 68-110 template batch and curate the catalog.
+"""Import the Ember slots 68-113 template batch and curate the catalog.
 
 Default mode is a read-only dry-run: source files are validated and the full
 plan is computed inside a transaction that is rolled back. Pass ``--apply`` to
 commit the import, archive old CutterProfiles, create/update the batch
-Products, and hide every other Product.
+Products, add the no-barcode Program Insert option, seed valid Product
+defaults, and hide every other Product.
 
 Take a database backup before ``--apply``, for example::
 
-    pg_dump "$DATABASE_URL" -Fc -f backups/ember-before-slots68-110.dump
+    pg_dump "$DATABASE_URL" -Fc -f backups/ember-before-slots68-113.dump
     manage.py import_ember_templates --apply --json
 """
 
@@ -30,17 +31,18 @@ from apps.impose.template_import import (
 
 class Command(BaseCommand):
     help = (
-        "Validation/import for the Ember slots 68-110 template batch "
-        "(13x19 Duplo templates). Default is a dry-run; --apply commits the "
-        "import and hides all other CutterProfiles/Products without deleting "
-        "history."
+        "Validation/import for the Ember slots 68-113 template batch "
+        "(13x19 Duplo templates) plus the no-barcode Program Inserts option. "
+        "Default is a dry-run; --apply commits the import, archives old "
+        "CutterProfiles, seeds Product defaults, and hides all other "
+        "Products without deleting history."
     )
 
     def add_arguments(self, parser):
         parser.add_argument(
             "--json-file",
             default=str(DEFAULT_JSON),
-            help="Template JSON file (defaults to the bundled slots 68-110 JSON).",
+            help="Template JSON file (defaults to the bundled slots 68-113 JSON).",
         )
         parser.add_argument(
             "--csv-file",
@@ -129,6 +131,16 @@ class Command(BaseCommand):
         )
         self.stdout.write(
             f"  products hidden:            {len(summary['products_hidden'])}"
+        )
+        program_insert = summary.get("program_insert") or {}
+        self.stdout.write(
+            f"  program insert profile:     {program_insert.get('action')} "
+            f"id={program_insert.get('profile_id')} "
+            f"product={program_insert.get('product_id')} "
+            f"(print_barcode={program_insert.get('print_barcode')})"
+        )
+        self.stdout.write(
+            f"  product defaults seeded:    {len(summary.get('defaults_seeded', []))}"
         )
         self.stdout.write(
             f"  active profiles after:      {summary['active_profile_count']}"

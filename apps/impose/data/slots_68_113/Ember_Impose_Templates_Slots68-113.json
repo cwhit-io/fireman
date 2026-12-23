@@ -1,12 +1,12 @@
 {
   "schema_version": "1.0",
   "machine": "Duplo DC-646",
-  "am646_file": "Ember_Impose_Slots68-110.Am646",
+  "am646_file": "Ember_Impose_Slots68-113.Am646",
   "slot_range": [
     68,
-    110
+    113
   ],
-  "template_count": 43,
+  "template_count": 46,
   "sheet": {
     "name": "13x19",
     "width_in": 13.0,
@@ -1622,6 +1622,112 @@
     {
       "slot": 82,
       "barcode_id": "082",
+      "name": "FL_11.5x16.5_1up",
+      "category": "FL",
+      "description": "11.5x16.5\" sign",
+      "mode": "WIZARD",
+      "finished_width_in": 11.5,
+      "finished_length_in": 16.5,
+      "finished_width_mm": 292.1,
+      "finished_length_mm": 419.1,
+      "folded_size_in": null,
+      "cols": 1,
+      "rows": 1,
+      "up": 1,
+      "gutter_x_mm": 0.0,
+      "gutter_y_mm": 0.0,
+      "max_bleed_x_mm": 19.0,
+      "max_bleed_y_mm": 31.7,
+      "side_trim_right_mm": 19.0,
+      "side_trim_left_mm": 19.1,
+      "lead_trim_mm": 31.8,
+      "trail_trim_mm": 31.7,
+      "waste_pct": 23.2,
+      "crease_type": null,
+      "slitters_mm": [
+        19.0,
+        311.1,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "cuts_mm": [
+        31.8,
+        450.9
+      ],
+      "creases_mm": [],
+      "cells": [
+        {
+          "col": 0,
+          "row": 0,
+          "x_start_mm": 19.0,
+          "x_end_mm": 311.1,
+          "y_start_mm": 31.8,
+          "y_end_mm": 450.9,
+          "width_mm": 292.1,
+          "height_mm": 419.1
+        }
+      ]
+    },
+    {
+      "slot": 83,
+      "barcode_id": "083",
+      "name": "FL_11.5x17.25_1up",
+      "category": "FL",
+      "description": "11.5x17.25\" poster",
+      "mode": "WIZARD",
+      "finished_width_in": 11.5,
+      "finished_length_in": 17.25,
+      "finished_width_mm": 292.1,
+      "finished_length_mm": 438.2,
+      "folded_size_in": null,
+      "cols": 1,
+      "rows": 1,
+      "up": 1,
+      "gutter_x_mm": 0.0,
+      "gutter_y_mm": 0.0,
+      "max_bleed_x_mm": 19.0,
+      "max_bleed_y_mm": 22.2,
+      "side_trim_right_mm": 19.0,
+      "side_trim_left_mm": 19.1,
+      "lead_trim_mm": 22.2,
+      "trail_trim_mm": 22.2,
+      "waste_pct": 19.7,
+      "crease_type": null,
+      "slitters_mm": [
+        19.0,
+        311.1,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "cuts_mm": [
+        22.2,
+        460.4
+      ],
+      "creases_mm": [],
+      "cells": [
+        {
+          "col": 0,
+          "row": 0,
+          "x_start_mm": 19.0,
+          "x_end_mm": 311.1,
+          "y_start_mm": 22.2,
+          "y_end_mm": 460.4,
+          "width_mm": 292.1,
+          "height_mm": 438.2
+        }
+      ]
+    },
+    {
+      "slot": 84,
+      "barcode_id": "084",
       "name": "FL_12x18_1up",
       "category": "FL",
       "description": "12x18\" poster",
@@ -1673,8 +1779,8 @@
       ]
     },
     {
-      "slot": 83,
-      "barcode_id": "083",
+      "slot": 85,
+      "barcode_id": "085",
       "name": "GC_Slim_2up",
       "category": "GC",
       "description": "Slim folded card (4.25x11\" flat -> 4.25x5.5\" folded)",
@@ -1738,8 +1844,8 @@
       ]
     },
     {
-      "slot": 84,
-      "barcode_id": "084",
+      "slot": 86,
+      "barcode_id": "086",
       "name": "GC_5x5_2up",
       "category": "GC",
       "description": "5x5\" square folded card (5x10\" flat)",
@@ -1803,8 +1909,8 @@
       ]
     },
     {
-      "slot": 85,
-      "barcode_id": "085",
+      "slot": 87,
+      "barcode_id": "087",
       "name": "GC_A2_4up",
       "category": "GC",
       "description": "US A2 folded card (5.5x8.5\" flat -> 4.25x5.5\" folded)",
@@ -1891,8 +1997,8 @@
       ]
     },
     {
-      "slot": 86,
-      "barcode_id": "086",
+      "slot": 88,
+      "barcode_id": "088",
       "name": "GC_A6_ISO_4up",
       "category": "GC",
       "description": "ISO A6 folded card (148x210mm A5 flat -> 105x148mm)",
@@ -1979,8 +2085,8 @@
       ]
     },
     {
-      "slot": 87,
-      "barcode_id": "087",
+      "slot": 89,
+      "barcode_id": "089",
       "name": "GC_4x6_4up",
       "category": "GC",
       "description": "4x6\" folded card (6x8\" flat)",
@@ -2067,8 +2173,8 @@
       ]
     },
     {
-      "slot": 88,
-      "barcode_id": "088",
+      "slot": 90,
+      "barcode_id": "090",
       "name": "GC_6x6_2up",
       "category": "GC",
       "description": "6x6\" square folded card (6x12\" flat)",
@@ -2132,8 +2238,8 @@
       ]
     },
     {
-      "slot": 89,
-      "barcode_id": "089",
+      "slot": 91,
+      "barcode_id": "091",
       "name": "GC_A6_US_4up",
       "category": "GC",
       "description": "US A6 folded card (6.25x9\" flat -> 4.5x6.25\" folded)",
@@ -2220,8 +2326,8 @@
       ]
     },
     {
-      "slot": 90,
-      "barcode_id": "090",
+      "slot": 92,
+      "barcode_id": "092",
       "name": "GC_A7_1up",
       "category": "GC",
       "description": "US A7 folded card (7x10\" flat -> 5x7\" folded)",
@@ -2275,8 +2381,8 @@
       ]
     },
     {
-      "slot": 91,
-      "barcode_id": "091",
+      "slot": 93,
+      "barcode_id": "093",
       "name": "GC_A9_2up",
       "category": "GC",
       "description": "US A9 folded card (5.5x17\" flat -> 5.5x8.5\" folded)",
@@ -2340,8 +2446,177 @@
       ]
     },
     {
-      "slot": 92,
-      "barcode_id": "092",
+      "slot": 94,
+      "barcode_id": "094",
+      "name": "PC_3.5x4_12up",
+      "category": "PC",
+      "description": "3.5x4\" flat card (uncreased)",
+      "mode": "WIZARD",
+      "finished_width_in": 3.5,
+      "finished_length_in": 4.0,
+      "finished_width_mm": 88.9,
+      "finished_length_mm": 101.6,
+      "folded_size_in": null,
+      "cols": 3,
+      "rows": 4,
+      "up": 12,
+      "gutter_x_mm": 6.3,
+      "gutter_y_mm": 6.3,
+      "max_bleed_x_mm": 3.15,
+      "max_bleed_y_mm": 3.15,
+      "side_trim_right_mm": 25.4,
+      "side_trim_left_mm": 25.5,
+      "lead_trim_mm": 28.7,
+      "trail_trim_mm": 28.6,
+      "waste_pct": 32.0,
+      "crease_type": null,
+      "slitters_mm": [
+        25.4,
+        304.7,
+        114.3,
+        215.8,
+        120.6,
+        209.5,
+        0.0,
+        0.0
+      ],
+      "cuts_mm": [
+        28.7,
+        130.3,
+        136.6,
+        238.2,
+        244.5,
+        346.1,
+        352.4,
+        454.0
+      ],
+      "creases_mm": [],
+      "cells": [
+        {
+          "col": 0,
+          "row": 0,
+          "x_start_mm": 25.4,
+          "x_end_mm": 114.3,
+          "y_start_mm": 28.7,
+          "y_end_mm": 130.3,
+          "width_mm": 88.9,
+          "height_mm": 101.6
+        },
+        {
+          "col": 1,
+          "row": 0,
+          "x_start_mm": 120.6,
+          "x_end_mm": 209.5,
+          "y_start_mm": 28.7,
+          "y_end_mm": 130.3,
+          "width_mm": 88.9,
+          "height_mm": 101.6
+        },
+        {
+          "col": 2,
+          "row": 0,
+          "x_start_mm": 215.8,
+          "x_end_mm": 304.7,
+          "y_start_mm": 28.7,
+          "y_end_mm": 130.3,
+          "width_mm": 88.9,
+          "height_mm": 101.6
+        },
+        {
+          "col": 0,
+          "row": 1,
+          "x_start_mm": 25.4,
+          "x_end_mm": 114.3,
+          "y_start_mm": 136.6,
+          "y_end_mm": 238.2,
+          "width_mm": 88.9,
+          "height_mm": 101.6
+        },
+        {
+          "col": 1,
+          "row": 1,
+          "x_start_mm": 120.6,
+          "x_end_mm": 209.5,
+          "y_start_mm": 136.6,
+          "y_end_mm": 238.2,
+          "width_mm": 88.9,
+          "height_mm": 101.6
+        },
+        {
+          "col": 2,
+          "row": 1,
+          "x_start_mm": 215.8,
+          "x_end_mm": 304.7,
+          "y_start_mm": 136.6,
+          "y_end_mm": 238.2,
+          "width_mm": 88.9,
+          "height_mm": 101.6
+        },
+        {
+          "col": 0,
+          "row": 2,
+          "x_start_mm": 25.4,
+          "x_end_mm": 114.3,
+          "y_start_mm": 244.5,
+          "y_end_mm": 346.1,
+          "width_mm": 88.9,
+          "height_mm": 101.6
+        },
+        {
+          "col": 1,
+          "row": 2,
+          "x_start_mm": 120.6,
+          "x_end_mm": 209.5,
+          "y_start_mm": 244.5,
+          "y_end_mm": 346.1,
+          "width_mm": 88.9,
+          "height_mm": 101.6
+        },
+        {
+          "col": 2,
+          "row": 2,
+          "x_start_mm": 215.8,
+          "x_end_mm": 304.7,
+          "y_start_mm": 244.5,
+          "y_end_mm": 346.1,
+          "width_mm": 88.9,
+          "height_mm": 101.6
+        },
+        {
+          "col": 0,
+          "row": 3,
+          "x_start_mm": 25.4,
+          "x_end_mm": 114.3,
+          "y_start_mm": 352.4,
+          "y_end_mm": 454.0,
+          "width_mm": 88.9,
+          "height_mm": 101.6
+        },
+        {
+          "col": 1,
+          "row": 3,
+          "x_start_mm": 120.6,
+          "x_end_mm": 209.5,
+          "y_start_mm": 352.4,
+          "y_end_mm": 454.0,
+          "width_mm": 88.9,
+          "height_mm": 101.6
+        },
+        {
+          "col": 2,
+          "row": 3,
+          "x_start_mm": 215.8,
+          "x_end_mm": 304.7,
+          "y_start_mm": 352.4,
+          "y_end_mm": 454.0,
+          "width_mm": 88.9,
+          "height_mm": 101.6
+        }
+      ]
+    },
+    {
+      "slot": 95,
+      "barcode_id": "095",
       "name": "PC_3.5x5_10up",
       "category": "PC",
       "description": "3.5x5\" postcard / insert",
@@ -2491,8 +2766,8 @@
       ]
     },
     {
-      "slot": 93,
-      "barcode_id": "093",
+      "slot": 96,
+      "barcode_id": "096",
       "name": "PC_4x5.5_9up",
       "category": "PC",
       "description": "4x5.5\" postcard",
@@ -2628,8 +2903,8 @@
       ]
     },
     {
-      "slot": 94,
-      "barcode_id": "094",
+      "slot": 97,
+      "barcode_id": "097",
       "name": "PC_4.25x5.5_8up",
       "category": "PC",
       "description": "4.25x5.5\" quarter-sheet / US A2 flat",
@@ -2757,8 +3032,8 @@
       ]
     },
     {
-      "slot": 95,
-      "barcode_id": "095",
+      "slot": 98,
+      "barcode_id": "098",
       "name": "PC_4x6_8up",
       "category": "PC",
       "description": "4x6\" standard postcard",
@@ -2886,8 +3161,8 @@
       ]
     },
     {
-      "slot": 96,
-      "barcode_id": "096",
+      "slot": 99,
+      "barcode_id": "099",
       "name": "PC_4.5x6.25_6up",
       "category": "PC",
       "description": "4.5x6.25\" US A6 flat invitation",
@@ -2993,8 +3268,8 @@
       ]
     },
     {
-      "slot": 97,
-      "barcode_id": "097",
+      "slot": 100,
+      "barcode_id": "100",
       "name": "PC_5x7_4up",
       "category": "PC",
       "description": "5x7\" postcard / US A7 flat",
@@ -3078,8 +3353,8 @@
       ]
     },
     {
-      "slot": 98,
-      "barcode_id": "098",
+      "slot": 101,
+      "barcode_id": "101",
       "name": "PC_5.5x8.5_4up",
       "category": "PC",
       "description": "5.5x8.5\" half-letter / US A9 flat",
@@ -3163,8 +3438,8 @@
       ]
     },
     {
-      "slot": 99,
-      "barcode_id": "099",
+      "slot": 102,
+      "barcode_id": "102",
       "name": "PC_6x9_4up",
       "category": "PC",
       "description": "6x9\" large / EDDM postcard",
@@ -3248,8 +3523,8 @@
       ]
     },
     {
-      "slot": 100,
-      "barcode_id": "100",
+      "slot": 103,
+      "barcode_id": "103",
       "name": "PC_6x9_4up_Crease",
       "category": "PC",
       "description": "6x9\" half-fold postcard (4.5x6\" folded)",
@@ -3336,8 +3611,8 @@
       ]
     },
     {
-      "slot": 101,
-      "barcode_id": "101",
+      "slot": 104,
+      "barcode_id": "104",
       "name": "PC_6x11_2up",
       "category": "PC",
       "description": "6x11\" EDDM oversized mailer",
@@ -3401,8 +3676,8 @@
       ]
     },
     {
-      "slot": 102,
-      "barcode_id": "102",
+      "slot": 105,
+      "barcode_id": "105",
       "name": "RC_3.5x8.5_6up",
       "category": "RC",
       "description": "3.5x8.5\" slim rack card",
@@ -3506,8 +3781,8 @@
       ]
     },
     {
-      "slot": 103,
-      "barcode_id": "103",
+      "slot": 106,
+      "barcode_id": "106",
       "name": "RC_3.75x8.75_6up",
       "category": "RC",
       "description": "3.75x8.75\" connect card",
@@ -3611,8 +3886,8 @@
       ]
     },
     {
-      "slot": 104,
-      "barcode_id": "104",
+      "slot": 107,
+      "barcode_id": "107",
       "name": "RC_4x8_6up",
       "category": "RC",
       "description": "4x8\" rack card",
@@ -3716,8 +3991,8 @@
       ]
     },
     {
-      "slot": 105,
-      "barcode_id": "105",
+      "slot": 108,
+      "barcode_id": "108",
       "name": "RC_4x9_6up",
       "category": "RC",
       "description": "4x9\" standard rack card",
@@ -3821,8 +4096,8 @@
       ]
     },
     {
-      "slot": 106,
-      "barcode_id": "106",
+      "slot": 109,
+      "barcode_id": "109",
       "name": "SQ_3.5x3.5_15up",
       "category": "SQ",
       "description": "3.5x3.5\" square card",
@@ -4022,8 +4297,8 @@
       ]
     },
     {
-      "slot": 107,
-      "barcode_id": "107",
+      "slot": 110,
+      "barcode_id": "110",
       "name": "SQ_4x4_12up",
       "category": "SQ",
       "description": "4x4\" square card",
@@ -4191,8 +4466,8 @@
       ]
     },
     {
-      "slot": 108,
-      "barcode_id": "108",
+      "slot": 111,
+      "barcode_id": "111",
       "name": "SQ_5x5_6up",
       "category": "SQ",
       "description": "5x5\" square card",
@@ -4298,8 +4573,8 @@
       ]
     },
     {
-      "slot": 109,
-      "barcode_id": "109",
+      "slot": 112,
+      "barcode_id": "112",
       "name": "SQ_5.5x5.5_6up",
       "category": "SQ",
       "description": "5.5x5.5\" square card",
@@ -4405,8 +4680,8 @@
       ]
     },
     {
-      "slot": 110,
-      "barcode_id": "110",
+      "slot": 113,
+      "barcode_id": "113",
       "name": "SQ_6x6_4up",
       "category": "SQ",
       "description": "6x6\" square card",
