@@ -298,9 +298,7 @@ def _compute_cost_from_counts(
         sides = 2 if is_duplex else 1
         click_cost = money(Decimal(effective_sheets * sides) * COLOR_CLICK)
 
-    price_per_sheet = (
-        paper_stock.price_per_sheet if paper_stock is not None else None
-    )
+    price_per_sheet = paper_stock.price_per_sheet if paper_stock is not None else None
     if price_per_sheet is not None and price_per_sheet >= 0 and effective_sheets > 0:
         paper_cost = money(Decimal(effective_sheets) * price_per_sheet)
         paper_unknown = False
@@ -389,11 +387,11 @@ def _readback_from_fiery_row(
 
     sheets = _as_int(_first_value(row, "total sheets printed"))
     total_pages = _as_int(_first_value(row, "total pages printed"))
-    if (sheets is None or sheets <= 0) and (
-        total_pages or color_clicks or bw_clicks
-    ):
-        pages = total_pages if (total_pages and total_pages > 0) else (
-            color_clicks + bw_clicks
+    if (sheets is None or sheets <= 0) and (total_pages or color_clicks or bw_clicks):
+        pages = (
+            total_pages
+            if (total_pages and total_pages > 0)
+            else (color_clicks + bw_clicks)
         )
         sides = 2 if is_duplex else 1
         sheets = (pages + sides - 1) // sides
@@ -506,9 +504,7 @@ def attach_fiery_readback(
     from apps.estimates.models import PaperStock
     from apps.tracking.models import PrintLog
 
-    rows, fiery_available = get_fiery_jobs_cached(
-        timeout=timeout, use_cache=use_cache
-    )
+    rows, fiery_available = get_fiery_jobs_cached(timeout=timeout, use_cache=use_cache)
     by_id: dict[str, dict[str, Any]] = {}
     by_title: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
@@ -524,7 +520,9 @@ def attach_fiery_readback(
     active_sheet_stocks = [
         s
         for s in all_stocks
-        if s.active and s.kind == PaperStock.Kind.SHEET and (s.fiery_pcmid or "").strip()
+        if s.active
+        and s.kind == PaperStock.Kind.SHEET
+        and (s.fiery_pcmid or "").strip()
     ]
 
     # Collect IDs / titles for fallback PrintLog lookup in one query.
@@ -552,7 +550,9 @@ def attach_fiery_readback(
             query |= Q(fiery_job_id__in=job_fiery_ids)
         if job_titles:
             title_variants = set(job_titles)
-            title_variants.update(f"{t}.pdf" for t in job_titles if not t.endswith(".pdf"))
+            title_variants.update(
+                f"{t}.pdf" for t in job_titles if not t.endswith(".pdf")
+            )
             query |= Q(job_name__in=title_variants)
         for log in PrintLog.objects.filter(query).order_by("-printed_at"):
             if log.fiery_job_id and log.fiery_job_id not in logs_by_id:
@@ -596,7 +596,12 @@ def attach_fiery_readback(
                     floor = sent_at - CLOCK_SKEW
                     after = [lc for lc in log_candidates if lc.printed_at >= floor]
                     matched_log = (
-                        min(after, key=lambda lc: abs((lc.printed_at - sent_at).total_seconds()))
+                        min(
+                            after,
+                            key=lambda lc: abs(
+                                (lc.printed_at - sent_at).total_seconds()
+                            ),
+                        )
                         if after
                         else None
                     )
@@ -617,9 +622,7 @@ def attach_fiery_readback(
             impressions = getattr(job, "impressions", None) or 0
             is_duplex = bool(getattr(job, "is_double_sided", False))
             sides = 2 if is_duplex else 1
-            sheets = (
-                (impressions + sides - 1) // sides if impressions > 0 else None
-            )
+            sheets = (impressions + sides - 1) // sides if impressions > 0 else None
             stock = _resolve_job_paper_stock(
                 job,
                 stocks_by_id=stocks_by_id,
@@ -855,10 +858,7 @@ def _dims_close(
         return False
     a = sorted((float(first[0]), float(first[1])))
     b = sorted((float(second[0]), float(second[1])))
-    return (
-        abs(a[0] - b[0]) <= _TRAY_DIM_TOL_PT
-        and abs(a[1] - b[1]) <= _TRAY_DIM_TOL_PT
-    )
+    return abs(a[0] - b[0]) <= _TRAY_DIM_TOL_PT and abs(a[1] - b[1]) <= _TRAY_DIM_TOL_PT
 
 
 def _tray_matches_media(
@@ -904,7 +904,11 @@ def _tray_matches_media(
     req_weight = media_weight.strip().lower()
     tray_weight = tray.media_weight.strip().lower()
     if req_weight and req_weight not in _WILDCARD_VALUES:
-        if not tray_weight or tray_weight in _WILDCARD_VALUES or tray_weight != req_weight:
+        if (
+            not tray_weight
+            or tray_weight in _WILDCARD_VALUES
+            or tray_weight != req_weight
+        ):
             return False
 
     # Media color must not conflict when neither side is Any/default.
@@ -947,8 +951,7 @@ def _extract_requested_media(job, job_spec=None) -> dict[str, Any] | None:
         or (getattr(media, "catalog_name", "") or "")
     ).strip()
     pcmid = (
-        (getattr(media, "pcmid", "") or "")
-        or (getattr(stock, "fiery_pcmid", "") or "")
+        (getattr(media, "pcmid", "") or "") or (getattr(stock, "fiery_pcmid", "") or "")
     ).strip()
     media_type = (
         (getattr(media, "media_type", "") or "")

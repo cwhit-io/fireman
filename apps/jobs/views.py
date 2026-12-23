@@ -241,7 +241,8 @@ def _per_sheet_for_job(job, *, preview_grid: dict | None = None) -> int:
     """Return pieces per press sheet for both cutter-backed and sheet-only jobs."""
     if preview_grid is not None:
         return max(
-            1, int(preview_grid.get("columns") or 1) * int(preview_grid.get("rows") or 1)
+            1,
+            int(preview_grid.get("columns") or 1) * int(preview_grid.get("rows") or 1),
         )
     profile = job.effective_cutter_profile
     if profile is not None:
@@ -517,9 +518,7 @@ class JobUploadView(LoginRequiredMixin, View):
 
         products = (
             Product.objects.filter(is_active=True)
-            .select_related(
-                "category", "default_cutter_profile", "default_paper_stock"
-            )
+            .select_related("category", "default_cutter_profile", "default_paper_stock")
             .in_size_order("-is_featured")
         )
         items = []
@@ -547,8 +546,7 @@ class JobUploadView(LoginRequiredMixin, View):
                 category_ids.add(product.category_id)
         max_area = max(
             (
-                float(item["product"].final_width)
-                * float(item["product"].final_height)
+                float(item["product"].final_width) * float(item["product"].final_height)
                 for item in items
             ),
             default=0,
@@ -663,7 +661,9 @@ class JobUploadView(LoginRequiredMixin, View):
             else None
         )
         stock = PaperStock.objects.filter(pk=option.paper_stock_id).first()
-        if (option.cutter_profile_id is not None and cutter_profile is None) or stock is None:
+        if (
+            option.cutter_profile_id is not None and cutter_profile is None
+        ) or stock is None:
             messages.error(request, "Selected option is no longer available.")
             return render(request, self.template_name, _error_ctx(), status=400)
 
@@ -761,7 +761,9 @@ class JobApplyOptionView(LoginRequiredMixin, View):
             else None
         )
         stock = PaperStock.objects.filter(pk=option.paper_stock_id).first()
-        if (option.cutter_profile_id is not None and cutter_profile is None) or stock is None:
+        if (
+            option.cutter_profile_id is not None and cutter_profile is None
+        ) or stock is None:
             messages.error(request, "Selected option is no longer available.")
             return redirect("jobs:detail", pk=pk)
 
@@ -856,7 +858,9 @@ class JobFitModeView(LoginRequiredMixin, View):
         try:
             impose_job_to_storage(job)
         except Exception as exc:
-            logger.exception("Failed to re-impose job %s with fit_mode=%s", job.pk, fit_mode)
+            logger.exception(
+                "Failed to re-impose job %s with fit_mode=%s", job.pk, fit_mode
+            )
             job.fit_mode = previous_mode
             job.save(update_fields=["fit_mode", "updated_at"])
             return JsonResponse(

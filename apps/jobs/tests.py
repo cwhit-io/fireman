@@ -994,7 +994,9 @@ class TestIntakeService:
         job = PrintJob.objects.create(
             name="flyer_imposed.pdf",
             job_spec={
-                "print": {"printer_profile_name": "13×19 100# Blazer Digital Satin Cover"},
+                "print": {
+                    "printer_profile_name": "13×19 100# Blazer Digital Satin Cover"
+                },
                 "geometry": {"duplo_code": "111", "print_barcode": True},
             },
         )

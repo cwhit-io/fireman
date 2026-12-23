@@ -91,7 +91,9 @@ class TestBuildLprCommand:
 
         from apps.routing.services import CupsCommandError, send_to_fiery_lpr
 
-        monkeypatch.setattr("apps.routing.services.shutil.which", lambda _: "/usr/bin/lpr")
+        monkeypatch.setattr(
+            "apps.routing.services.shutil.which", lambda _: "/usr/bin/lpr"
+        )
 
         def fail_run(cmd, **kwargs):
             raise subprocess.CalledProcessError(
@@ -102,18 +104,24 @@ class TestBuildLprCommand:
             )
 
         monkeypatch.setattr("apps.routing.services.subprocess.run", fail_run)
-        profile = _preset(printer_queue="fiery_hold", fiery_options={"EFDuplex": "TopTop"})
+        profile = _preset(
+            printer_queue="fiery_hold", fiery_options={"EFDuplex": "TopTop"}
+        )
         with pytest.raises(subprocess.CalledProcessError) as exc_info:
             send_to_fiery_lpr("/tmp/x.pdf", profile, duplex_override="simplex")
         assert isinstance(exc_info.value, CupsCommandError)
         assert "The printer or class does not exist." in str(exc_info.value)
 
-    def test_send_to_fiery_ipp_deduplicates_duplex_and_surfaces_stderr(self, monkeypatch):
+    def test_send_to_fiery_ipp_deduplicates_duplex_and_surfaces_stderr(
+        self, monkeypatch
+    ):
         import subprocess
 
         from apps.routing.services import CupsCommandError, send_to_fiery_ipp
 
-        monkeypatch.setattr("apps.routing.services.shutil.which", lambda _: "/usr/bin/lp")
+        monkeypatch.setattr(
+            "apps.routing.services.shutil.which", lambda _: "/usr/bin/lp"
+        )
         seen_cmd = []
 
         def fail_run(cmd, **kwargs):
@@ -126,7 +134,9 @@ class TestBuildLprCommand:
             )
 
         monkeypatch.setattr("apps.routing.services.subprocess.run", fail_run)
-        profile = _preset(printer_queue="fiery_hold", fiery_options={"EFDuplex": "TopTop"})
+        profile = _preset(
+            printer_queue="fiery_hold", fiery_options={"EFDuplex": "TopTop"}
+        )
         with pytest.raises(CupsCommandError) as exc_info:
             send_to_fiery_ipp(
                 "/tmp/x.pdf", "fiery_hold", profile, duplex_override="simplex"

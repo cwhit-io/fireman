@@ -59,9 +59,13 @@ _MM_TO_PT: float = 72.0 / 25.4
 
 # Artwork fit modes for placement inside an imposition cell.
 FIT_STRETCH = "stretch"  # non-uniformly stretch artwork to fill slot bleed bounds
-FIT_COVER = "cover"  # uniformly scale artwork (preserve aspect ratio) to fill slot bleed
+FIT_COVER = (
+    "cover"  # uniformly scale artwork (preserve aspect ratio) to fill slot bleed
+)
 FIT_CENTER = "center"  # center artwork at 1:1 scale (no scaling), masked to slot
-STANDARD_BLEED_PT: float = 9.0  # 0.125 in default bleed when profile bleed=0 with gutters/margins
+STANDARD_BLEED_PT: float = (
+    9.0  # 0.125 in default bleed when profile bleed=0 with gutters/margins
+)
 
 
 def infer_trim_from_mediabox(

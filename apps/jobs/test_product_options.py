@@ -111,7 +111,9 @@ class TestProductUploadView:
         assert response.status_code == 400
         assert not PrintJob.objects.exists()
 
-    def test_upload_auto_resolves_single_layout_product(self, client, user, monkeypatch):
+    def test_upload_auto_resolves_single_layout_product(
+        self, client, user, monkeypatch
+    ):
         monkeypatch.setattr(
             "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
         )

@@ -754,9 +754,7 @@ class TestTrayPaperAvailabilityWarning:
         assert "Tray 2" in res_letter.info
 
         # 3. Missing paper (13x19 100# Blazer Cover not loaded in any tray)
-        cover_job, cover_stock = self._make_sendable_job(
-            user, "13x19-100-blazer-cover"
-        )
+        cover_job, cover_stock = self._make_sendable_job(user, "13x19-100-blazer-cover")
         res_missing = check_job_paper_in_trays(cover_job, use_cache=False)
         assert res_missing.status == "missing"
         assert res_missing.has_warning
@@ -785,9 +783,7 @@ class TestTrayPaperAvailabilityWarning:
             lambda *a, **kw: {"fiery_job_id": "A00244361.SENT.1"},
         )
 
-        cover_job, cover_stock = self._make_sendable_job(
-            user, "13x19-100-blazer-cover"
-        )
+        cover_job, cover_stock = self._make_sendable_job(user, "13x19-100-blazer-cover")
         client.force_login(user)
 
         # Detail page warns operator BEFORE sending.
@@ -842,9 +838,7 @@ class TestTrayPaperAvailabilityWarning:
         assert any("Could not confirm loaded printer trays" in m for m in msgs)
 
         # API send endpoint also returns tray_status + tray_warning cleanly.
-        api_resp = client.post(
-            f"/api/routing/{cover_job.pk}/send", **api_auth_headers
-        )
+        api_resp = client.post(f"/api/routing/{cover_job.pk}/send", **api_auth_headers)
         assert api_resp.status_code == 200
         data = api_resp.json()
         assert data["queued"] is True
@@ -938,13 +932,9 @@ class TestPagePreviewCutCreaseAndFitMode:
         assert grid["has_cuts"] is True
         assert grid["has_creases"] is False
 
-        slits = [
-            ln["position_pt"] for ln in grid["lines"] if ln["kind"] == "slitter"
-        ]
+        slits = [ln["position_pt"] for ln in grid["lines"] if ln["kind"] == "slitter"]
         cuts = [ln["position_pt"] for ln in grid["lines"] if ln["kind"] == "cut"]
-        creases = [
-            ln["position_pt"] for ln in grid["lines"] if ln["kind"] == "crease"
-        ]
+        creases = [ln["position_pt"] for ln in grid["lines"] if ln["kind"] == "crease"]
         assert slits == pytest.approx([27.0, 459.0, 477.0, 909.0], abs=0.5)
         assert len(cuts) == 8
         assert cuts[0] == pytest.approx(81.36, abs=0.5)
@@ -1009,9 +999,7 @@ class TestPagePreviewCutCreaseAndFitMode:
         grid = self._extract_preview_grid(html)
         assert grid is not None
         assert grid["has_creases"] is True
-        creases = [
-            ln["position_pt"] for ln in grid["lines"] if ln["kind"] == "crease"
-        ]
+        creases = [ln["position_pt"] for ln in grid["lines"] if ln["kind"] == "crease"]
         assert creases == pytest.approx([225.36, 531.216, 837.072, 1143.0], abs=0.05)
         assert "Show cut &amp; crease lines" in html
         assert "Crease" in html

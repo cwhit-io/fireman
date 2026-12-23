@@ -143,9 +143,7 @@ class Product(models.Model):
         Rounded to 2 decimals with trailing zeros stripped so Am646 mm
         conversions display as intended inches (17.252 → '17.25').
         """
-        short, long_ = sorted(
-            (float(self.final_width), float(self.final_height))
-        )
+        short, long_ = sorted((float(self.final_width), float(self.final_height)))
         return (
             f"{_format_inches(short / POINTS_PER_INCH)}"
             f" × {_format_inches(long_ / POINTS_PER_INCH)} in"
