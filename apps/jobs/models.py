@@ -57,16 +57,18 @@ class PrintJob(models.Model):
     )
 
     class FitMode(models.TextChoices):
-        COVER = "cover", "Stretch to cover bleed"
-        CENTER = "center", "Center within cut size"
+        STRETCH = "stretch", "Stretch to fill bleed"
+        COVER = "cover", "Scale to fill bleed"
+        CENTER = "center", "Center"
 
     fit_mode = models.CharField(
         max_length=10,
         choices=FitMode.choices,
-        default=FitMode.COVER,
+        default=FitMode.STRETCH,
         help_text=(
-            "How artwork fills the selected canvas: 'cover' stretches it to "
-            "fill trim + bleed; 'center' fits it inside the cut size, centred."
+            "How artwork fills each slot: 'stretch' stretches X/Y to fill bleed; "
+            "'cover' scales proportionally to fill bleed; 'center' places at 1:1 "
+            "centred. All modes mask artwork to slot bounds."
         ),
     )
     is_saved = models.BooleanField(
@@ -219,10 +221,10 @@ class PrintJob(models.Model):
     def has_imposition_source(self) -> bool:
         """Whether this job can resolve press geometry for preflight/impose.
 
-        True when the job's product option (product + cutter profile) is
-        still assigned; geometry resolves from the chosen CutterProfile.
+        True when the job has a product paired with either a CutterProfile or
+        (for no-cutter / sheet-only products) a PaperStock.
         """
-        return bool(self.product_id and self.cutter_profile_id)
+        return bool(self.product_id and (self.cutter_profile_id or self.paper_stock_id))
 
     @property
     def effective_cutter_profile(self):

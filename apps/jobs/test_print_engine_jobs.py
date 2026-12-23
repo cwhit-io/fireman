@@ -157,9 +157,8 @@ def test_api_upload_with_option_and_paper_stock_override(
     assert bad.status_code == 400
 
 
-def test_job_detail_lists_matching_stocks_and_applies_override(client, user):
+def test_job_detail_shows_default_paper_without_switcher(client, user):
     product, cutter, stock = _option_with_pairing("Detail Stock Option")
-    override = PaperStock.objects.get(key="13x19-130-finch-cover")
     job = PrintJob.objects.create(
         name="detail.pdf",
         owner=user,
@@ -170,29 +169,10 @@ def test_job_detail_lists_matching_stocks_and_applies_override(client, user):
     )
     client.force_login(user)
     body = client.get(reverse("jobs:detail", kwargs={"pk": job.pk})).content.decode()
-    assert "Paper stock" in body
     assert stock.name in body
-    assert "8.5×11 60# White Omnilux" not in body
+    assert 'name="paper_stock_id"' not in body
+    assert "Set Paper Stock" not in body
     assert "049" in body
-
-    response = client.post(
-        reverse("jobs:apply_paper_stock", kwargs={"pk": job.pk}),
-        {"paper_stock_id": str(override.pk)},
-    )
-    assert response.status_code == 302
-    job.refresh_from_db()
-    assert job.paper_stock_id == override.pk
-    assert job.job_spec["media"]["paper_stock_key"] == override.key
-
-    wrong = PaperStock.objects.get(key="8.5x11-60-omnilux")
-    response = client.post(
-        reverse("jobs:apply_paper_stock", kwargs={"pk": job.pk}),
-        {"paper_stock_id": str(wrong.pk)},
-    )
-    assert response.status_code == 302
-    job.refresh_from_db()
-    assert job.paper_stock_id == override.pk
-    assert job.job_spec["media"]["paper_stock_key"] == override.key
 
 
 def test_job_detail_offers_send_for_option_job(client, user):

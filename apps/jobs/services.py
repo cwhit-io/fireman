@@ -1,6 +1,8 @@
 """Business logic for job intake and metadata extraction."""
 
 import logging
+import re
+import unicodedata
 from pathlib import Path
 
 from core.pdf_utils import (
@@ -11,7 +13,25 @@ from core.pdf_utils import (
 
 logger = logging.getLogger(__name__)
 
+FIERY_TITLE_MAX_LENGTH = 80
+_FILE_EXT_RE = re.compile(r"\.(?:pdf|png|jpe?g|tiff?)$", re.IGNORECASE)
+_IMPOSED_SUFFIX_RE = re.compile(r"(?:[_\s-]+imposed)+$", re.IGNORECASE)
+_UNICODE_PUNCT_TRANS = str.maketrans(
+    {
+        "\u00d7": "x",  # ×
+        "\u2013": "-",  # –
+        "\u2014": "-",  # —
+        "\u2212": "-",  # −
+        "\u2018": "'",  # ‘
+        "\u2019": "'",  # ’
+        "\u201c": '"',  # “
+        "\u201d": '"',  # ”
+        "\u00a0": " ",  # NBSP
+    }
+)
+
 __all__ = [
+    "FIERY_TITLE_MAX_LENGTH",
     "compute_fiery_name",
     "extract_pdf_metadata",
     "generate_job_thumbnail",
@@ -20,6 +40,7 @@ __all__ = [
     "resolve_and_persist_job_spec",
     "resolve_job_spec_for_job",
     "run_preflight_for_job",
+    "sanitize_fiery_title",
     "validate_and_repair_pdf",
     "validate_pdf_file",
 ]
@@ -36,7 +57,9 @@ def resolve_job_spec_for_job(
     folded print preset. Jobs without a product option cannot resolve and
     raise ``ValueError``.
     """
-    if getattr(job, "product_id", None) and getattr(job, "cutter_profile_id", None):
+    if getattr(job, "product_id", None) and (
+        getattr(job, "cutter_profile_id", None) or getattr(job, "paper_stock_id", None)
+    ):
         from apps.impose.options import resolve_product_job_spec
 
         return resolve_product_job_spec(
@@ -58,25 +81,48 @@ def resolve_and_persist_job_spec(job, *, commit: bool = True, fiery_properties=N
     return spec
 
 
-def compute_fiery_name(job) -> str:
-    """Return the job title as it will appear on the Fiery print queue.
+def sanitize_fiery_title(
+    raw_title: str,
+    *,
+    fallback: str = "Ember Job",
+    max_length: int = FIERY_TITLE_MAX_LENGTH,
+) -> str:
+    """Normalize a job title into a short, readable, ASCII-safe Fiery title.
 
-    The title follows the pattern: ``{preset}_{stem}_{barcode}``
-    matching what ``process_job_task`` sends via lpr.
+    Strips file extensions and trailing ``_imposed`` suffixes, converts common
+    Unicode punctuation (e.g. ``×`` -> ``x``) to ASCII, removes slashes and
+    control characters, collapses repeated whitespace, and truncates cleanly.
     """
-    from core.services import get_job_barcode_config
+    text = str(raw_title or "").strip()
+    if text:
+        text = text.replace("/", " ").replace("\\", " ")
+        text = _FILE_EXT_RE.sub("", text).strip()
+        text = _IMPOSED_SUFFIX_RE.sub("", text).strip()
+        text = text.translate(_UNICODE_PUNCT_TRANS)
+        text = (
+            unicodedata.normalize("NFKD", text)
+            .encode("ascii", "ignore")
+            .decode("ascii")
+        )
+        # Drop control characters and collapse whitespace
+        text = "".join(ch if 32 <= ord(ch) < 127 else " " for ch in text)
+        text = re.sub(r"\s+", " ", text).strip(" _-.")
+        if max_length > 0 and len(text) > max_length:
+            text = text[:max_length].rstrip(" _-.")
+    if text:
+        return text
+    return fallback
 
-    preset_name = ""
-    spec = getattr(job, "job_spec", None)
-    if isinstance(spec, dict):
-        print_block = spec.get("print") if isinstance(spec.get("print"), dict) else {}
-        preset_name = str(print_block.get("printer_profile_name") or "")
-    raw_name = Path(job.name).stem if job.name else f"job-{job.pk}"
-    bc = get_job_barcode_config(job)
-    barcode_suffix = f"_{bc['barcode_value']}" if bc["barcode_value"] else ""
-    if preset_name:
-        return f"{preset_name}_{raw_name}{barcode_suffix}"
-    return f"{raw_name}{barcode_suffix}"
+
+def compute_fiery_name(job) -> str:
+    """Return the simplified job title sent to the Fiery print queue.
+
+    Uses the clean stem of the job's name without prepending paper stock/preset
+    names or appending barcode/``_imposed`` suffixes.
+    """
+    pk = getattr(job, "pk", None)
+    fallback = f"job-{str(pk)[:8]}" if pk else "Ember Job"
+    return sanitize_fiery_title(getattr(job, "name", "") or "", fallback=fallback)
 
 
 def run_preflight_for_job(job, pdf_bytes: bytes | None = None) -> None:
@@ -110,6 +156,10 @@ def run_preflight_for_job(job, pdf_bytes: bytes | None = None) -> None:
         if cut_w is not None and cut_h is not None:
             trim_w = float(cut_w)
             trim_h = float(cut_h)
+    elif getattr(job, "product_id", None) and job.product is not None:
+        if job.product.final_width and job.product.final_height:
+            trim_w = float(job.product.final_width)
+            trim_h = float(job.product.final_height)
 
     if pdf_bytes is None:
         try:
@@ -124,7 +174,7 @@ def run_preflight_for_job(job, pdf_bytes: bytes | None = None) -> None:
             pdf_bytes,
             trim_w,
             trim_h,
-            fit_mode=getattr(job, "fit_mode", "") or "cover",
+            fit_mode=getattr(job, "fit_mode", "") or "stretch",
         )
     except Exception as exc:
         logger.exception("Preflight failed for job %s: %s", job.pk, exc)
@@ -345,16 +395,21 @@ def impose_job_to_storage(job) -> None:
     from apps.impose.services import impose_from_template
     from core.services import get_job_barcode_config
 
-    if not (
-        getattr(job, "product_id", None)
-        and getattr(job, "cutter_profile_id", None)
-        and job.cutter_profile is not None
-    ):
+    if not getattr(job, "product_id", None):
+        raise ValueError("Job has no product option assigned.")
+
+    if getattr(job, "cutter_profile_id", None) and job.cutter_profile is not None:
+        profile_source = job.cutter_profile
+    elif getattr(job, "paper_stock_id", None) and job.paper_stock is not None:
+        from apps.impose.options import sheet_only_imposition_target
+
+        profile_source = sheet_only_imposition_target(job.product, job.paper_stock)
+    else:
         raise ValueError("Job has no product option assigned.")
 
     # Resolve and persist the immutable JobSpec snapshot before imposing.
     resolve_and_persist_job_spec(job, commit=True)
-    target = _profile_imposition_target(job.cutter_profile)
+    target = _profile_imposition_target(profile_source)
 
     bc = get_job_barcode_config(job)
     stem = Path(job.name).stem if job.name else f"job_{job.pk}"

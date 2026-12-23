@@ -46,6 +46,22 @@ def unpublish_selected(modeladmin, request, queryset):
     )
 
 
+@admin.action(description="Mark selected as featured")
+def feature_selected(modeladmin, request, queryset):
+    updated = queryset.update(is_featured=True)
+    modeladmin.message_user(
+        request, f"{updated} product(s) marked as featured.", messages.SUCCESS
+    )
+
+
+@admin.action(description="Remove featured from selected")
+def unfeature_selected(modeladmin, request, queryset):
+    updated = queryset.update(is_featured=False)
+    modeladmin.message_user(
+        request, f"{updated} product(s) removed from featured.", messages.SUCCESS
+    )
+
+
 @admin.action(description="Duplicate selected product")
 def duplicate_product_selected(modeladmin, request, queryset):
     """Open the add form pre-filled from one selected product."""
@@ -78,6 +94,7 @@ class ProductAdminForm(forms.ModelForm):
             "canva_template_url",
             "is_published",
             "is_active",
+            "is_featured",
             "notes",
             "default_cutter_profile",
             "default_paper_stock",
@@ -106,12 +123,14 @@ class ProductAdmin(admin.ModelAdmin):
         "final_size_column",
         "category",
         "options_column",
+        "is_featured",
         "published_status",
         "is_active",
         "thumbnail_preview",
         "updated_at",
     ]
-    list_filter = ["is_published", "is_active", "category"]
+    list_editable = ["is_featured"]
+    list_filter = ["is_featured", "is_published", "is_active", "category"]
     search_fields = ["name", "notes"]
     list_select_related = ["category"]
     ordering = ["final_width", "final_height"]
@@ -120,7 +139,13 @@ class ProductAdmin(admin.ModelAdmin):
         "created_at",
         "updated_at",
     ]
-    actions = [duplicate_product_selected, publish_selected, unpublish_selected]
+    actions = [
+        duplicate_product_selected,
+        feature_selected,
+        unfeature_selected,
+        publish_selected,
+        unpublish_selected,
+    ]
     fieldsets = [
         (
             "Identity",
@@ -143,12 +168,13 @@ class ProductAdmin(admin.ModelAdmin):
                 "fields": [
                     "thumbnail",
                     "canva_template_url",
-                    ("is_published", "is_active"),
+                    ("is_published", "is_active", "is_featured"),
                     "notes",
                 ],
                 "description": (
                     "Published, active products appear on the public Templates "
-                    "page with their thumbnail and Canva link."
+                    "page with their thumbnail and Canva link. Featured "
+                    "products are highlighted at the top of the product selector."
                 ),
             },
         ),

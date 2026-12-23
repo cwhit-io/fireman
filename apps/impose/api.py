@@ -8,7 +8,7 @@ router = Router(tags=["impose"])
 
 # Per-job option values: duplex override and PrintJob.FitMode.
 DuplexMode = Literal["simplex", "duplex_long", "duplex_short"]
-FitMode = Literal["cover", "center"]
+FitMode = Literal["stretch", "cover", "center"]
 
 
 class OptionOut(Schema):
@@ -35,6 +35,7 @@ class ProductOut(Schema):
     final_height: float
     allow_mailmerge: bool = False
     is_published: bool = True
+    is_featured: bool = False
     options: list[OptionOut] = []
 
 
@@ -50,6 +51,7 @@ def _product_out(product, *, include_inactive: bool = False) -> dict:
         "final_height": float(product.final_height),
         "allow_mailmerge": bool(product.allow_mailmerge),
         "is_published": bool(product.is_published),
+        "is_featured": bool(product.is_featured),
         "options": [
             {
                 "cutter_profile_id": opt.cutter_profile_id,

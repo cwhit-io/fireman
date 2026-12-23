@@ -74,6 +74,22 @@
     {% endfor %}
   </div>
   {% endif %}
+  {% if tray_check and tray_check.has_warning %}
+  <div class="alert alert-warning shadow-sm mb-6" role="alert" data-tray-warning="{{ tray_check.status }}">
+    <div>
+      <p class="font-semibold">
+        {% if tray_check.status == 'empty' %}
+          ⚠️ Requested paper tray is empty
+        {% elif tray_check.status == 'unavailable' %}
+          ⚠️ Printer tray check unavailable
+        {% else %}
+          ⚠️ Requested paper not loaded in printer
+        {% endif %}
+      </p>
+      <p class="text-sm mt-1">{{ tray_check.warning }}</p>
+    </div>
+  </div>
+  {% endif %}
   
   {% if job.status == 'processing' or job.status == 'pending' and job.has_imposition_source %}
   <div class="alert alert-soft alert-info shadow-sm mb-6"
@@ -194,13 +210,25 @@
           </div>
         </div>
 
-        {# Step 3: Paper Size #}
+        {# Step 3: Paper Size & Stock #}
         <div class="px-4 py-3 min-w-0">
           <div class="flex items-start gap-3">
             <span class="badge badge-neutral badge-lg shrink-0 mt-0.5" title="Step 3">📄</span>
-            <div>
-              <p class="font-semibold text-sm mb-1">Paper Size</p>
+            <div class="min-w-0">
+              <p class="font-semibold text-sm mb-1">Paper</p>
               <p class="font-bold text-lg">{{ job.sheet_size_display }}</p>
+              {% if job.paper_stock_display %}
+              <p class="text-xs text-base-content/70 mt-0.5">{{ job.paper_stock_display }}</p>
+              {% endif %}
+              {% if tray_check and tray_check.status == 'loaded' %}
+              <span class="badge badge-success badge-soft badge-sm mt-1">{{ tray_check.info }}</span>
+              {% elif tray_check and tray_check.status == 'empty' %}
+              <span class="badge badge-warning badge-soft badge-sm mt-1">Tray empty (0%)</span>
+              {% elif tray_check and tray_check.status == 'missing' %}
+              <span class="badge badge-warning badge-soft badge-sm mt-1">Not loaded in any tray</span>
+              {% elif tray_check and tray_check.status == 'unavailable' %}
+              <span class="badge badge-ghost badge-sm mt-1">Tray status unconfirmed</span>
+              {% endif %}
             </div>
           </div>
         </div>
@@ -283,8 +311,9 @@
 
   {# ── PDF Preview ── #}
   {% if job.imposed_file %}
+  {% if preview_grid %}{{ preview_grid|json_script:"preview-grid-data" }}{% endif %}
   <div class="card card-bordered shadow mb-6 overflow-hidden"
-       x-data="pdfPreview('{% url 'jobs:preview' job.pk %}?v={{ job.updated_at|date:'U' }}-{{ job.updated_at|date:'u' }}', {% if preview_grid %}{ cut_w_pt: {{ preview_grid.cut_w_pt }}, cut_h_pt: {{ preview_grid.cut_h_pt }}, bleed_pt: {{ preview_grid.bleed_pt }}, columns: {{ preview_grid.columns }}, rows: {{ preview_grid.rows }} }{% else %}null{% endif %})"
+       x-data="pdfPreview('{% url 'jobs:preview' job.pk %}?v={{ job.updated_at|date:'U' }}-{{ job.updated_at|date:'u' }}', null, { fitMode: '{{ job.fit_mode|default:'stretch'|escapejs }}', fitModeUrl: '{% url 'jobs:fit_mode' job.pk %}', csrfToken: '{{ csrf_token|escapejs }}' })"
        @preview-next.window="nextPage()"
        @preview-prev.window="prevPage()">
 
@@ -317,17 +346,113 @@
               Next →
             </button>
           </div>
-          <label class="flex items-center gap-2 text-sm cursor-pointer select-none">
-            <input type="checkbox" class="checkbox checkbox-sm" x-model="showOverlay" @change="renderPage()">
-            <span>Show cut lines</span>
-          </label>
+          {% if preview_grid %}
+          <div class="flex items-center gap-3 flex-wrap">
+            <div x-show="showOverlay" class="flex items-center gap-3 text-xs text-base-content/70 flex-wrap">
+              {% if preview_grid.has_cuts %}
+              <span class="inline-flex items-center gap-1.5">
+                <span class="inline-block w-4" style="border-top: 2px solid #dc2626;"></span>
+                Cut
+              </span>
+              {% endif %}
+              {% if preview_grid.has_slitters %}
+              <span class="inline-flex items-center gap-1.5">
+                <span class="inline-block w-4" style="border-top: 2px dashed #0f766e;"></span>
+                Slit
+              </span>
+              {% endif %}
+              {% if preview_grid.has_creases %}
+              <span class="inline-flex items-center gap-1.5">
+                <span class="inline-block w-4" style="border-top: 2px dashed #d97706;"></span>
+                Crease
+              </span>
+              {% endif %}
+              {% if preview_grid.has_perforations %}
+              <span class="inline-flex items-center gap-1.5">
+                <span class="inline-block w-4" style="border-top: 2px dotted #db2777;"></span>
+                Perf
+              </span>
+              {% endif %}
+            </div>
+            <label class="flex items-center gap-2 text-sm cursor-pointer select-none">
+              <input type="checkbox" class="checkbox checkbox-sm" x-model="showOverlay" @change="renderPage()">
+              <span>{% if preview_grid.has_creases %}Show cut &amp; crease lines{% else %}Show cut lines{% endif %}</span>
+            </label>
+          </div>
+          {% endif %}
         </div>
+
+        {% if job.has_imposition_source and job.file %}
+        {# Artwork placement / bleed fit mode switcher (dynamically re-imposes & reloads preview) #}
+        <div class="flex items-center justify-between gap-3 mb-3 flex-wrap rounded-lg bg-base-200/70 border border-base-300 px-3.5 py-2.5">
+          <div class="flex items-center gap-3 flex-wrap">
+            <span class="text-xs font-semibold uppercase tracking-wide text-base-content/60">Artwork fit</span>
+            <div class="flex items-stretch gap-2 flex-wrap" role="radiogroup" aria-label="Artwork fit mode">
+              <button type="button"
+                      role="radio"
+                      :aria-checked="fitMode === 'stretch'"
+                      :disabled="updatingFitMode"
+                      @click="setFitMode('stretch')"
+                      class="btn h-auto min-h-0 py-2 px-3.5 gap-2.5 text-sm font-medium"
+                      :class="fitMode === 'stretch' ? 'btn-primary' : 'btn-outline bg-base-100'">
+                <svg class="w-8 h-8 shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 28 28" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="2.5" y="2.5" width="23" height="23" rx="2" stroke-dasharray="2.5 2.5" opacity="0.65"/>
+                  <rect x="8.5" y="8.5" width="11" height="11" rx="1"/>
+                  <path d="M14 8.5V4.5m0 0L12 6.5m2-2 2 2"/>
+                  <path d="M14 19.5v4m0 0-2-2m2 2 2-2"/>
+                  <path d="M8.5 14h-4m0 0 2-2m-2 2 2 2"/>
+                  <path d="M19.5 14h4m0 0-2-2m2 2-2 2"/>
+                </svg>
+                <span>Stretch to fill bleed</span>
+              </button>
+              <button type="button"
+                      role="radio"
+                      :aria-checked="fitMode === 'cover'"
+                      :disabled="updatingFitMode"
+                      @click="setFitMode('cover')"
+                      class="btn h-auto min-h-0 py-2 px-3.5 gap-2.5 text-sm font-medium"
+                      :class="fitMode === 'cover' ? 'btn-primary' : 'btn-outline bg-base-100'">
+                <svg class="w-8 h-8 shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 28 28" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="2.5" y="2.5" width="23" height="23" rx="2" stroke-dasharray="2.5 2.5" opacity="0.65"/>
+                  <rect x="9" y="9" width="10" height="10" rx="1"/>
+                  <path d="M9.5 9.5 4.75 4.75m0 0H8.5m-3.75 0V8.5"/>
+                  <path d="M18.5 9.5 23.25 4.75m0 0H19.5m3.75 0V8.5"/>
+                  <path d="M9.5 18.5 4.75 23.25m0 0H8.5m-3.75 0V19.5"/>
+                  <path d="M18.5 18.5 23.25 23.25m0 0H19.5m3.75 0V19.5"/>
+                </svg>
+                <span>Scale to fill bleed</span>
+              </button>
+              <button type="button"
+                      role="radio"
+                      :aria-checked="fitMode === 'center'"
+                      :disabled="updatingFitMode"
+                      @click="setFitMode('center')"
+                      class="btn h-auto min-h-0 py-2 px-3.5 gap-2.5 text-sm font-medium"
+                      :class="fitMode === 'center' ? 'btn-primary' : 'btn-outline bg-base-100'">
+                <svg class="w-8 h-8 shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 28 28" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="2.5" y="2.5" width="23" height="23" rx="2" stroke-dasharray="2.5 2.5" opacity="0.65"/>
+                  <rect x="9" y="9" width="10" height="10" rx="1" fill="currentColor" fill-opacity="0.16"/>
+                  <circle cx="14" cy="14" r="1.4" fill="currentColor"/>
+                </svg>
+                <span>Center</span>
+              </button>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 text-xs">
+            <span x-show="updatingFitMode" x-cloak class="inline-flex items-center gap-1.5 text-primary font-medium">
+              <span class="loading loading-spinner loading-xs"></span>
+              Updating preview…
+            </span>
+            <span x-show="fitModeError" x-cloak class="text-error font-medium" x-text="fitModeError"></span>
+          </div>
+        </div>
+        {% endif %}
 
         {# Canvas container #}
         <div class="relative overflow-auto rounded-lg border border-base-300 bg-neutral flex justify-center">
           <div class="relative inline-block">
             <canvas id="pdf-preview-canvas" class="block max-w-full"></canvas>
-            <canvas id="pdf-overlay-canvas" class="absolute inset-0 pointer-events-none" style="opacity:0.6"></canvas>
+            <canvas id="pdf-overlay-canvas" class="absolute inset-0 pointer-events-none" style="opacity:0.88"></canvas>
           </div>
         </div>
 
@@ -352,8 +477,8 @@
           <tr><th>Imposition</th><td>
             {% if job.pages_are_unique %}N-up (unique pages){% else %}Step-and-repeat{% endif %}
           </td></tr>
-          <tr><th>Artwork Placement</th><td>
-            {% if job.fit_mode == 'center' %}Centered within cut size{% else %}Stretched to cover bleed{% endif %}
+          <tr><th>Artwork Placement</th><td id="job-detail-fit-mode-label">
+            {{ job.get_fit_mode_display }}
           </td></tr>
           {% if job.product_id %}
           <tr><th>Product</th><td class="font-semibold">{{ job.product_display_name }}</td></tr>
@@ -427,15 +552,15 @@
     <div class="card-body">
       <h3 class="card-title text-sm mb-1">Change product option</h3>
       <p class="text-sm text-base-content/60 mb-3">
-        Select a product and layout option to apply its geometry, paper stock, and print preset. The job will be re-processed immediately.
+        Select a product to apply its geometry, default paper stock, and print preset. The job will be re-processed immediately.
       </p>
       {% if product_items %}
       <form method="post" action="{% url 'jobs:apply_option' job.pk %}"
             class="flex flex-wrap items-end gap-3"
-            x-data="{ product: '', option: '',
+            x-data="{ product: '', option: '', showLayout: false,
                        filterJobOptions() {
                          const sel = this.$refs.jobOption;
-                         if (!sel) return;
+                         if (!sel) { this.showLayout = false; return; }
                          let enabled = 0; let first = '';
                          for (const o of sel.options) {
                            if (!o.value) continue;
@@ -443,9 +568,10 @@
                            o.hidden = hide; o.disabled = hide;
                            if (!hide) { enabled += 1; if (!first) first = o.value; }
                          }
+                         this.showLayout = enabled > 1;
                          const cur = sel.options[sel.selectedIndex];
                          if (!cur || cur.disabled) {
-                           const next = enabled === 1 ? first : '';
+                           const next = enabled >= 1 ? first : '';
                            this.option = next; sel.value = next;
                          }
                        }
@@ -457,20 +583,20 @@
                   x-model="product" @change="option = ''; filterJobOptions()">
             <option value="">— Select a product —</option>
             {% for item in product_items %}
-            <option value="{{ item.product.pk }}">{{ item.product.name }} ({{ item.product.label }})</option>
+            <option value="{{ item.product.pk }}">{% if item.product.is_featured %}★ {% endif %}{{ item.product.name }} ({{ item.product.label }})</option>
             {% endfor %}
           </select>
         </div>
-        <div class="form-control flex-1 min-w-[14rem]" x-show="product" x-cloak>
-          <label class="label" for="id_option"><span class="label-text">Layout &amp; stock</span></label>
+        <div class="form-control flex-1 min-w-[14rem]" x-show="showLayout" x-cloak>
+          <label class="label" for="id_option"><span class="label-text">Layout</span></label>
           <select id="id_option" name="option" class="select select-bordered"
-                  x-model="option" x-ref="jobOption">
-            <option value="">— Choose a layout &amp; stock —</option>
+                  x-model="option" x-ref="jobOption" :disabled="!showLayout">
+            <option value="">— Choose a layout —</option>
             {% for item in product_items %}
-              {% for group in item.groups %}
-                {% for opt in group.options %}
-            <option value="{{ opt.key }}" data-product="{{ item.product.pk }}">{{ opt.label }}</option>
-                {% endfor %}
+              {% for layout in item.layouts %}
+                {% if layout.key %}
+            <option value="{{ layout.key }}" data-product="{{ item.product.pk }}">{{ layout.label }}</option>
+                {% endif %}
               {% endfor %}
             {% endfor %}
           </select>
@@ -478,8 +604,9 @@
         <div class="form-control">
           <label class="label" for="id_fit_mode"><span class="label-text">Artwork placement</span></label>
           <select id="id_fit_mode" name="fit_mode" class="select select-bordered">
-            <option value="cover" {% if job.fit_mode != 'center' %}selected{% endif %}>Stretch to cover bleed</option>
-            <option value="center" {% if job.fit_mode == 'center' %}selected{% endif %}>Center within size</option>
+            <option value="stretch" {% if job.fit_mode == 'stretch' or not job.fit_mode %}selected{% endif %}>Stretch to fill bleed</option>
+            <option value="cover" {% if job.fit_mode == 'cover' %}selected{% endif %}>Scale to fill bleed</option>
+            <option value="center" {% if job.fit_mode == 'center' %}selected{% endif %}>Center</option>
           </select>
         </div>
         <button type="submit" class="btn btn-primary">Apply &amp; Reprocess</button>
@@ -491,35 +618,6 @@
       {% endif %}
     </div>
   </div>
-
-  {% if job.has_imposition_source and paper_stocks %}
-  <div class="card card-bordered bg-base-100 shadow mb-6">
-    <div class="card-body">
-      <h3 class="card-title text-sm mb-1">Paper stock</h3>
-      <p class="text-sm text-base-content/60 mb-3">
-        Choose the paper stock for this job. Only stocks matching the cutter's sheet size are offered.
-      </p>
-      <form method="post" action="{% url 'jobs:apply_paper_stock' job.pk %}"
-            class="flex flex-wrap items-end gap-3">
-        {% csrf_token %}
-        <div class="form-control flex-1 min-w-[14rem]">
-          <label class="label" for="id_paper_stock_id"><span class="label-text">Paper stock</span></label>
-          <select id="id_paper_stock_id" name="paper_stock_id" class="select select-bordered">
-            {% if not job.uses_product_option %}
-            <option value="">Stock default</option>
-            {% endif %}
-            {% for stock in paper_stocks %}
-            <option value="{{ stock.pk }}" {% if current_paper_stock_id == stock.pk %}selected{% endif %}>
-              {{ stock.name }} ({{ stock.sheet_size_label }})
-            </option>
-            {% endfor %}
-          </select>
-        </div>
-        <button type="submit" class="btn btn-primary">Set Paper Stock</button>
-      </form>
-    </div>
-  </div>
-  {% endif %}
 
   {# ── Rename Modal ── #}
   {% if user.is_authenticated %}
@@ -655,6 +753,11 @@
 <div data-fixed-bottom-bar class="fixed bottom-0 left-0 sm:left-56 right-0 z-20 bg-neutral text-neutral-content border-t border-base-300 shadow-lg"
      role="region" aria-label="Action toolbar">
   <div class="max-w-4xl mx-auto px-4 py-3 flex gap-3 items-center justify-end flex-wrap">
+    {% if tray_check and tray_check.status == 'missing' %}
+    <span class="text-xs text-warning font-medium mr-auto">⚠️ {{ tray_check.requested_paper }} is not loaded in any tray</span>
+    {% elif tray_check and tray_check.status == 'empty' %}
+    <span class="text-xs text-warning font-medium mr-auto">⚠️ {{ tray_check.requested_paper }} tray is empty</span>
+    {% endif %}
     <a href="{% url 'jobs:preview' job.pk %}?v={{ job.updated_at|date:'U' }}-{{ job.updated_at|date:'u' }}" target="_blank" class="btn btn-ghost">Preview PDF</a>
     {% if job.has_printer_target %}
       <form method="post" action="{% url 'jobs:resend' job.pk %}"
@@ -721,20 +824,36 @@
 <script>
 
 
-  function pdfPreview(url, previewGrid = null) {
+  function pdfPreview(url, previewGrid = null, opts = {}) {
     // pdfDoc is stored outside the Alpine reactive object to prevent Alpine's
     // Proxy from wrapping it — pdf.js uses private class fields (#d) which
     // break when accessed through a Proxy.
     let _pdfDoc = null;
     let disposed = false;
 
+    if (!previewGrid) {
+      const dataEl = document.getElementById('preview-grid-data');
+      if (dataEl && dataEl.textContent) {
+        try {
+          previewGrid = JSON.parse(dataEl.textContent);
+        } catch (e) {
+          console.error('Invalid preview grid JSON:', e);
+        }
+      }
+    }
+
     return {
       url,
       grid: previewGrid,
+      fitMode: opts.fitMode || 'stretch',
+      fitModeUrl: opts.fitModeUrl || '',
+      csrfToken: opts.csrfToken || '',
+      updatingFitMode: false,
+      fitModeError: '',
       currentPage: 1,
       totalPages: 0,
       visible: true,
-      showOverlay: true,
+      showOverlay: Boolean(previewGrid),
       rendering: false,
       _pendingRender: false,
       _initStarted: false,
@@ -743,15 +862,73 @@
         this.visible = !this.visible;
       },
 
+      async loadDocument(docUrl) {
+        if (typeof pdfjsLib === 'undefined') return;
+        const nextDoc = await pdfjsLib.getDocument(docUrl).promise;
+        if (disposed) {
+          nextDoc.destroy();
+          return;
+        }
+        const prevDoc = _pdfDoc;
+        _pdfDoc = nextDoc;
+        if (prevDoc) {
+          try {
+            prevDoc.destroy();
+          } catch (_) {
+            // Ignore cleanup errors on superseded document.
+          }
+        }
+        this.totalPages = _pdfDoc.numPages;
+        if (this.currentPage > this.totalPages) {
+          this.currentPage = Math.max(1, this.totalPages);
+        }
+        await this.renderPage();
+      },
+
+      async setFitMode(mode) {
+        if (!this.fitModeUrl || this.updatingFitMode || this.fitMode === mode) return;
+        this.updatingFitMode = true;
+        this.fitModeError = '';
+        try {
+          const resp = await fetch(this.fitModeUrl, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-CSRFToken': this.csrfToken,
+            },
+            body: JSON.stringify({ fit_mode: mode }),
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok || !data.ok) {
+            throw new Error(data.error || 'Could not update artwork fit.');
+          }
+          this.fitMode = data.fit_mode || mode;
+          if (data.preview_url) {
+            this.url = data.preview_url;
+          }
+          const detailLabel = document.getElementById('job-detail-fit-mode-label');
+          if (detailLabel && data.fit_mode_label) {
+            detailLabel.textContent = data.fit_mode_label;
+          }
+          const selectEl = document.getElementById('id_fit_mode');
+          if (selectEl) {
+            selectEl.value = this.fitMode;
+          }
+          await this.loadDocument(this.url);
+        } catch (e) {
+          console.error('Fit mode update failed:', e);
+          this.fitModeError = (e && e.message) ? e.message : 'Could not update preview.';
+        } finally {
+          this.updatingFitMode = false;
+        }
+      },
+
       async init() {
         if (this._initStarted || typeof pdfjsLib === 'undefined') return;
         this._initStarted = true;
         try {
-          const doc = await pdfjsLib.getDocument(this.url).promise;
-          if (disposed) return doc.destroy();
-          _pdfDoc = doc;
-          this.totalPages = _pdfDoc.numPages;
-          await this.renderPage();
+          await this.loadDocument(this.url);
         } catch(e) {
           if (disposed) return;
           console.error('PDF preview error:', e);
@@ -849,61 +1026,101 @@
         const activeGrid = this.grid;
         if (!activeGrid) return;
 
-        const { cut_w_pt, cut_h_pt, bleed_pt, columns, rows } = activeGrid;
-        if (!cut_w_pt || !cut_h_pt) return;
-
         const canvasW = overlay.width;
         const canvasH = overlay.height;
+        const pageW = viewport.width / scale;
+        const pageH = viewport.height / scale;
+        const sheetW = Number(activeGrid.sheet_w_pt) || pageW;
+        const sheetH = Number(activeGrid.sheet_h_pt) || pageH;
+        if (!sheetW || !sheetH) return;
 
-        // Scale: canvas pixels per pt (based on how pdf.js rendered the page)
-        const page_w_pt = viewport.width / scale;
-        const page_h_pt = viewport.height / scale;
-        const px_per_pt_x = canvasW / page_w_pt;
-        const px_per_pt_y = canvasH / page_h_pt;
+        const pxPerPtX = canvasW / sheetW;
+        const pxPerPtY = canvasH / sheetH;
+        const baseWidth = Math.max(1.5, Math.min(2.4, canvasW / 480));
 
-        // Cell size = trim + bleed on each side (matches impose_from_template)
-        const cell_w_pt = cut_w_pt + 2 * bleed_pt;
-        const cell_h_pt = cut_h_pt + 2 * bleed_pt;
+        const cells = Array.isArray(activeGrid.cells) ? activeGrid.cells : [];
+        const lines = Array.isArray(activeGrid.lines) ? activeGrid.lines : [];
+        const bleedPt = Number(activeGrid.bleed_pt) || 0;
 
-        // Auto-centre the grid on the sheet
-        const grid_w_pt = columns * cell_w_pt;
-        const grid_h_pt = rows * cell_h_pt;
-        const grid_offset_x_pt = (page_w_pt - grid_w_pt) / 2;
-        const grid_offset_y_pt = (page_h_pt - grid_h_pt) / 2;
-
-        for (let r = 0; r < rows; r++) {
-          for (let c = 0; c < columns; c++) {
-            // Trim box position in PDF points (Y from bottom, increasing upward)
-            const trim_left_pt   = grid_offset_x_pt + c * cell_w_pt + bleed_pt;
-            const trim_bottom_pt = page_h_pt - grid_offset_y_pt - (r + 1) * cell_h_pt + bleed_pt;
-
-            // Convert to canvas pixels (canvas Y from top)
-            const trim_x_px = trim_left_pt * px_per_pt_x;
-            const trim_y_px = (page_h_pt - trim_bottom_pt - cut_h_pt) * px_per_pt_y;
-            const trim_w_px = cut_w_pt * px_per_pt_x;
-            const trim_h_px = cut_h_pt * px_per_pt_y;
-
-            // Bleed box (dashed, outset from trim by bleed amount)
-            if (bleed_pt > 0) {
-              const bleed_px_x = bleed_pt * px_per_pt_x;
-              const bleed_px_y = bleed_pt * px_per_pt_y;
-              ctx.strokeStyle = 'rgba(239,68,68,0.5)';
-              ctx.lineWidth = 1.5;
-              ctx.setLineDash([6, 4]);
-              ctx.strokeRect(
-                trim_x_px - bleed_px_x,
-                trim_y_px - bleed_px_y,
-                trim_w_px + 2 * bleed_px_x,
-                trim_h_px + 2 * bleed_px_y
-              );
-            }
-
-            // Trim/cut box (solid red)
-            ctx.setLineDash([]);
-            ctx.strokeStyle = 'rgba(239,68,68,1)';
-            ctx.lineWidth = 1.5;
-            ctx.strokeRect(trim_x_px, trim_y_px, trim_w_px, trim_h_px);
+        // Bleed outlines around exact margin/gutter-resolved cells when bleed > 0
+        if (bleedPt > 0 && cells.length > 0) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(220, 38, 38, 0.45)';
+          ctx.lineWidth = Math.max(1, baseWidth * 0.75);
+          ctx.setLineDash([5, 4]);
+          for (const cell of cells) {
+            const x = (Number(cell.left_pt) - bleedPt) * pxPerPtX;
+            const y = (Number(cell.top_pt) - bleedPt) * pxPerPtY;
+            const w = (Number(cell.width_pt) + 2 * bleedPt) * pxPerPtX;
+            const h = (Number(cell.height_pt) + 2 * bleedPt) * pxPerPtY;
+            ctx.strokeRect(x, y, w, h);
           }
+          ctx.restore();
+        }
+
+        // Cutter-profile lines using Duplo DC-646 coordinates:
+        // - longitudinal (slitter / longitudinal perf): points from right edge
+        // - transverse (cross cut / crease / transverse perf): points from lead (top) edge
+        if (lines.length > 0) {
+          const styles = {
+            cut: { color: '#dc2626', width: baseWidth, dash: [] },
+            slitter: { color: '#0f766e', width: baseWidth, dash: [6, 4] },
+            crease: { color: '#d97706', width: baseWidth * 1.15, dash: [10, 5] },
+            perforation: { color: '#db2777', width: baseWidth, dash: [2, 4] },
+          };
+
+          for (const line of lines) {
+            const posPt = Number(line.position_pt);
+            if (!Number.isFinite(posPt)) continue;
+            const style = styles[line.kind] || styles.cut;
+            ctx.save();
+            ctx.strokeStyle = style.color;
+            ctx.lineWidth = style.width;
+            ctx.setLineDash(style.dash);
+            ctx.beginPath();
+            if (line.orientation === 'longitudinal') {
+              const xPt = sheetW - posPt;
+              if (xPt < -0.5 || xPt > sheetW + 0.5) {
+                ctx.restore();
+                continue;
+              }
+              const xPx = xPt * pxPerPtX;
+              ctx.moveTo(xPx, 0);
+              ctx.lineTo(xPx, canvasH);
+            } else if (line.orientation === 'transverse') {
+              if (posPt < -0.5 || posPt > sheetH + 0.5) {
+                ctx.restore();
+                continue;
+              }
+              const yPx = posPt * pxPerPtY;
+              ctx.moveTo(0, yPx);
+              ctx.lineTo(canvasW, yPx);
+            } else {
+              ctx.restore();
+              continue;
+            }
+            ctx.stroke();
+            ctx.restore();
+          }
+          return;
+        }
+
+        // Fallback for non-Duplo profiles without derived cut lines: draw exact
+        // margin/gutter-resolved trim boxes from cells.
+        if (cells.length > 0) {
+          ctx.save();
+          ctx.strokeStyle = '#dc2626';
+          ctx.lineWidth = baseWidth;
+          ctx.setLineDash([]);
+          for (const cell of cells) {
+            ctx.strokeRect(
+              Number(cell.left_pt) * pxPerPtX,
+              Number(cell.top_pt) * pxPerPtY,
+              Number(cell.width_pt) * pxPerPtX,
+              Number(cell.height_pt) * pxPerPtY
+            );
+          }
+          ctx.restore();
         }
       },
 

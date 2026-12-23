@@ -98,6 +98,10 @@ class Product(models.Model):
         help_text="Published products appear on the public Templates page.",
     )
     is_active = models.BooleanField(default=True)
+    is_featured = models.BooleanField(
+        default=False,
+        help_text="Featured products are highlighted at the top of the product selector.",
+    )
     allow_mailmerge = models.BooleanField(
         default=False,
         help_text="Allow this product's derived options in the mail-merge picker.",
@@ -139,9 +143,7 @@ class Product(models.Model):
         Rounded to 2 decimals with trailing zeros stripped so Am646 mm
         conversions display as intended inches (17.252 → '17.25').
         """
-        short, long_ = sorted(
-            (float(self.final_width), float(self.final_height))
-        )
+        short, long_ = sorted((float(self.final_width), float(self.final_height)))
         return (
             f"{_format_inches(short / POINTS_PER_INCH)}"
             f" × {_format_inches(long_ / POINTS_PER_INCH)} in"

@@ -1,3 +1,4 @@
+import json
 import logging
 import math
 
@@ -7,8 +8,9 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.files.base import ContentFile
 from django.db import models
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.urls import reverse_lazy
+from django.urls import reverse, reverse_lazy
 from django.utils import timezone
 from django.views import View
 from django.views.generic import DeleteView, DetailView, ListView
@@ -47,9 +49,10 @@ def _apply_job_search(qs, query: str):
 
 
 def _preview_grid_for_profile(profile) -> dict | None:
-    """Effective geometry for the job-detail cut-line overlay (matches imposition)."""
+    """Effective cutter-profile geometry and cut/crease lines for Page Preview."""
     if profile is None:
         return None
+    from apps.cutter.duplo_geometry import DuploGeometryError, derive_duplo_layout
     from apps.impose.jobspec import JobSpecError, resolve_profile_geometry
 
     try:
@@ -60,37 +63,290 @@ def _preview_grid_for_profile(profile) -> dict | None:
         return None
     if geometry.cut_width is None or geometry.cut_height is None:
         return None
+    sheet_w = float(geometry.sheet_width)
+    sheet_h = float(geometry.sheet_height)
+    if sheet_w <= 0 or sheet_h <= 0:
+        return None
+
+    bleed_pt = float(geometry.bleed or 0.0)
+    cells = [
+        {
+            "left_pt": round(float(cell.trim_left), 4),
+            "top_pt": round(
+                sheet_h - float(cell.trim_bottom) - float(cell.trim_height), 4
+            ),
+            "width_pt": round(float(cell.trim_width), 4),
+            "height_pt": round(float(cell.trim_height), 4),
+        }
+        for cell in geometry.cells
+    ]
+
+    lines: list[dict] = []
+    has_slitters = False
+    has_cuts = False
+    has_creases = False
+    has_perforations = False
+
+    try:
+        layout = derive_duplo_layout(profile)
+    except DuploGeometryError:
+        layout = None
+
+    if layout is not None:
+        for pos in layout.longitudinal_cut_positions_pt:
+            if 0.0 <= pos <= sheet_w:
+                lines.append(
+                    {
+                        "kind": "slitter",
+                        "orientation": "longitudinal",
+                        "position_pt": round(float(pos), 4),
+                    }
+                )
+                has_slitters = True
+        for pos in layout.transverse_cut_positions_pt:
+            if 0.0 <= pos <= sheet_h:
+                lines.append(
+                    {
+                        "kind": "cut",
+                        "orientation": "transverse",
+                        "position_pt": round(float(pos), 4),
+                    }
+                )
+                has_cuts = True
+        # Only emit crease lines when explicitly configured on the profile
+        # (crease_lines or duplo_settings["creases"]); an empty crease_lines
+        # list derives default row midpoints for the Duplo codec, not fold
+        # intent for uncreased profiles.
+        if layout.crease_source != "default_midpoints":
+            for pos in layout.crease_positions_pt:
+                if 0.0 <= pos <= sheet_h:
+                    lines.append(
+                        {
+                            "kind": "crease",
+                            "orientation": "transverse",
+                            "position_pt": round(float(pos), 4),
+                        }
+                    )
+                    has_creases = True
+        for perf in layout.perforation_lines:
+            limit = sheet_w if perf.orientation == "longitudinal" else sheet_h
+            if 0.0 <= perf.position_pt <= limit:
+                lines.append(
+                    {
+                        "kind": "perforation",
+                        "orientation": perf.orientation,
+                        "position_pt": round(float(perf.position_pt), 4),
+                    }
+                )
+                has_perforations = True
+
+        if not lines and bleed_pt <= 0:
+            return None
+    elif not cells:
+        return None
+
     return {
-        "cut_w_pt": float(geometry.cut_width),
-        "cut_h_pt": float(geometry.cut_height),
-        "sheet_w_pt": float(geometry.sheet_width),
-        "sheet_h_pt": float(geometry.sheet_height),
-        "bleed_pt": float(geometry.bleed),
+        "cut_w_pt": round(float(geometry.cut_width), 4),
+        "cut_h_pt": round(float(geometry.cut_height), 4),
+        "sheet_w_pt": round(sheet_w, 4),
+        "sheet_h_pt": round(sheet_h, 4),
+        "bleed_pt": round(bleed_pt, 4),
         "columns": int(geometry.columns),
         "rows": int(geometry.rows),
+        "margin_top_pt": round(float(geometry.margin_top), 4),
+        "margin_right_pt": round(float(geometry.margin_right), 4),
+        "margin_bottom_pt": round(float(geometry.margin_bottom), 4),
+        "margin_left_pt": round(float(geometry.margin_left), 4),
+        "gutter_h_pt": round(float(geometry.gutter_horizontal), 4),
+        "gutter_v_pt": round(float(geometry.gutter_vertical), 4),
+        "cells": cells,
+        "lines": lines,
+        "has_slitters": has_slitters,
+        "has_cuts": has_cuts,
+        "has_creases": has_creases,
+        "has_perforations": has_perforations,
     }
 
 
 def _preview_grid_for_job(job) -> dict | None:
-    """Preview grid from the job's own cutter profile (product or template)."""
-    return _preview_grid_for_profile(job.effective_cutter_profile)
+    """Cut/crease overlay geometry from the job's active CutterProfile.
+
+    Returns ``None`` for no-cutter (sheet-only) products so Page Preview omits
+    cut and crease lines cleanly when no cutter profile applies.
+    """
+    profile = job.effective_cutter_profile
+    if profile is not None:
+        return _preview_grid_for_profile(profile)
+
+    if job.product_id and job.product is not None:
+        from apps.impose.options import sheet_only_product_stock
+
+        if sheet_only_product_stock(job.product) is not None:
+            return None
+
+    geometry = job._spec_geometry()
+    if (
+        geometry is not None
+        and geometry.get("cut_width")
+        and geometry.get("cut_height")
+        and geometry.get("sheet_width")
+        and geometry.get("sheet_height")
+        and (
+            str(geometry.get("duplo_code") or "").strip()
+            or geometry.get("crease_lines")
+            or geometry.get("slit_lines")
+            or geometry.get("perforation_lines")
+        )
+    ):
+        from decimal import Decimal
+        from types import SimpleNamespace
+
+        def _dec(key, default="0"):
+            val = geometry.get(key)
+            return Decimal(str(default if val is None else val))
+
+        snapshot_profile = SimpleNamespace(
+            pk=None,
+            name=str(getattr(job, "name", "") or "Job snapshot"),
+            duplo_code=str(geometry.get("duplo_code") or ""),
+            sheet_width=_dec("sheet_width"),
+            sheet_height=_dec("sheet_height"),
+            cut_width=_dec("cut_width"),
+            cut_height=_dec("cut_height"),
+            bleed=_dec("bleed"),
+            margin_top=_dec("margin_top"),
+            margin_right=_dec("margin_right"),
+            margin_bottom=_dec("margin_bottom"),
+            margin_left=_dec("margin_left"),
+            gutter_horizontal=_dec("gutter_horizontal"),
+            gutter_vertical=_dec("gutter_vertical"),
+            columns=int(geometry.get("columns") or 1),
+            rows=int(geometry.get("rows") or 1),
+            barcode_x=geometry.get("barcode_x"),
+            barcode_y=geometry.get("barcode_y"),
+            barcode_width=_dec("barcode_width", "90"),
+            barcode_height=_dec("barcode_height", "25.2"),
+            print_barcode=bool(geometry.get("print_barcode", False)),
+            crease_lines=list(geometry.get("crease_lines") or []),
+            slit_lines=list(geometry.get("slit_lines") or []),
+            perforation_lines=list(geometry.get("perforation_lines") or []),
+            duplo_settings={},
+        )
+        return _preview_grid_for_profile(snapshot_profile)
+
+    return None
 
 
-def _matching_paper_stocks_for_profile(profile):
-    """Active sheet stocks whose sheet dims match the cutter profile's sheet."""
-    from apps.impose.options import cutter_sheet_dims, dims_match, stock_sheet_dims
+def _per_sheet_for_job(job, *, preview_grid: dict | None = None) -> int:
+    """Return pieces per press sheet for both cutter-backed and sheet-only jobs."""
+    if preview_grid is not None:
+        return max(
+            1,
+            int(preview_grid.get("columns") or 1) * int(preview_grid.get("rows") or 1),
+        )
+    profile = job.effective_cutter_profile
+    if profile is not None:
+        from apps.impose.jobspec import JobSpecError, resolve_profile_geometry
 
-    if profile is None:
-        return PaperStock.objects.none()
-    sheet = cutter_sheet_dims(profile)
-    if sheet is None:
-        return PaperStock.objects.none()
-    qs = (
-        PaperStock.objects.filter(active=True, kind=PaperStock.Kind.SHEET)
-        .exclude(fiery_pcmid="")
-        .order_by("id")
+        try:
+            geometry, _warnings = resolve_profile_geometry(
+                profile, validate_fit=False, warn=False
+            )
+            return max(1, int(geometry.columns) * int(geometry.rows))
+        except JobSpecError:
+            pass
+    geometry = job._spec_geometry()
+    if geometry is not None and geometry.get("columns") and geometry.get("rows"):
+        return max(1, int(geometry["columns"]) * int(geometry["rows"]))
+    if job.product_id and job.paper_stock_id and job.product and job.paper_stock:
+        from apps.impose.options import sheet_only_imposition_target
+
+        try:
+            target = sheet_only_imposition_target(job.product, job.paper_stock)
+            return max(1, int(target.columns) * int(target.rows))
+        except JobSpecError:
+            pass
+    return 1
+
+
+def _resolve_product_submission(product: Product, option_raw: str):
+    """Resolve a user-submitted product (+ optional layout) to a single option.
+
+    Jobs always use the product's default paper stock when configured and valid
+    for the chosen cutter profile. Accepts an empty *option_raw* when the
+    product resolves to a single layout (e.g. ``default_cutter_profile`` set or
+    only one matching profile), a bare ``"<cutter_id>"``, or a legacy
+    ``"<cutter_id>:<stock_id>"`` value.
+    """
+    from apps.impose.options import (
+        default_paper_option_for_group,
+        derive_option_groups,
+        product_layout_options,
     )
-    return [stock for stock in qs if dims_match(stock_sheet_dims(stock), sheet)]
+
+    raw_groups = derive_option_groups(product)
+    layout_opts = product_layout_options(product, groups=raw_groups)
+    if not layout_opts:
+        return None, "No options are available for the selected product."
+
+    # Sheet-only (no-cutter) products always resolve directly to their default
+    # paper stock without any cutter profile or layout selection.
+    if len(layout_opts) == 1 and layout_opts[0][1].cutter_profile_id is None:
+        return layout_opts[0][1], ""
+
+    raw = (option_raw or "").strip()
+    if not raw:
+        if len(layout_opts) == 1:
+            return layout_opts[0][1], ""
+        return None, "Please select a layout for this product."
+
+    stock_id = None
+    try:
+        if ":" in raw:
+            cutter_raw, stock_raw = raw.split(":", 1)
+            cutter_id = int(cutter_raw)
+            stock_id = int(stock_raw) if stock_raw.strip() else None
+        else:
+            cutter_id = int(raw)
+    except ValueError:
+        return None, "Please select a valid layout for this product."
+
+    group = next(
+        (g for g in raw_groups if g.cutter_profile.pk == cutter_id),
+        None,
+    )
+    if group is None:
+        return None, "That option is not available for the selected product."
+
+    # Always enforce the product's default paper stock when valid for this sheet.
+    if product.default_paper_stock_id:
+        default_match = next(
+            (
+                opt
+                for opt in group.options
+                if opt.paper_stock_id == product.default_paper_stock_id
+            ),
+            None,
+        )
+        if default_match is not None:
+            return default_match, ""
+
+    # When no product default paper stock matches this sheet, validate any
+    # explicitly supplied stock_id against the group's sheet size, else pick
+    # the deterministic default stock for the group.
+    if stock_id is not None:
+        matched = next(
+            (opt for opt in group.options if opt.paper_stock_id == stock_id),
+            None,
+        )
+        if matched is None:
+            return None, "That option is not available for the selected product."
+        return matched, ""
+
+    chosen = default_paper_option_for_group(product, group)
+    if chosen is None:
+        return None, "That option is not available for the selected product."
+    return chosen, ""
 
 
 class JobListView(LoginRequiredMixin, ListView):
@@ -110,6 +366,7 @@ class JobListView(LoginRequiredMixin, ListView):
             .select_related(
                 "paper_stock",
                 "product",
+                "product__default_paper_stock",
                 "cutter_profile",
             )
             .defer(
@@ -124,6 +381,11 @@ class JobListView(LoginRequiredMixin, ListView):
         return _apply_job_search(qs, self.get_search_query())
 
     def get_context_data(self, **kwargs):
+        from apps.routing.fiery_readback import (
+            attach_fiery_readback,
+            fiery_api_configured,
+        )
+
         ctx = super().get_context_data(**kwargs)
         query = self.get_search_query()
         if self.request.user.is_staff:
@@ -132,20 +394,29 @@ class JobListView(LoginRequiredMixin, ListView):
             saved_qs = PrintJob.objects.filter(is_saved=True).filter(
                 models.Q(owner=self.request.user) | models.Q(is_global=True)
             )
-        ctx["saved_jobs"] = _apply_job_search(
-            saved_qs.select_related(
-                "paper_stock",
-                "product",
-                "cutter_profile",
-            ).defer(
-                "preflight_rules_triggered",
-                "preflight_messages",
-                "preflight_images",
-                "preflight_notes",
-            ),
-            query,
+        saved_jobs = list(
+            _apply_job_search(
+                saved_qs.select_related(
+                    "paper_stock",
+                    "product",
+                    "product__default_paper_stock",
+                    "cutter_profile",
+                ).defer(
+                    "preflight_rules_triggered",
+                    "preflight_messages",
+                    "preflight_images",
+                    "preflight_notes",
+                ),
+                query,
+            )
         )
+        page_jobs = list(ctx.get("jobs") or [])
+        fiery_available = attach_fiery_readback(saved_jobs + page_jobs)
+        ctx["saved_jobs"] = saved_jobs
+        ctx["jobs"] = page_jobs
         ctx["search_query"] = query
+        ctx["fiery_available"] = fiery_available
+        ctx["fiery_configured"] = fiery_api_configured()
         return ctx
 
 
@@ -161,6 +432,7 @@ class JobDetailView(LoginRequiredMixin, DetailView):
             .select_related(
                 "paper_stock",
                 "product",
+                "product__default_paper_stock",
                 "cutter_profile",
             )
         )
@@ -172,31 +444,37 @@ class JobDetailView(LoginRequiredMixin, DetailView):
         return qs
 
     def get_context_data(self, **kwargs):
+        from apps.routing.fiery_readback import (
+            TrayCheckResult,
+            check_job_paper_in_trays,
+            fiery_api_configured,
+        )
+
         ctx = super().get_context_data(**kwargs)
         ctx.update(JobUploadView._product_context())
         job = self.object
         grid = _preview_grid_for_job(job)
         ctx["preview_grid"] = grid
         if job.has_imposition_source:
-            per_sheet = (grid["columns"] * grid["rows"]) if grid else 1
+            per_sheet = _per_sheet_for_job(job, preview_grid=grid)
             ctx["per_sheet"] = per_sheet
             if job.pages_are_unique and job.page_count and per_sheet:
                 sheets_needed = math.ceil(job.page_count / per_sheet)
                 ctx["sheets_needed"] = sheets_needed
                 ctx["sheets_remaining"] = max(sheets_needed - 1, 0)
-        ctx["paper_stocks"] = _matching_paper_stocks_for_profile(
-            job.effective_cutter_profile
-        )
         spec = None
         try:
             spec = job_spec_from_job(job, use_snapshot=True)
         except JobSpecError:
             spec = None
         ctx["job_spec"] = spec
-        ctx["current_paper_stock_id"] = job.paper_stock_id or (
-            spec.media.paper_stock_id if spec is not None else None
-        )
         ctx["fiery_name"] = compute_fiery_name(job)
+        if fiery_api_configured() and (job.imposed_file or job.has_printer_target):
+            ctx["tray_check"] = check_job_paper_in_trays(
+                job, job_spec=spec, use_cache=True
+            )
+        else:
+            ctx["tray_check"] = TrayCheckResult(status="skipped")
         return ctx
 
 
@@ -205,62 +483,70 @@ class JobUploadView(LoginRequiredMixin, View):
 
     @staticmethod
     def _product_context(category_id=None, selected_product="", selected_option=""):
-        """Products (final cut sizes) with their derived option groups."""
+        """Products (final cut sizes) with default-paper pricing and layout options."""
         from types import SimpleNamespace
 
-        from apps.impose.options import default_option, derive_option_groups
+        from apps.impose.options import (
+            derive_option_groups,
+            product_cost_per_thousand,
+            product_layout_options,
+        )
         from apps.impose.product_shape import product_shape_svg
 
-        def _option_view(opt):
+        def _layout_view(group, opt):
+            if group is None or opt.cutter_profile_id is None:
+                return SimpleNamespace(
+                    key="",
+                    full_key="",
+                    label=opt.label,
+                    cutter_profile_id=None,
+                    cutter_profile_name="",
+                    paper_stock_name=opt.paper_stock_name,
+                    crease_label=opt.crease_label,
+                    sheet_label=opt.sheet_label,
+                )
             return SimpleNamespace(
-                key=f"{opt.cutter_profile_id}:{opt.paper_stock_id}",
-                label=opt.label,
+                key=str(opt.cutter_profile_id),
+                full_key=f"{opt.cutter_profile_id}:{opt.paper_stock_id}",
+                label=f"{opt.cutter_profile_name} — {opt.crease_label}, {opt.sheet_label} sheet",
+                cutter_profile_id=opt.cutter_profile_id,
                 cutter_profile_name=opt.cutter_profile_name,
                 paper_stock_name=opt.paper_stock_name,
-                crease_label=opt.crease_label,
-                sheet_label=opt.sheet_label,
+                crease_label=group.crease_label,
+                sheet_label=group.sheet_label,
             )
 
         products = (
             Product.objects.filter(is_active=True)
-            .select_related("category", "default_cutter_profile")
-            .in_size_order()
+            .select_related("category", "default_cutter_profile", "default_paper_stock")
+            .in_size_order("-is_featured")
         )
         items = []
         category_ids: set[int] = set()
         for product in products:
-            groups = [
-                SimpleNamespace(
-                    cutter_profile=group.cutter_profile,
-                    crease_label=group.crease_label,
-                    sheet_label=group.sheet_label,
-                    options=[_option_view(opt) for opt in group.options],
-                )
-                for group in derive_option_groups(product)
-            ]
+            raw_groups = derive_option_groups(product)
+            layout_pairs = product_layout_options(product, groups=raw_groups)
             # Zero-option products are not selectable: exclude them from the
             # upload picker and the job-detail apply-option picker. Admins
             # still see them (with a warning) on the Product admin.
-            if not groups:
+            if not layout_pairs:
                 continue
-            default = default_option(product) if groups else None
+            layouts = [_layout_view(group, opt) for group, opt in layout_pairs]
+            pricing = product_cost_per_thousand(product, groups=raw_groups)
             items.append(
                 {
                     "product": product,
-                    "groups": groups,
-                    "default_key": (
-                        f"{default.cutter_profile_id}:{default.paper_stock_id}"
-                        if default is not None
-                        else ""
-                    ),
+                    "layouts": layouts,
+                    "has_multiple_layouts": len(layouts) > 1,
+                    "default_key": layouts[0].key,
+                    "pricing": pricing,
                 }
             )
             if product.category_id:
                 category_ids.add(product.category_id)
         max_area = max(
             (
-                float(item["product"].final_width)
-                * float(item["product"].final_height)
+                float(item["product"].final_width) * float(item["product"].final_height)
                 for item in items
             ),
             default=0,
@@ -282,12 +568,15 @@ class JobUploadView(LoginRequiredMixin, View):
             category.shape_svg = (
                 product_shape_svg(product, longest=22) if product is not None else ""
             )
+        has_featured = any(item["product"].is_featured for item in items)
         category_total = len(categories) + 1
+        selected = str(category_id) if category_id else "featured"
         return {
             "product_items": items,
             "product_categories": categories,
+            "has_featured_products": has_featured,
             "category_columns": max(1, (category_total + 1) // 2),
-            "selected_category": str(category_id) if category_id else "",
+            "selected_category": selected,
             "selected_product": str(selected_product or ""),
             "selected_option": str(selected_option or ""),
         }
@@ -349,40 +638,32 @@ class JobUploadView(LoginRequiredMixin, View):
         return render(request, self.template_name, _error_ctx(), status=400)
 
     def _post_product_option(self, request, file, product_id, option_raw, _error_ctx):
-        """Create a job from a Product + derived option (Option A path)."""
+        """Create a job from a Product + its default paper option."""
         from apps.cutter.models import CutterProfile
-        from apps.impose.options import derive_options, resolve_product_job_spec
+        from apps.impose.options import resolve_product_job_spec
 
         try:
-            product = Product.objects.get(pk=int(product_id), is_active=True)
+            product = Product.objects.select_related(
+                "default_cutter_profile", "default_paper_stock"
+            ).get(pk=int(product_id), is_active=True)
         except (Product.DoesNotExist, ValueError):
             messages.error(request, "Selected product not found.")
             return render(request, self.template_name, _error_ctx(), status=400)
 
-        try:
-            cutter_raw, stock_raw = option_raw.split(":", 1)
-            cutter_id, stock_id = int(cutter_raw), int(stock_raw)
-        except ValueError:
-            messages.error(request, "Please select an option for this product.")
-            return render(request, self.template_name, _error_ctx(), status=400)
-
-        option = next(
-            (
-                opt
-                for opt in derive_options(product)
-                if opt.cutter_profile_id == cutter_id and opt.paper_stock_id == stock_id
-            ),
-            None,
-        )
+        option, error = _resolve_product_submission(product, option_raw)
         if option is None:
-            messages.error(
-                request, "That option is not available for the selected product."
-            )
+            messages.error(request, error)
             return render(request, self.template_name, _error_ctx(), status=400)
 
-        cutter_profile = CutterProfile.objects.filter(pk=cutter_id).first()
-        stock = PaperStock.objects.filter(pk=stock_id).first()
-        if cutter_profile is None or stock is None:
+        cutter_profile = (
+            CutterProfile.objects.filter(pk=option.cutter_profile_id).first()
+            if option.cutter_profile_id is not None
+            else None
+        )
+        stock = PaperStock.objects.filter(pk=option.paper_stock_id).first()
+        if (
+            option.cutter_profile_id is not None and cutter_profile is None
+        ) or stock is None:
             messages.error(request, "Selected option is no longer available.")
             return render(request, self.template_name, _error_ctx(), status=400)
 
@@ -417,7 +698,7 @@ class JobUploadView(LoginRequiredMixin, View):
         is_double_sided = request.POST.get("is_double_sided") == "on"
         fit_mode = request.POST.get("fit_mode", "")
         if fit_mode not in PrintJob.FitMode.values:
-            fit_mode = PrintJob.FitMode.COVER
+            fit_mode = PrintJob.FitMode.STRETCH
         return PrintJob.objects.create(
             name=file.name,
             is_double_sided=is_double_sided,
@@ -457,40 +738,32 @@ class JobApplyOptionView(LoginRequiredMixin, View):
             job = get_object_or_404(PrintJob, pk=pk, owner=request.user)
 
         from apps.cutter.models import CutterProfile
-        from apps.impose.options import derive_options, resolve_product_job_spec
+        from apps.impose.options import resolve_product_job_spec
 
         product_id = request.POST.get("product_id", "").strip()
         option_raw = request.POST.get("option", "").strip()
         try:
-            product = Product.objects.get(pk=int(product_id), is_active=True)
+            product = Product.objects.select_related(
+                "default_cutter_profile", "default_paper_stock"
+            ).get(pk=int(product_id), is_active=True)
         except (Product.DoesNotExist, ValueError):
             messages.error(request, "Selected product not found.")
             return redirect("jobs:detail", pk=pk)
 
-        try:
-            cutter_raw, stock_raw = option_raw.split(":", 1)
-            cutter_id, stock_id = int(cutter_raw), int(stock_raw)
-        except ValueError:
-            messages.error(request, "Please select an option for this product.")
-            return redirect("jobs:detail", pk=pk)
-
-        option = next(
-            (
-                opt
-                for opt in derive_options(product)
-                if opt.cutter_profile_id == cutter_id and opt.paper_stock_id == stock_id
-            ),
-            None,
-        )
+        option, error = _resolve_product_submission(product, option_raw)
         if option is None:
-            messages.error(
-                request, "That option is not available for the selected product."
-            )
+            messages.error(request, error)
             return redirect("jobs:detail", pk=pk)
 
-        cutter_profile = CutterProfile.objects.filter(pk=cutter_id).first()
-        stock = PaperStock.objects.filter(pk=stock_id).first()
-        if cutter_profile is None or stock is None:
+        cutter_profile = (
+            CutterProfile.objects.filter(pk=option.cutter_profile_id).first()
+            if option.cutter_profile_id is not None
+            else None
+        )
+        stock = PaperStock.objects.filter(pk=option.paper_stock_id).first()
+        if (
+            option.cutter_profile_id is not None and cutter_profile is None
+        ) or stock is None:
             messages.error(request, "Selected option is no longer available.")
             return redirect("jobs:detail", pk=pk)
 
@@ -541,6 +814,83 @@ class JobApplyOptionView(LoginRequiredMixin, View):
             request, f"Option '{option.label}' applied — job is being re-processed."
         )
         return redirect("jobs:detail", pk=pk)
+
+
+class JobFitModeView(LoginRequiredMixin, View):
+    """Update a job's artwork placement mode and re-impose synchronously for Page Preview."""
+
+    def post(self, request, pk):
+        from .services import impose_job_to_storage
+
+        if request.user.is_staff:
+            job = get_object_or_404(PrintJob, pk=pk)
+        else:
+            job = get_object_or_404(PrintJob, pk=pk, owner=request.user)
+
+        fit_mode = ""
+        content_type = (request.content_type or "").lower()
+        if "application/json" in content_type:
+            try:
+                payload = json.loads(request.body.decode("utf-8") or "{}")
+            except (UnicodeDecodeError, ValueError):
+                return JsonResponse(
+                    {"ok": False, "error": "Invalid JSON body."}, status=400
+                )
+            if isinstance(payload, dict):
+                fit_mode = str(payload.get("fit_mode") or "").strip()
+        else:
+            fit_mode = request.POST.get("fit_mode", "").strip()
+
+        if fit_mode not in PrintJob.FitMode.values:
+            return JsonResponse(
+                {"ok": False, "error": "Invalid artwork placement mode."}, status=400
+            )
+
+        if not job.has_imposition_source or not job.file:
+            return JsonResponse(
+                {"ok": False, "error": "Job cannot be re-imposed."}, status=400
+            )
+
+        previous_mode = job.fit_mode
+        job.fit_mode = fit_mode
+        job.save(update_fields=["fit_mode", "updated_at"])
+
+        try:
+            impose_job_to_storage(job)
+        except Exception as exc:
+            logger.exception(
+                "Failed to re-impose job %s with fit_mode=%s", job.pk, fit_mode
+            )
+            job.fit_mode = previous_mode
+            job.save(update_fields=["fit_mode", "updated_at"])
+            return JsonResponse(
+                {"ok": False, "error": f"Could not update preview: {exc}"},
+                status=500,
+            )
+
+        if job.status in (
+            PrintJob.Status.PENDING,
+            PrintJob.Status.PROCESSING,
+            PrintJob.Status.ERROR,
+        ):
+            job.status = PrintJob.Status.IMPOSED
+            job.error_message = ""
+            job.save(update_fields=["status", "error_message", "updated_at"])
+
+        job.refresh_from_db(fields=["fit_mode", "updated_at", "imposed_file"])
+        ts_sec = int(job.updated_at.timestamp())
+        ts_usec = job.updated_at.microsecond
+        preview_url = (
+            f"{reverse('jobs:preview', kwargs={'pk': job.pk})}?v={ts_sec}-{ts_usec}"
+        )
+        return JsonResponse(
+            {
+                "ok": True,
+                "fit_mode": job.fit_mode,
+                "fit_mode_label": job.get_fit_mode_display(),
+                "preview_url": preview_url,
+            }
+        )
 
 
 class JobToggleSaveView(LoginRequiredMixin, View):
@@ -764,78 +1114,6 @@ class JobDownloadView(LoginRequiredMixin, View):
         return response
 
 
-class JobApplyPaperStockView(LoginRequiredMixin, View):
-    """Select/override the job's paper stock (must match cutter sheet size)."""
-
-    def post(self, request, pk):
-        if request.user.is_staff:
-            job = get_object_or_404(PrintJob, pk=pk)
-        else:
-            job = get_object_or_404(PrintJob, pk=pk, owner=request.user)
-        if not job.has_imposition_source:
-            messages.error(request, "Assign a product option first.")
-            return redirect("jobs:detail", pk=pk)
-
-        raw_id = request.POST.get("paper_stock_id", "").strip()
-        selected = None
-        if raw_id:
-            selected = (
-                PaperStock.objects.filter(pk=raw_id, active=True)
-                .exclude(fiery_pcmid="")
-                .first()
-            )
-            if selected is None:
-                messages.error(request, "Selected paper stock not found.")
-                return redirect("jobs:detail", pk=pk)
-
-        return self._apply_product_stock(request, job, selected, pk)
-
-    def _apply_product_stock(self, request, job, selected, pk):
-        """Re-resolve a product-option job through its option with a new stock."""
-        from apps.impose.options import derive_option_groups, resolve_product_job_spec
-
-        if selected is None:
-            messages.error(request, "Choose a paper stock for this product option.")
-            return redirect("jobs:detail", pk=pk)
-
-        # The new stock must be a valid derived option for the job's product
-        # on the same cutter profile (same sheet size pairing rule).
-        option = None
-        for group in derive_option_groups(job.product):
-            if group.cutter_profile.pk != job.cutter_profile_id:
-                continue
-            for opt in group.options:
-                if opt.paper_stock_id == selected.pk:
-                    option = opt
-                    break
-        if option is None:
-            messages.error(
-                request,
-                "That paper stock does not match this product option's sheet size.",
-            )
-            return redirect("jobs:detail", pk=pk)
-
-        try:
-            spec = resolve_product_job_spec(job.product, job.cutter_profile, selected)
-        except JobSpecError as exc:
-            messages.error(request, str(exc))
-            return redirect("jobs:detail", pk=pk)
-
-        job.paper_stock = selected
-        job.product_option_label = option.label
-        job.job_spec = spec.to_dict()
-        job.save(
-            update_fields=[
-                "paper_stock",
-                "product_option_label",
-                "job_spec",
-                "updated_at",
-            ]
-        )
-        messages.success(request, f"Paper stock set to {selected.name}.")
-        return redirect("jobs:detail", pk=pk)
-
-
 class JobResendView(LoginRequiredMixin, View):
     """Re-send an already-processed job to the printer using its JobSpec snapshot."""
 
@@ -876,6 +1154,20 @@ class JobResendView(LoginRequiredMixin, View):
             )
             return redirect("jobs:detail", pk=pk)
         use_spec = True
+
+        # Check Fiery trays for the job's requested paper before sending.
+        # Non-blocking: warns the operator clearly when paper is missing/empty
+        # or when Fiery trays cannot be confirmed, without breaking send.
+        from apps.routing.fiery_readback import (
+            check_job_paper_in_trays,
+            fiery_api_configured,
+        )
+
+        tray_check = (
+            check_job_paper_in_trays(job, job_spec=spec, use_cache=False)
+            if fiery_api_configured()
+            else None
+        )
 
         # Allow per-send duplex override
         is_double_sided = request.POST.get("is_double_sided") == "1"
@@ -937,6 +1229,8 @@ class JobResendView(LoginRequiredMixin, View):
                 ]
             )
             messages.success(request, f"Job '{job.name}' sent to printer.")
+            if tray_check is not None and tray_check.has_warning:
+                messages.warning(request, tray_check.warning)
         except Exception as exc:
             if job.status == PrintJob.Status.ROUTING:
                 job.status = PrintJob.Status.ERROR
@@ -983,7 +1277,7 @@ def calc_sheets(request, pk):
         finished_qty = 1
 
     grid = _preview_grid_for_job(job)
-    per_sheet = (grid["columns"] * grid["rows"]) if grid else 1
+    per_sheet = _per_sheet_for_job(job, preview_grid=grid)
     sheets_needed = math.ceil(finished_qty / per_sheet) if per_sheet else 1
 
     ctx = {

@@ -64,59 +64,113 @@
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
   }
-  .placement-card {
-    color: var(--color-base-content);
-  }
-  .placement-card svg {
-    width: 2rem;
-    height: 2rem;
-    flex-shrink: 0;
-    margin-top: 0.125rem;
-  }
-  .placement-card:has(input:checked) {
-    color: var(--color-primary);
-  }
-  .placement-card .placement-hint {
-    color: color-mix(in oklab, var(--color-base-content) 60%, transparent);
-  }
-  .placement-card:has(input:focus-visible) {
-    outline: 2px solid var(--color-primary);
-    outline-offset: 2px;
-  }
-  /* Size rows match the Templates page: a proportional shape, then the name and dimensions. */
-  .size-rows { border-top: 1px solid var(--color-base-300); }
-  .size-row {
+  /* Product selector: clean 3-4 column card grid with spec details on hover tooltip. */
+  .size-rows {
     display: grid;
-    grid-template-columns: 2.75rem minmax(0, 1fr);
-    align-items: center;
-    gap: 0.875rem;
-    padding: 0.625rem 0.5rem;
-    border-bottom: 1px solid var(--color-base-300);
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+  }
+  @media (min-width: 640px) {
+    .size-rows { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (min-width: 1024px) {
+    .size-rows { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (min-width: 1280px) {
+    .size-rows { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+  .size-row {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding: 0.85rem;
+    border: 1px solid var(--color-base-300);
+    border-radius: 0.75rem;
+    background: var(--color-base-100);
     cursor: pointer;
     color: var(--color-base-content);
+    transition: background-color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
   }
-  .size-row:hover { background: color-mix(in oklab, var(--color-primary) 6%, transparent); }
+  .size-row-featured {
+    border-color: color-mix(in oklab, var(--color-primary) 55%, var(--color-base-300));
+    background: color-mix(in oklab, var(--color-primary) 5%, transparent);
+  }
+  .size-row:hover {
+    border-color: var(--color-primary);
+    background: color-mix(in oklab, var(--color-primary) 7%, transparent);
+  }
   .size-row:has(input:checked) {
-    background: color-mix(in oklab, var(--color-primary) 10%, transparent);
+    border-color: var(--color-primary);
+    box-shadow: 0 0 0 1px var(--color-primary);
+    background: color-mix(in oklab, var(--color-primary) 12%, transparent);
   }
   .size-row:has(input:checked) .size-name { color: var(--color-primary); }
   .size-row:has(input:focus-visible) {
     outline: 2px solid var(--color-primary);
-    outline-offset: -2px;
+    outline-offset: 2px;
   }
-  .paper-stock-grid { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); }
-  .paper-stock-option {
+  .size-card-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.7rem;
+    min-width: 0;
+  }
+  .featured-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    background: color-mix(in oklab, var(--color-primary) 16%, transparent);
+    color: var(--color-primary);
+    vertical-align: middle;
+  }
+  .size-pricing {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    padding-top: 0.55rem;
+    border-top: 1px solid color-mix(in oklab, var(--color-base-300) 80%, transparent);
+    font-size: 0.75rem;
+    line-height: 1.3;
+    font-variant-numeric: tabular-nums;
+  }
+  .size-pricing-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+  .size-pricing-label {
+    color: color-mix(in oklab, var(--color-base-content) 65%, transparent);
+  }
+  .size-pricing-value {
+    font-weight: 700;
+    color: var(--color-base-content);
+    white-space: nowrap;
+  }
+  .size-rows-empty {
+    grid-column: 1 / -1;
+  }
+  .layout-option-grid { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); }
+  .layout-option {
     display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.65rem;
     border: 1px solid var(--color-base-300); border-radius: 0.5rem; cursor: pointer;
-    font-size: 0.8rem; line-height: 1.2;
+    font-size: 0.8rem; line-height: 1.25;
   }
-  .paper-stock-option:has(input:checked) {
+  .layout-option:has(input:checked) {
     border-color: var(--color-primary);
     background: color-mix(in oklab, var(--color-primary) 10%, transparent);
   }
-  .paper-stock-option input { position: absolute; opacity: 0; width: 0; height: 0; }
+  .layout-option input { position: absolute; opacity: 0; width: 0; height: 0; }
   .tpl-shape {
-    width: 2.75rem; height: 2.75rem; display: grid; place-items: center;
+    width: 2.75rem; height: 2.75rem; flex-shrink: 0; display: grid; place-items: center;
     border-radius: 0.5rem; background: var(--color-base-200);
   }
   .tpl-shape i {
@@ -226,44 +280,15 @@
         </div>
 
         <div class="mt-5">
-          <p class="text-sm font-medium text-base-content mb-2">Artwork placement</p>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <label class="placement-card choice-card relative flex items-start gap-2 rounded-lg border border-base-300 bg-base-100 px-3 py-2 cursor-pointer hover:border-primary transition-colors">
-              <input type="radio" name="fit_mode" value="cover" checked class="sr-only">
-              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M9 3.5H4.5V8"/>
-                <path d="M15 3.5h4.5V8"/>
-                <path d="M20.5 16v4.5H16"/>
-                <path d="M3.5 16v4.5H8"/>
-                <rect x="8" y="8" width="8" height="8" rx="0.5"/>
-              </svg>
-              <span class="min-w-0">
-                <span class="block text-sm font-medium">Stretch to cover bleed</span>
-                <span class="placement-hint block text-xs mt-1">Artwork is enlarged to fill the cut size plus bleed. Edges stretch past the cut line.</span>
-              </span>
-            </label>
-            <label class="placement-card choice-card relative flex items-start gap-2 rounded-lg border border-base-300 bg-base-100 px-3 py-2 cursor-pointer hover:border-primary transition-colors">
-              <input type="radio" name="fit_mode" value="center" class="sr-only">
-              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="3" y="3" width="18" height="18" rx="1.5"/>
-                <rect x="8.25" y="8.25" width="7.5" height="7.5" rx="0.5"/>
-              </svg>
-              <span class="min-w-0">
-                <span class="block text-sm font-medium">Center within size</span>
-                <span class="placement-hint block text-xs mt-1">Artwork keeps its exact size, centred inside the cut area. Extra space stays white.</span>
-              </span>
-            </label>
-          </div>
-        </div>
-
-        <div class="mt-5">
           <p class="text-sm font-medium text-base-content mb-2">Category</p>
           <div class="category-grid" style="--cat-cols: {{ category_columns }};">
-            <label class="category-card choice-card relative flex min-w-0 flex-col items-center gap-1 rounded-lg border border-base-300 bg-base-100 px-1 py-2 text-center cursor-pointer hover:border-primary transition-colors">
-              <input type="radio" name="category_id" value="" class="sr-only"
-                     x-model="categoryId" {% if not selected_category %}checked{% endif %}>
-              {% include "jobs/_category_icon.html" with icon="all" %}
-              <span class="text-xs font-medium leading-tight">All</span>
+            <label class="category-card choice-card relative flex min-w-0 flex-col items-center gap-1 rounded-lg border border-primary/40 bg-primary/10 px-1 py-2 text-center cursor-pointer hover:border-primary transition-colors">
+              <input type="radio" name="category_id" value="featured" class="sr-only"
+                     x-model="categoryId" {% if selected_category == 'featured' or not selected_category %}checked{% endif %}>
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path fill-rule="evenodd" d="M10.788 3.21c.448-1.077 1.976-1.077 2.424 0l2.082 5.006 5.404.434c1.164.093 1.636 1.545.749 2.305l-4.117 3.527 1.257 5.273c.271 1.136-.964 2.033-1.96 1.425L12 18.354 7.373 21.18c-.996.608-2.231-.29-1.96-1.425l1.257-5.273-4.117-3.527c-.887-.76-.415-2.212.749-2.305l5.404-.434 2.082-5.005Z" clip-rule="evenodd"/>
+              </svg>
+              <span class="text-xs font-medium leading-tight">Featured</span>
             </label>
             {% for cat in product_categories %}
             <label class="category-card choice-card relative flex min-w-0 flex-col items-center gap-1 rounded-lg border border-base-300 bg-base-100 px-1 py-2 text-center cursor-pointer hover:border-primary transition-colors">
@@ -281,69 +306,88 @@
         </div>
 
         <div class="mt-5">
-          <p class="text-sm font-medium text-base-content mb-2">Product <span class="text-error">*</span></p>
+          <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
+            <p class="text-sm font-medium text-base-content">Product <span class="text-error">*</span></p>
+            <p class="text-xs text-base-content/60">Estimated full-color cost per 1,000 using each product's default paper</p>
+          </div>
           <div id="upload-products" class="size-rows">
             {% for item in product_items %}
-            <label class="size-row"
+            <label class="size-row{% if item.product.is_featured %} size-row-featured{% endif %}"
+                   title="{{ item.product.label }} · {{ item.pricing.n_up }}-up{% if item.pricing.paper_stock_name %} · {{ item.pricing.paper_stock_name }}{% endif %}"
                    data-category="{{ item.product.category_id|default:'' }}"
-                   x-show="categoryId === '' || categoryId === '{{ item.product.category_id|default:'' }}'">
+                   data-featured="{% if item.product.is_featured %}1{% else %}0{% endif %}"
+                   x-show="(categoryId === 'featured' && {{ item.product.is_featured|yesno:'true,false' }}) || (categoryId !== 'featured' && categoryId === '{{ item.product.category_id|default:'' }}')">
               <input type="radio" name="product_id" value="{{ item.product.pk }}" required
                      class="sr-only"
                      x-model="productId"
-                     :disabled="categoryId !== '' && categoryId !== '{{ item.product.category_id|default:'' }}'"
+                     :disabled="!((categoryId === 'featured' && {{ item.product.is_featured|yesno:'true,false' }}) || (categoryId !== 'featured' && categoryId === '{{ item.product.category_id|default:'' }}'))"
                      {% if selected_product == item.product.pk|stringformat:'s' %}checked{% endif %}>
-              <span class="tpl-shape" aria-hidden="true" title="Shape at actual proportions, with fold/crease lines when the product folds">
-                {% if item.product.shape_svg %}
-                  {{ item.product.shape_svg }}
-                {% else %}
-                  <i style="width: {{ item.product.preview_box.0 }}px; height: {{ item.product.preview_box.1 }}px;"></i>
-                {% endif %}
+              <span class="size-card-head">
+                <span class="tpl-shape" aria-hidden="true">
+                  {% if item.product.shape_svg %}
+                    {{ item.product.shape_svg }}
+                  {% else %}
+                    <i style="width: {{ item.product.preview_box.0 }}px; height: {{ item.product.preview_box.1 }}px;"></i>
+                  {% endif %}
+                </span>
+                <span class="min-w-0 flex-1">
+                  <span class="size-name block font-semibold text-sm leading-snug break-words">{{ item.product.name }}</span>
+                  {% if item.product.is_featured %}
+                  <span class="featured-badge mt-1">★ Featured</span>
+                  {% endif %}
+                </span>
               </span>
-              <span class="min-w-0">
-                <span class="size-name block font-semibold leading-snug break-words">{{ item.product.name }}</span>
-                <span class="block text-sm text-base-content/60 tabular-nums">{{ item.product.label }}</span>
-                {% if not item.groups %}
-                <span class="block text-xs text-warning">No options available yet</span>
+              <span class="size-pricing" aria-label="Full-color cost per 1,000">
+                <span class="size-pricing-row">
+                  <span class="size-pricing-label">1-sided full color:</span>
+                  <span class="size-pricing-value">{{ item.pricing.one_sided_display }} / 1,000</span>
+                </span>
+                <span class="size-pricing-row">
+                  <span class="size-pricing-label">2-sided full color:</span>
+                  <span class="size-pricing-value">{{ item.pricing.two_sided_display }} / 1,000</span>
+                </span>
+                {% if item.pricing.paper_unknown %}
+                <span class="text-xs text-warning">Clicks only (paper price not set)</span>
                 {% endif %}
               </span>
             </label>
             {% empty %}
-            <p class="px-1 py-4 text-sm text-base-content/60">No products available.</p>
+            <p class="size-rows-empty px-1 py-4 text-sm text-base-content/60">No products available.</p>
             {% endfor %}
+            {% if product_items and not has_featured_products %}
+            <p class="size-rows-empty px-1 py-4 text-sm text-base-content/60" x-show="categoryId === 'featured'" x-cloak>
+              No featured products yet. Choose a category above to browse products.
+            </p>
+            {% endif %}
           </div>
           <p class="mt-2 text-xs text-error" x-show="sizeError" x-cloak x-text="sizeError"></p>
         </div>
 
-        <div class="mt-5" x-show="productId" x-cloak>
-          <p class="text-sm font-medium text-base-content mb-2">Option <span class="text-error">*</span></p>
+        <div class="mt-5" x-show="hasMultipleLayouts" x-cloak>
+          <p class="text-sm font-medium text-base-content mb-2">Layout <span class="text-error">*</span></p>
           {% for item in product_items %}
-          <div x-show="productId === '{{ item.product.pk }}'" data-options-for="{{ item.product.pk }}">
-            {% for group in item.groups %}
-            <fieldset class="mb-3">
-              <legend class="text-xs font-semibold text-base-content/70 mb-1">
-                {{ group.cutter_profile.name }} — {{ group.crease_label }}, {{ group.sheet_label }} sheet
-              </legend>
-              <div class="paper-stock-grid">
-                {% for option in group.options %}
-                <label class="paper-stock-option" title="{{ option.label }}">
-                  <input type="radio" name="option"
-                         value="{{ option.key }}"
-                         data-product="{{ item.product.pk }}"
-                         {% if item.default_key == option.key %}data-default="1"{% endif %}
-                         {% if selected_option == option.key %}checked{% elif selected_product == item.product.pk|stringformat:'s' and item.default_key == option.key %}checked{% endif %}>
-                  <span>{{ option.paper_stock_name }}</span>
-                </label>
-                {% endfor %}
-              </div>
-            </fieldset>
-            {% empty %}
-            <p class="text-sm text-base-content/60">No options are available for this product yet.</p>
-            {% endfor %}
+          {% if item.has_multiple_layouts %}
+          <div x-show="productId === '{{ item.product.pk }}'" data-layouts-for="{{ item.product.pk }}">
+            <div class="layout-option-grid">
+              {% for layout in item.layouts %}
+              <label class="layout-option" title="{{ layout.label }}">
+                <input type="radio" name="option"
+                       value="{{ layout.key }}"
+                       data-product="{{ item.product.pk }}"
+                       {% if forloop.first %}data-default="1"{% endif %}
+                       {% if selected_option == layout.key or selected_option == layout.full_key %}checked{% elif selected_product == item.product.pk|stringformat:'s' and forloop.first %}checked{% endif %}>
+                <span>
+                  <span class="block font-medium">{{ layout.cutter_profile_name }}</span>
+                  <span class="block text-xs text-base-content/60">{{ layout.crease_label }} · {{ layout.sheet_label }} sheet</span>
+                </span>
+              </label>
+              {% endfor %}
+            </div>
           </div>
+          {% endif %}
           {% endfor %}
           <p class="mt-1 text-xs text-base-content/60">
-            Each option pairs a crease/fold layout (cutter profile) with a paper stock
-            on a matching press sheet. The default option is preselected when unambiguous.
+            Paper stock is automatically set to the product's default paper.
           </p>
         </div>
 
@@ -448,8 +492,9 @@ function uploadForm() {
     previewPage: 1,
     isImage: false,
     pageSizeLabel: '',
-    categoryId: '{{ selected_category|default:""|escapejs }}',
+    categoryId: '{{ selected_category|default:"featured"|escapejs }}',
     productId: '{{ selected_product|default:""|escapejs }}',
+    hasMultipleLayouts: false,
     sizeError: '',
 
     init() {
@@ -462,11 +507,14 @@ function uploadForm() {
           }
         });
       });
-      this.$watch('productId', () => this.$nextTick(() => this._syncOptions()));
-      this.$nextTick(() => this._syncOptions());
+      this.$watch('productId', () => {
+        this.sizeError = '';
+        this.$nextTick(() => this._syncLayouts());
+      });
+      this.$nextTick(() => this._syncLayouts());
     },
 
-    _syncOptions() {
+    _syncLayouts() {
       const radios = Array.from(this.$root.querySelectorAll('input[name="option"]'));
       const pid = String(this.productId || '');
       radios.forEach((radio) => {
@@ -475,6 +523,7 @@ function uploadForm() {
         if (!mine && radio.checked) radio.checked = false;
       });
       const mine = radios.filter((radio) => radio.dataset.product === pid);
+      this.hasMultipleLayouts = mine.length > 1;
       if (mine.length && !mine.some((radio) => radio.checked)) {
         const target = mine.find((radio) => radio.dataset.default === '1') || mine[0];
         if (target) target.checked = true;
@@ -488,12 +537,14 @@ function uploadForm() {
         this.sizeError = 'Choose a product.';
         return;
       }
-      const chosen = this.$root.querySelector('input[name="option"]:checked:not(:disabled)');
-      if (!chosen) {
-        event.preventDefault();
-        this.submitting = false;
-        this.sizeError = 'Choose an option.';
-        return;
+      if (this.hasMultipleLayouts) {
+        const chosen = this.$root.querySelector('input[name="option"]:checked:not(:disabled)');
+        if (!chosen) {
+          event.preventDefault();
+          this.submitting = false;
+          this.sizeError = 'Choose a layout.';
+          return;
+        }
       }
       this.submitting = true;
     },

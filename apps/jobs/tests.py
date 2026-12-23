@@ -105,7 +105,9 @@ class TestJobUploadView:
         assert "renderPreview" in html
         assert "removeFile" in html
         assert "before imposition" in html
-        assert html.index("Artwork placement") < html.index(">Category<")
+        # Fit mode options live on Page Preview, not the initial upload form.
+        assert 'name="fit_mode"' not in html
+        assert "Artwork placement" not in html
 
     def test_other_category_is_last(self, client, user):
         client.force_login(user)
@@ -155,10 +157,11 @@ class TestJobUploadView:
         body = response.content.decode()
         assert response.status_code == 200
         assert "<select" not in body
-        assert 'name="category_id" value="" class="sr-only"' in body
+        assert 'name="category_id" value="featured" class="sr-only"' in body
+        assert 'name="category_id" value=""' not in body
+        assert "categoryId: 'featured'" in body
         assert "--cat-cols:" in body
         assert 'name="product_id"' in body
-        assert 'name="option"' in body
         assert "Postcard" in body
         assert "Poster" in body
         assert "5.5 × 8.5 in" in body
@@ -169,10 +172,11 @@ class TestJobUploadView:
         assert 'viewBox="0 0 396 612"' in body
         assert f'data-category="{postcards.pk}"' in body
         assert f'value="{half.pk}"' in body
-        # The explicit default pair is marked as the default option.
-        option_value = f"{half_profile.pk}:{half_stock.pk}"
-        assert f'value="{option_value}"' in body
-        assert "data-default=" in body
+        # Pricing per 1,000 and default paper stock are displayed without a paper picker.
+        assert half_stock.name in body
+        assert "1-sided full color" in body
+        assert "2-sided full color" in body
+        assert "paper-stock-grid" not in body
 
         rejected = client.post(
             reverse("jobs:upload"),
@@ -182,7 +186,6 @@ class TestJobUploadView:
                 ),
                 "category_id": str(postcards.pk),
                 "product_id": str(half.pk),
-                "option": option_value,
             },
         )
         rejected_body = rejected.content.decode()
@@ -289,10 +292,10 @@ class TestJobUploadView:
         job = PrintJob.objects.filter(owner=user).latest("created_at")
         assert job.fit_mode == "center"
 
-    def test_upload_fit_mode_invalid_falls_back_to_cover(
+    def test_upload_fit_mode_invalid_falls_back_to_stretch(
         self, client, user, monkeypatch
     ):
-        """An unrecognised fit_mode value falls back to the default 'cover'."""
+        """An unrecognised fit_mode value falls back to the default 'stretch'."""
         client.force_login(user)
         monkeypatch.setattr(
             "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
@@ -316,10 +319,12 @@ class TestJobUploadView:
         )
         assert response.status_code == 302
         job = PrintJob.objects.filter(owner=user).latest("created_at")
-        assert job.fit_mode == "cover"
+        assert job.fit_mode == "stretch"
 
-    def test_upload_without_fit_mode_defaults_to_cover(self, client, user, monkeypatch):
-        """A missing fit_mode field saves the default 'cover'."""
+    def test_upload_without_fit_mode_defaults_to_stretch(
+        self, client, user, monkeypatch
+    ):
+        """A missing fit_mode field saves the default 'stretch'."""
         client.force_login(user)
         monkeypatch.setattr(
             "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
@@ -342,7 +347,7 @@ class TestJobUploadView:
         )
         assert response.status_code == 302
         job = PrintJob.objects.filter(owner=user).latest("created_at")
-        assert job.fit_mode == "cover"
+        assert job.fit_mode == "stretch"
 
 
 class TestValidateAndRepairPDF:
@@ -974,7 +979,7 @@ class TestIntakeService:
         return buf.getvalue()
 
     def test_compute_fiery_name_no_preset(self):
-        """Without a routing preset the fiery name is just the stem."""
+        """Without a routing preset the fiery name is the clean stem."""
         from apps.jobs.models import PrintJob
         from apps.jobs.services import compute_fiery_name
 
@@ -982,19 +987,26 @@ class TestIntakeService:
         result = compute_fiery_name(job)
         assert result == "my_file"
 
-    def test_compute_fiery_name_with_preset(self):
-        """With a snapshot preset name the fiery name starts with it."""
+    def test_compute_fiery_name_omits_preset_and_barcode_noise(self):
+        """Fiery title stays clean without prepending long paper/preset names."""
         from apps.jobs.models import PrintJob
 
         job = PrintJob.objects.create(
-            name="flyer.pdf",
-            job_spec={"print": {"printer_profile_name": "CoatedStock"}},
+            name="flyer_imposed.pdf",
+            job_spec={
+                "print": {
+                    "printer_profile_name": "13×19 100# Blazer Digital Satin Cover"
+                },
+                "geometry": {"duplo_code": "111", "print_barcode": True},
+            },
         )
         from apps.jobs.services import compute_fiery_name
 
         result = compute_fiery_name(job)
-        assert result.startswith("CoatedStock_")
-        assert "flyer" in result
+        assert result == "flyer"
+        assert "Blazer" not in result
+        assert "111" not in result
+        assert "_imposed" not in result
 
     def test_run_preflight_for_job_no_option(self):
         """Without a product option, preflight still runs without crashing."""
@@ -1643,8 +1655,12 @@ class TestEffectiveGeometryInJobUI:
         html = client.get(
             reverse("jobs:detail", kwargs={"pk": job.pk})
         ).content.decode()
-        assert "cut_w_pt: 396.0, cut_h_pt: 612.0" in html
-        assert "bleed_pt: 9.0, columns: 2, rows: 2" in html
+        assert 'id="preview-grid-data"' in html
+        assert '"cut_w_pt": 396.0' in html
+        assert '"cut_h_pt": 612.0' in html
+        assert '"bleed_pt": 9.0' in html
+        assert '"columns": 2' in html
+        assert '"rows": 2' in html
         assert "13 × 19 in" in html
 
     def test_job_detail_create_product_link_points_to_admin_add(self, client, user):

@@ -58,8 +58,14 @@ _BOX_TOL_PT: float = 1.0
 _MM_TO_PT: float = 72.0 / 25.4
 
 # Artwork fit modes for placement inside an imposition cell.
-FIT_COVER = "cover"  # stretch/oversize artwork to fill trim + bleed
-FIT_CENTER = "center"  # fit artwork at trim size, centred, no bleed fill
+FIT_STRETCH = "stretch"  # non-uniformly stretch artwork to fill slot bleed bounds
+FIT_COVER = (
+    "cover"  # uniformly scale artwork (preserve aspect ratio) to fill slot bleed
+)
+FIT_CENTER = "center"  # center artwork at 1:1 scale (no scaling), masked to slot
+STANDARD_BLEED_PT: float = (
+    9.0  # 0.125 in default bleed when profile bleed=0 with gutters/margins
+)
 
 
 def infer_trim_from_mediabox(
@@ -246,7 +252,7 @@ class ArtworkPlacement:
     """Scale/translate that maps a source page onto one imposition cell.
 
     A point ``(x, y)`` in source-page space lands at
-    ``(tx + scale * x, ty + scale * y)`` on the sheet.
+    ``(tx + sx * x, ty + sy * y)`` on the sheet.
     """
 
     scale: float
@@ -257,9 +263,52 @@ class ArtworkPlacement:
     clip_w: float
     clip_h: float
     src_has_bleed: bool
+    scale_x: float | None = None
+    scale_y: float | None = None
+
+    @property
+    def sx(self) -> float:
+        return self.scale if self.scale_x is None else self.scale_x
+
+    @property
+    def sy(self) -> float:
+        return self.scale if self.scale_y is None else self.scale_y
 
     def map_point(self, x: float, y: float) -> tuple[float, float]:
-        return (self.tx + self.scale * x, self.ty + self.scale * y)
+        return (self.tx + self.sx * x, self.ty + self.sy * y)
+
+
+def _effective_slot_bleed(
+    *,
+    bleed: float,
+    columns: int,
+    rows: int,
+    gutter_horizontal: float,
+    gutter_vertical: float,
+    margin_left: float,
+    margin_right: float,
+    margin_top: float,
+    margin_bottom: float,
+    default_bleed_pt: float = STANDARD_BLEED_PT,
+) -> tuple[float, float]:
+    """Return non-overlapping ``(bleed_x, bleed_y)`` expansion beyond cell trim.
+
+    When the profile already specifies ``bleed > 0``, that bleed is honoured
+    directly (it is already accounted for in ``cell_w`` / ``cell_h``).
+    When ``bleed == 0`` (as on imported Duplo ``.Jm646`` profiles where gutters
+    carry the bleed allowance), expand up to 0.125 in (9 pt) per side while
+    never exceeding half the gutter between adjacent slots or the outer sheet
+    margins, guaranteeing adjacent tiles on step-and-repeat never overlap.
+    """
+    if bleed > 0:
+        return float(bleed), float(bleed)
+    avail_x = min(max(0.0, float(margin_left)), max(0.0, float(margin_right)))
+    if columns > 1:
+        avail_x = min(avail_x, max(0.0, float(gutter_horizontal)) / 2.0)
+    avail_y = min(max(0.0, float(margin_top)), max(0.0, float(margin_bottom)))
+    if rows > 1:
+        avail_y = min(avail_y, max(0.0, float(gutter_vertical)) / 2.0)
+    return min(default_bleed_pt, avail_x), min(default_bleed_pt, avail_y)
 
 
 def compute_artwork_placement(
@@ -277,21 +326,22 @@ def compute_artwork_placement(
     cell_trim_left: float,
     cell_trim_bottom: float,
     bleed: float,
-    fit_mode: str = FIT_COVER,
+    fit_mode: str = FIT_STRETCH,
+    bleed_x: float | None = None,
+    bleed_y: float | None = None,
 ) -> ArtworkPlacement:
-    """Compute how a source page's trim maps onto an imposition cell.
+    """Compute how a source page maps onto an imposition slot with clipping.
 
-    ``fit_mode="cover"`` (default): when the source already has bleed
-    (trim inset from MediaBox), the source trim is scaled to the cell's trim —
-    existing bleed fills the cell's bleed gutter.  When the source has no
-    bleed, the trim is scaled to *cover* the full cell (trim + bleed) so the
-    edges become the template bleed.
+    All three modes clip/mask the placed artwork to the slot's bleed bounds
+    (``[slot_left, slot_left + slot_w] × [slot_bottom, slot_bottom + slot_h]``)
+    so adjacent tiles on step-and-repeat can never overlap.
 
-    ``fit_mode="center"``: the artwork is fitted inside the cell's trim area
-    at a uniform scale, centred — it is shrunk if larger than the trim area
-    but never enlarged beyond its own size, and nothing is stretched to
-    generate bleed.  Any gap between the artwork and the cut line prints
-    white.
+    * ``fit_mode="stretch"`` (default): non-uniformly scale X and Y so artwork
+      fills the slot's bleed bounds completely.
+    * ``fit_mode="cover"``: uniformly scale (preserve aspect ratio) to cover
+      the slot's bleed bounds completely.
+    * ``fit_mode="center"``: center the artwork in the slot at 1:1 scale
+      (no scaling/stretching), masking any overflow outside the slot bounds.
     """
     src_has_bleed = (
         abs(src_trim_w - src_media_w) > _BOX_TOL_PT
@@ -302,58 +352,117 @@ def compute_artwork_placement(
 
     cell_trim_w = cell_w - 2 * bleed
     cell_trim_h = cell_h - 2 * bleed
-    centered = fit_mode == FIT_CENTER
-    use_trim_to_trim = (
-        src_has_bleed and cell_trim_w > 0 and cell_trim_h > 0 and not centered
-    )
+    eff_bleed_x = float(bleed) if bleed_x is None else max(0.0, float(bleed_x))
+    eff_bleed_y = float(bleed) if bleed_y is None else max(0.0, float(bleed_y))
 
-    if centered:
-        # Fit the whole source page inside the cell's trim area at a uniform
-        # scale, centred, without enlarging it — gaps past the artwork edge
-        # stay white (no bleed fill).
-        scale_x = cell_trim_w / src_media_w if src_media_w else 1.0
-        scale_y = cell_trim_h / src_media_h if src_media_h else 1.0
-        scale = min(scale_x, scale_y, 1.0)
-        center_x = (cell_trim_w - src_media_w * scale) / 2
-        center_y = (cell_trim_h - src_media_h * scale) / 2
-        # Centre the whole MediaBox, so the translate anchors on the media
-        # origin rather than the trim origin.
-        tx = cell_trim_left + center_x - scale * src_media_left
-        ty = cell_trim_bottom + center_y - scale * src_media_bottom
-        # The placed page sits entirely inside the cell trim, so the clip is
-        # just the MediaBox — the artwork's own margins stay visible.
-        clip_x = src_media_left
-        clip_y = src_media_bottom
-        clip_w = src_media_w
-        clip_h = src_media_h
-    else:
-        if use_trim_to_trim:
-            scale_x = cell_trim_w / src_trim_w if src_trim_w else 1.0
-            scale_y = cell_trim_h / src_trim_h if src_trim_h else 1.0
-            scale = min(scale_x, scale_y)
-            center_x = (cell_trim_w - src_trim_w * scale) / 2
-            center_y = (cell_trim_h - src_trim_h * scale) / 2
-            target_trim_left = cell_trim_left + center_x
-            target_trim_bottom = cell_trim_bottom + center_y
+    slot_left = cell_trim_left - eff_bleed_x
+    slot_bottom = cell_trim_bottom - eff_bleed_y
+    slot_w = cell_trim_w + 2 * eff_bleed_x
+    slot_h = cell_trim_h + 2 * eff_bleed_y
+
+    if fit_mode == FIT_CENTER:
+        # 1:1 scale, centred in the slot, masked to slot bounds.
+        sx = 1.0
+        sy = 1.0
+        tx = cell_trim_left + (cell_trim_w - src_media_w) / 2.0 - src_media_left
+        ty = cell_trim_bottom + (cell_trim_h - src_media_h) / 2.0 - src_media_bottom
+        clip_x0 = max(src_media_left, slot_left - tx)
+        clip_y0 = max(src_media_bottom, slot_bottom - ty)
+        clip_x1 = min(src_media_left + src_media_w, slot_left + slot_w - tx)
+        clip_y1 = min(src_media_bottom + src_media_h, slot_bottom + slot_h - ty)
+        clip_x = clip_x0
+        clip_y = clip_y0
+        clip_w = max(0.0, clip_x1 - clip_x0)
+        clip_h = max(0.0, clip_y1 - clip_y0)
+    elif fit_mode == FIT_COVER:
+        # Uniform scale (preserve aspect ratio) to cover the slot's bleed bounds.
+        use_trim = (
+            src_has_bleed
+            and cell_trim_w > 0
+            and cell_trim_h > 0
+            and src_trim_w > 0
+            and src_trim_h > 0
+        )
+        if use_trim:
+            scale_x = cell_trim_w / src_trim_w
+            scale_y = cell_trim_h / src_trim_h
+            s = max(scale_x, scale_y)
+            target_trim_left = cell_trim_left + (cell_trim_w - src_trim_w * s) / 2.0
+            target_trim_bottom = cell_trim_bottom + (cell_trim_h - src_trim_h * s) / 2.0
+            tx = target_trim_left - s * src_trim_left
+            ty = target_trim_bottom - s * src_trim_bottom
+            covers_x = (
+                tx + s * src_media_left <= slot_left + 0.5
+                and tx + s * (src_media_left + src_media_w) >= slot_left + slot_w - 0.5
+            )
+            covers_y = (
+                ty + s * src_media_bottom <= slot_bottom + 0.5
+                and ty + s * (src_media_bottom + src_media_h)
+                >= slot_bottom + slot_h - 0.5
+            )
+            if not (covers_x and covers_y):
+                s_x = slot_w / src_media_w if src_media_w else 1.0
+                s_y = slot_h / src_media_h if src_media_h else 1.0
+                s = max(s_x, s_y) if src_media_w and src_media_h else 1.0
+                tx = slot_left + (slot_w - src_media_w * s) / 2.0 - s * src_media_left
+                ty = (
+                    slot_bottom
+                    + (slot_h - src_media_h * s) / 2.0
+                    - s * src_media_bottom
+                )
         else:
-            scale_x = cell_w / src_trim_w if src_trim_w else 1.0
-            scale_y = cell_h / src_trim_h if src_trim_h else 1.0
-            scale = max(scale_x, scale_y) if src_trim_w and src_trim_h else 1.0
-            center_x = (cell_w - src_trim_w * scale) / 2
-            center_y = (cell_h - src_trim_h * scale) / 2
-            # Cell origin is the bleed-cell bottom-left (trim origin minus bleed).
-            target_trim_left = (cell_trim_left - bleed) + center_x
-            target_trim_bottom = (cell_trim_bottom - bleed) + center_y
-        tx = target_trim_left - scale * src_trim_left
-        ty = target_trim_bottom - scale * src_trim_bottom
-        src_allowed_bleed = bleed / scale if scale else 0.0
-        clip_x = src_trim_left - src_allowed_bleed
-        clip_y = src_trim_bottom - src_allowed_bleed
-        clip_w = src_trim_w + 2 * src_allowed_bleed
-        clip_h = src_trim_h + 2 * src_allowed_bleed
+            s_x = slot_w / src_trim_w if src_trim_w else 1.0
+            s_y = slot_h / src_trim_h if src_trim_h else 1.0
+            s = max(s_x, s_y) if src_trim_w and src_trim_h else 1.0
+            tx = slot_left + (slot_w - src_trim_w * s) / 2.0 - s * src_trim_left
+            ty = slot_bottom + (slot_h - src_trim_h * s) / 2.0 - s * src_trim_bottom
+        sx = s
+        sy = s
+        clip_x = (slot_left - tx) / sx if sx else src_media_left
+        clip_y = (slot_bottom - ty) / sy if sy else src_media_bottom
+        clip_w = slot_w / sx if sx else src_media_w
+        clip_h = slot_h / sy if sy else src_media_h
+    else:
+        # FIT_STRETCH (default): non-uniformly scale X and Y to fill slot bleed.
+        use_trim = (
+            src_has_bleed
+            and cell_trim_w > 0
+            and cell_trim_h > 0
+            and src_trim_w > 0
+            and src_trim_h > 0
+        )
+        if use_trim:
+            sx = cell_trim_w / src_trim_w
+            sy = cell_trim_h / src_trim_h
+            tx = cell_trim_left - sx * src_trim_left
+            ty = cell_trim_bottom - sy * src_trim_bottom
+            covers_x = (
+                tx + sx * src_media_left <= slot_left + 0.5
+                and tx + sx * (src_media_left + src_media_w) >= slot_left + slot_w - 0.5
+            )
+            covers_y = (
+                ty + sy * src_media_bottom <= slot_bottom + 0.5
+                and ty + sy * (src_media_bottom + src_media_h)
+                >= slot_bottom + slot_h - 0.5
+            )
+            if not covers_x:
+                sx = slot_w / src_media_w if src_media_w else 1.0
+                tx = slot_left - sx * src_media_left
+            if not covers_y:
+                sy = slot_h / src_media_h if src_media_h else 1.0
+                ty = slot_bottom - sy * src_media_bottom
+        else:
+            sx = slot_w / src_media_w if src_media_w else 1.0
+            sy = slot_h / src_media_h if src_media_h else 1.0
+            tx = slot_left - sx * src_media_left
+            ty = slot_bottom - sy * src_media_bottom
+        clip_x = (slot_left - tx) / sx if sx else src_media_left
+        clip_y = (slot_bottom - ty) / sy if sy else src_media_bottom
+        clip_w = slot_w / sx if sx else src_media_w
+        clip_h = slot_h / sy if sy else src_media_h
 
     return ArtworkPlacement(
-        scale=scale,
+        scale=sx,
         tx=tx,
         ty=ty,
         clip_x=clip_x,
@@ -361,6 +470,8 @@ def compute_artwork_placement(
         clip_w=clip_w,
         clip_h=clip_h,
         src_has_bleed=src_has_bleed,
+        scale_x=sx,
+        scale_y=sy,
     )
 
 
@@ -632,6 +743,8 @@ def _place_source_on_sheet(
     fit_mode: str,
     gutter_horizontal: float = 0.0,
     gutter_vertical: float = 0.0,
+    bleed_x: float | None = None,
+    bleed_y: float | None = None,
 ) -> None:
     """Compute placement for *src_page* in cell *(col, row)* and emit draw ops."""
     from pypdf.generic import NameObject
@@ -669,6 +782,14 @@ def _place_source_on_sheet(
     cell_trim_bottom = (
         sheet_height - margin_top - (row + 1) * cell_h - row * gutter_vertical + bleed
     )
+    eff_bleed_x = float(bleed) if bleed_x is None else max(0.0, float(bleed_x))
+    eff_bleed_y = float(bleed) if bleed_y is None else max(0.0, float(bleed_y))
+    cell_trim_w = cell_w - 2 * bleed
+    cell_trim_h = cell_h - 2 * bleed
+    slot_left = cell_trim_left - eff_bleed_x
+    slot_bottom = cell_trim_bottom - eff_bleed_y
+    slot_w = cell_trim_w + 2 * eff_bleed_x
+    slot_h = cell_trim_h + 2 * eff_bleed_y
 
     placement = compute_artwork_placement(
         src_trim_w=src_trim_w,
@@ -685,6 +806,8 @@ def _place_source_on_sheet(
         cell_trim_bottom=cell_trim_bottom,
         bleed=bleed,
         fit_mode=fit_mode,
+        bleed_x=eff_bleed_x,
+        bleed_y=eff_bleed_y,
     )
 
     cache_key = (
@@ -711,9 +834,14 @@ def _place_source_on_sheet(
         name, ref = entry
 
     sheet_xobjs[name] = ref
-    s = placement.scale
+    sx = placement.sx
+    sy = placement.sy
+    # Explicit sheet-space clip mask guarantees tiles can never overlap on
+    # step-and-repeat regardless of source dimensions or placement mode.
     sheet_stream.append(
-        f"q\n{s:.6f} 0 0 {s:.6f} {placement.tx:.4f} {placement.ty:.4f} cm\n"
+        f"q\n"
+        f"{slot_left:.4f} {slot_bottom:.4f} {slot_w:.4f} {slot_h:.4f} re W n\n"
+        f"{sx:.6f} 0 0 {sy:.6f} {placement.tx:.4f} {placement.ty:.4f} cm\n"
         f"{name} Do\nQ".encode()
     )
 
@@ -731,7 +859,7 @@ def _impose_pages_to_writer(
     margin_right: float = 0.0,
     margin_bottom: float = 0.0,
     margin_left: float = 0.0,
-    fit_mode: str = FIT_COVER,
+    fit_mode: str = FIT_STRETCH,
     repeat_each_page: bool = False,
     first_page_only: bool = False,
     gutter_horizontal: float = 0.0,
@@ -758,6 +886,28 @@ def _impose_pages_to_writer(
         margin_left,
         gutter_horizontal,
         gutter_vertical,
+    )
+    eff_right = max(
+        0.0,
+        sheet_width
+        - eff_left
+        - columns * cell_w
+        - max(0, columns - 1) * gutter_horizontal,
+    )
+    eff_bottom = max(
+        0.0,
+        sheet_height - eff_top - rows * cell_h - max(0, rows - 1) * gutter_vertical,
+    )
+    eff_bleed_x, eff_bleed_y = _effective_slot_bleed(
+        bleed=bleed,
+        columns=columns,
+        rows=rows,
+        gutter_horizontal=gutter_horizontal,
+        gutter_vertical=gutter_vertical,
+        margin_left=eff_left,
+        margin_right=eff_right,
+        margin_top=eff_top,
+        margin_bottom=eff_bottom,
     )
 
     src_meta: dict = {}
@@ -788,6 +938,8 @@ def _impose_pages_to_writer(
                     fit_mode=fit_mode,
                     gutter_horizontal=gutter_horizontal,
                     gutter_vertical=gutter_vertical,
+                    bleed_x=eff_bleed_x,
+                    bleed_y=eff_bleed_y,
                 )
             _finalize_sheet(sheet, sheet_xobjs, sheet_stream)
             writer.add_page(sheet)
@@ -819,6 +971,8 @@ def _impose_pages_to_writer(
                     fit_mode=fit_mode,
                     gutter_horizontal=gutter_horizontal,
                     gutter_vertical=gutter_vertical,
+                    bleed_x=eff_bleed_x,
+                    bleed_y=eff_bleed_y,
                 )
             _finalize_sheet(sheet, sheet_xobjs, sheet_stream)
             writer.add_page(sheet)
@@ -836,7 +990,7 @@ def impose_nup(
     margin_right: float = 0.0,
     margin_bottom: float = 0.0,
     margin_left: float = 0.0,
-    fit_mode: str = FIT_COVER,
+    fit_mode: str = FIT_STRETCH,
     gutter_horizontal: float = 0.0,
     gutter_vertical: float = 0.0,
 ) -> None:
@@ -939,7 +1093,7 @@ def impose_double_sided_nup(
     margin_right: float = 0.0,
     margin_bottom: float = 0.0,
     margin_left: float = 0.0,
-    fit_mode: str = FIT_COVER,
+    fit_mode: str = FIT_STRETCH,
     gutter_horizontal: float = 0.0,
     gutter_vertical: float = 0.0,
 ) -> None:
@@ -1148,7 +1302,7 @@ def impose_from_template(
     barcode_width: float | None = None,
     barcode_height: float | None = None,
     cut_marks: bool = False,
-    fit_mode: str = FIT_COVER,
+    fit_mode: str = FIT_STRETCH,
 ) -> None:
     """Dispatch imposition to the right function based on *template* settings.
 

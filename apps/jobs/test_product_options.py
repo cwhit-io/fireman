@@ -36,24 +36,25 @@ def _option_value(profile, stock):
 
 
 class TestProductUploadView:
-    def test_upload_page_lists_products_and_option_labels(self, client, user):
+    def test_upload_page_lists_products_and_default_paper_pricing(self, client, user):
         client.force_login(user)
         product, profile, stock = _make_product_with_option(
             "Option Card", final_w=432, final_h=648
         )
+        product.default_cutter_profile = profile
+        product.default_paper_stock = stock
+        product.save(update_fields=["default_cutter_profile", "default_paper_stock"])
         body = client.get(reverse("jobs:upload")).content.decode()
         assert "Option Card" in body
         assert "6 × 9 in" in body
         assert 'name="product_id"' in body
-        assert 'name="option"' in body
-        # Option label shows crease profile + sheet + paper stock.
-        assert profile.name in body
-        assert "13 × 19 in sheet" in body
         assert stock.name in body
-        assert "no crease" in body
-        # The old template picker and paper-size cards are gone.
+        assert "1-sided full color" in body
+        assert "2-sided full color" in body
+        # Paper stock switching and old template pickers are gone.
         assert 'name="template_id"' not in body
         assert 'name="paper_stock_id"' not in body
+        assert "paper-stock-grid" not in body
 
     def test_upload_product_option_creates_option_job(self, client, user, monkeypatch):
         monkeypatch.setattr(
@@ -110,20 +111,27 @@ class TestProductUploadView:
         assert response.status_code == 400
         assert not PrintJob.objects.exists()
 
-    def test_upload_requires_option(self, client, user, monkeypatch):
+    def test_upload_auto_resolves_single_layout_product(
+        self, client, user, monkeypatch
+    ):
         monkeypatch.setattr(
             "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
         )
         client.force_login(user)
         product, profile, stock = _make_product_with_option(
-            "No Option Picked", final_w=432, final_h=648
+            "Auto Default Product", final_w=432, final_h=648
         )
+        product.default_cutter_profile = profile
+        product.default_paper_stock = stock
+        product.save(update_fields=["default_cutter_profile", "default_paper_stock"])
         response = client.post(
             reverse("jobs:upload"),
             {"file": _pdf(), "product_id": str(product.pk), "option": ""},
         )
-        assert response.status_code == 400
-        assert not PrintJob.objects.exists()
+        assert response.status_code == 302
+        job = PrintJob.objects.get()
+        assert job.cutter_profile_id == profile.pk
+        assert job.paper_stock_id == stock.pk
 
     def test_upload_product_without_selection_rejected(self, client, user):
         client.force_login(user)
@@ -384,37 +392,15 @@ class TestProductJobViews:
         body = client.get(reverse("jobs:list")).content.decode()
         assert product.name in body
 
-    def test_apply_paper_stock_resolves_through_product_option(
-        self, client, user, monkeypatch
-    ):
-        monkeypatch.setattr(
-            "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
-        )
+    def test_detail_has_no_paper_stock_switcher(self, client, user):
         job, product, profile, stock = self._make_product_job(user)
-        other_stock = PaperStock.objects.get(key="13x19-130-finch-cover")
         client.force_login(user)
-        response = client.post(
-            reverse("jobs:apply_paper_stock", kwargs={"pk": job.pk}),
-            {"paper_stock_id": str(other_stock.pk)},
-        )
-        assert response.status_code == 302
-        job.refresh_from_db()
-        assert job.paper_stock_id == other_stock.pk
-        assert job.job_spec["media"]["paper_stock_id"] == other_stock.pk
-        assert other_stock.name in job.product_option_label
-        assert job.uses_product_option is True
-
-    def test_apply_paper_stock_rejects_wrong_sheet(self, client, user):
-        job, product, profile, stock = self._make_product_job(user)
-        wrong = PaperStock.objects.get(key="8.5x11-60-omnilux")
-        client.force_login(user)
-        response = client.post(
-            reverse("jobs:apply_paper_stock", kwargs={"pk": job.pk}),
-            {"paper_stock_id": str(wrong.pk)},
-        )
-        assert response.status_code == 302
-        job.refresh_from_db()
-        assert job.paper_stock_id == stock.pk
+        body = client.get(
+            reverse("jobs:detail", kwargs={"pk": job.pk})
+        ).content.decode()
+        assert 'name="paper_stock_id"' not in body
+        assert "Set Paper Stock" not in body
+        assert stock.name in body
 
 
 # ---------------------------------------------------------------------------
@@ -523,8 +509,8 @@ class TestZeroOptionProductsAndLegacyLabels:
         assert "Has Option Product" in names
         assert zero.name not in names
         assert zero.name not in body
-        # The positive product's option is present in the apply-option picker.
-        assert f"{profile.pk}:{stock.pk}" in body
+        # The positive product's layout is present in the apply-option picker.
+        assert f'value="{profile.pk}"' in body
 
     def test_api_products_excludes_zero_option_and_detail_404s(
         self, client, api_auth_headers
@@ -597,5 +583,5 @@ class TestZeroOptionProductsAndLegacyLabels:
         legacy_body = client.get(
             reverse("jobs:detail", kwargs={"pk": legacy.pk})
         ).content.decode()
-        assert "Stock default" in legacy_body
         assert "Template default" not in legacy_body
+        assert "Set Paper Stock" not in legacy_body

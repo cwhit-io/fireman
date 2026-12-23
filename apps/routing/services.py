@@ -84,28 +84,56 @@ def _page_size_already_set(
     return False
 
 
-def _duplex_override_options(preset, duplex_override: str | None) -> list[str]:
-    """CUPS -o args for a per-job duplex override (empty when not set).
+class CupsCommandError(subprocess.CalledProcessError):
+    """Subprocess error for ``lpr``/``lp`` that surfaces captured stderr."""
 
-    Fiery PPD presets use EFDuplex; legacy/standard CUPS presets use sides=.
+    def __str__(self) -> str:
+        prog = (
+            str(self.cmd[0])
+            if isinstance(self.cmd, list | tuple) and self.cmd
+            else "CUPS command"
+        )
+        detail = (self.stderr or self.output or "").strip()
+        if detail:
+            return f"{prog} failed (exit {self.returncode}): {detail}"
+        return super().__str__()
+
+
+def _merge_cups_options(
+    preset,
+    extra_attributes: dict[str, str] | None,
+    duplex_override: str | None,
+) -> dict[str, str]:
+    """Merge preset Fiery/CUPS options with extra attributes and duplex override.
+
+    Replacing ``EFDuplex`` / ``sides`` in place avoids emitting duplicate
+    conflicting ``-o EFDuplex=...`` flags in the same ``lpr``/``lp`` command.
     """
-    if not duplex_override:
-        return []
-    if preset.fiery_options:
-        ef_duplex_map = {
-            "duplex_long": "TopTop",
-            "duplex_short": "TopBottom",
-            "simplex": "False",
-        }
-        ef_value = ef_duplex_map.get(duplex_override, "False")
-        return ["-o", f"EFDuplex={ef_value}"]
-    sides_map = {
-        "duplex_long": "two-sided-long-edge",
-        "duplex_short": "two-sided-short-edge",
-        "simplex": "one-sided",
-    }
-    sides_value = sides_map.get(duplex_override, duplex_override)
-    return ["-o", f"sides={sides_value}"]
+    merged: dict[str, str] = {}
+    for source in (preset.fiery_options or {}, extra_attributes or {}):
+        for key, value in source.items():
+            if value:
+                merged[str(key)] = str(value)
+
+    if duplex_override:
+        if preset.fiery_options or "EFDuplex" in merged:
+            ef_duplex_map = {
+                "duplex_long": "TopTop",
+                "duplex_short": "TopBottom",
+                "simplex": "False",
+            }
+            merged["EFDuplex"] = ef_duplex_map.get(duplex_override, "False")
+            merged.pop("sides", None)
+        else:
+            sides_map = {
+                "duplex_long": "two-sided-long-edge",
+                "duplex_short": "two-sided-short-edge",
+                "simplex": "one-sided",
+            }
+            merged["sides"] = sides_map.get(duplex_override, duplex_override)
+            merged.pop("EFDuplex", None)
+
+    return merged
 
 
 def _build_lpr_command(
@@ -151,14 +179,11 @@ def _build_lpr_command(
         if ps:
             cmd += ["-o", f"PageSize={ps}"]
 
-    # New-style Fiery PPD options (merged with per-send extra_attributes)
-    merged_options = {**(preset.fiery_options or {}), **(extra_attributes or {})}
+    # New-style Fiery PPD options merged with extra_attributes and duplex override.
+    merged_options = _merge_cups_options(preset, extra_attributes, duplex_override)
     for key, value in merged_options.items():
         if value:
             cmd += ["-o", f"{key}={value}"]
-
-    # Per-job duplex override — applied after preset options so it takes effect.
-    cmd += _duplex_override_options(preset, duplex_override)
 
     # Free-text extra options always appended last
     for line in (preset.extra_lpr_options or "").splitlines():
@@ -184,7 +209,7 @@ def send_to_fiery_lpr(
     Send *pdf_path* to Fiery via lpr using *preset*.
 
     If *dry_run* is True, log the command but do not execute it.
-    Raises subprocess.CalledProcessError on failure.
+    Raises CupsCommandError (subclass of subprocess.CalledProcessError) on failure.
     """
     if not shutil.which("lpr"):
         raise OSError("lpr is not available on this system.")
@@ -203,8 +228,12 @@ def send_to_fiery_lpr(
     if dry_run:
         return None
 
-    result = subprocess.run(cmd, capture_output=True, text=True, check=True)
-    return result
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, check=True)
+    except subprocess.CalledProcessError as exc:
+        raise CupsCommandError(
+            exc.returncode, exc.cmd, output=exc.output, stderr=exc.stderr
+        ) from exc
 
 
 def send_to_fiery_ipp(
@@ -249,14 +278,11 @@ def send_to_fiery_ipp(
         if ps:
             cmd += ["-o", f"PageSize={ps}"]
 
-    # Fiery PPD options (merged with per-send extra_attributes)
-    merged_options = {**(preset.fiery_options or {}), **(extra_attributes or {})}
+    # Fiery PPD options merged with extra_attributes and duplex override.
+    merged_options = _merge_cups_options(preset, extra_attributes, duplex_override)
     for key, value in merged_options.items():
         if value:
             cmd += ["-o", f"{key}={value}"]
-
-    # Per-job duplex override — applied after preset options so it takes effect.
-    cmd += _duplex_override_options(preset, duplex_override)
 
     # Free-text extra options always appended last
     for line in (preset.extra_lpr_options or "").splitlines():
@@ -270,8 +296,12 @@ def send_to_fiery_ipp(
     if dry_run:
         return None
 
-    result = subprocess.run(cmd, capture_output=True, text=True, check=True)
-    return result
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, check=True)
+    except subprocess.CalledProcessError as exc:
+        raise CupsCommandError(
+            exc.returncode, exc.cmd, output=exc.output, stderr=exc.stderr
+        ) from exc
 
 
 def get_fiery_transport() -> str:

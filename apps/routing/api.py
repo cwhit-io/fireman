@@ -201,7 +201,30 @@ def send_job(
     PaperStock print preset). Optional duplex (simplex / duplex_long /
     duplex_short) overrides the preset's duplex for this send only.
     """
+    from apps.jobs.models import PrintJob
+    from apps.routing.fiery_readback import (
+        check_job_paper_in_trays,
+        fiery_api_configured,
+    )
     from apps.routing.tasks import send_job_task
+
+    tray_status = "skipped"
+    tray_warning = None
+    if fiery_api_configured():
+        try:
+            job = (
+                PrintJob.objects.select_related(
+                    "paper_stock", "product", "product__default_paper_stock"
+                )
+                .filter(pk=job_id)
+                .first()
+            )
+        except Exception:
+            job = None
+        if job is not None:
+            check = check_job_paper_in_trays(job, use_cache=False)
+            tray_status = check.status
+            tray_warning = check.warning or None
 
     if duplex is not None:
         send_job_task.delay(job_id, duplex_override=duplex)
@@ -211,6 +234,8 @@ def send_job(
         "queued": True,
         "job_id": job_id,
         "duplex": duplex,
+        "tray_status": tray_status,
+        "tray_warning": tray_warning,
     }
 
 

@@ -645,7 +645,12 @@ class MailMergeJobSendGangupToFieryView(MailMergeAccessMixin, View):
                     tmp_path = tmp.name
                 send_path = tmp_path
 
-            title = f"{job.name or str(job.pk)}_master"
+            from apps.jobs.services import sanitize_fiery_title
+
+            base_title = sanitize_fiery_title(
+                job.name or "", fallback=f"merge-{str(job.pk)[:8]}", max_length=72
+            )
+            title = f"{base_title} Master"
             send_to_fiery(
                 send_path,
                 None,
@@ -714,7 +719,12 @@ class MailMergeJobSendAddressesToFieryView(MailMergeAccessMixin, View):
                 with job.address_pdf_file.open("rb") as f:
                     interleave_blank_pages(f, tmp, merge_page=job.merge_page)
 
-            title = f"{job.name or str(job.pk)}_addresses"
+            from apps.jobs.services import sanitize_fiery_title
+
+            base_title = sanitize_fiery_title(
+                job.name or "", fallback=f"merge-{str(job.pk)[:8]}", max_length=69
+            )
+            title = f"{base_title} Addresses"
             send_to_fiery(
                 tmp_path,
                 None,

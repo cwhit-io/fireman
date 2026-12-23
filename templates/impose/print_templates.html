@@ -136,7 +136,12 @@
                 </div>
 
                 <div class="min-w-0">
-                  <p class="font-semibold leading-snug break-words">{{ product.name }}</p>
+                  <p class="font-semibold leading-snug break-words">
+                    {{ product.name }}
+                    {% if product.is_featured %}
+                    <span class="badge badge-primary badge-soft badge-sm ml-1">★ Featured</span>
+                    {% endif %}
+                  </p>
                   <p class="text-sm text-base-content/60 tabular-nums">{{ product.label }}</p>
                 </div>
 
