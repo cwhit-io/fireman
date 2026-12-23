@@ -83,33 +83,58 @@
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
   }
-  /* Size rows match the Templates page: a proportional shape, name/specs, and per-1,000 pricing. */
-  .size-rows { border-top: 1px solid var(--color-base-300); }
-  .size-row {
+  /* Product selector: clean 3-4 column card grid with spec details on hover tooltip. */
+  .size-rows {
     display: grid;
-    grid-template-columns: 2.75rem minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 0.875rem;
-    padding: 0.7rem 0.65rem;
-    border-bottom: 1px solid var(--color-base-300);
-    border-left: 3px solid transparent;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+  }
+  @media (min-width: 640px) {
+    .size-rows { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (min-width: 1024px) {
+    .size-rows { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (min-width: 1280px) {
+    .size-rows { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+  .size-row {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding: 0.85rem;
+    border: 1px solid var(--color-base-300);
+    border-radius: 0.75rem;
+    background: var(--color-base-100);
     cursor: pointer;
     color: var(--color-base-content);
-    transition: background-color 0.12s ease, border-color 0.12s ease;
+    transition: background-color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
   }
   .size-row-featured {
-    border-left-color: var(--color-primary);
+    border-color: color-mix(in oklab, var(--color-primary) 55%, var(--color-base-300));
     background: color-mix(in oklab, var(--color-primary) 5%, transparent);
   }
-  .size-row:hover { background: color-mix(in oklab, var(--color-primary) 8%, transparent); }
+  .size-row:hover {
+    border-color: var(--color-primary);
+    background: color-mix(in oklab, var(--color-primary) 7%, transparent);
+  }
   .size-row:has(input:checked) {
-    border-left-color: var(--color-primary);
-    background: color-mix(in oklab, var(--color-primary) 13%, transparent);
+    border-color: var(--color-primary);
+    box-shadow: 0 0 0 1px var(--color-primary);
+    background: color-mix(in oklab, var(--color-primary) 12%, transparent);
   }
   .size-row:has(input:checked) .size-name { color: var(--color-primary); }
   .size-row:has(input:focus-visible) {
     outline: 2px solid var(--color-primary);
-    outline-offset: -2px;
+    outline-offset: 2px;
+  }
+  .size-card-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.7rem;
+    min-width: 0;
   }
   .featured-badge {
     display: inline-flex;
@@ -127,18 +152,19 @@
   .size-pricing {
     display: flex;
     flex-direction: column;
-    align-items: flex-end;
-    gap: 0.15rem;
-    text-align: right;
+    gap: 0.2rem;
+    padding-top: 0.55rem;
+    border-top: 1px solid color-mix(in oklab, var(--color-base-300) 80%, transparent);
     font-size: 0.75rem;
     line-height: 1.3;
     font-variant-numeric: tabular-nums;
-    white-space: nowrap;
   }
   .size-pricing-row {
     display: flex;
     align-items: baseline;
-    gap: 0.35rem;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.25rem;
   }
   .size-pricing-label {
     color: color-mix(in oklab, var(--color-base-content) 65%, transparent);
@@ -146,17 +172,10 @@
   .size-pricing-value {
     font-weight: 700;
     color: var(--color-base-content);
+    white-space: nowrap;
   }
-  @media (max-width: 640px) {
-    .size-row {
-      grid-template-columns: 2.75rem minmax(0, 1fr);
-    }
-    .size-pricing {
-      grid-column: 2 / -1;
-      align-items: flex-start;
-      text-align: left;
-      margin-top: 0.25rem;
-    }
+  .size-rows-empty {
+    grid-column: 1 / -1;
   }
   .layout-option-grid { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); }
   .layout-option {
@@ -170,7 +189,7 @@
   }
   .layout-option input { position: absolute; opacity: 0; width: 0; height: 0; }
   .tpl-shape {
-    width: 2.75rem; height: 2.75rem; display: grid; place-items: center;
+    width: 2.75rem; height: 2.75rem; flex-shrink: 0; display: grid; place-items: center;
     border-radius: 0.5rem; background: var(--color-base-200);
   }
   .tpl-shape i {
@@ -344,6 +363,7 @@
           <div id="upload-products" class="size-rows">
             {% for item in product_items %}
             <label class="size-row{% if item.product.is_featured %} size-row-featured{% endif %}"
+                   title="{{ item.product.label }} · {{ item.pricing.n_up }}-up{% if item.pricing.paper_stock_name %} · {{ item.pricing.paper_stock_name }}{% endif %}"
                    data-category="{{ item.product.category_id|default:'' }}"
                    data-featured="{% if item.product.is_featured %}1{% else %}0{% endif %}"
                    x-show="(categoryId === 'featured' && {{ item.product.is_featured|yesno:'true,false' }}) || (categoryId !== 'featured' && categoryId === '{{ item.product.category_id|default:'' }}')">
@@ -352,22 +372,19 @@
                      x-model="productId"
                      :disabled="!((categoryId === 'featured' && {{ item.product.is_featured|yesno:'true,false' }}) || (categoryId !== 'featured' && categoryId === '{{ item.product.category_id|default:'' }}'))"
                      {% if selected_product == item.product.pk|stringformat:'s' %}checked{% endif %}>
-              <span class="tpl-shape" aria-hidden="true" title="Shape at actual proportions, with fold/crease lines when the product folds">
-                {% if item.product.shape_svg %}
-                  {{ item.product.shape_svg }}
-                {% else %}
-                  <i style="width: {{ item.product.preview_box.0 }}px; height: {{ item.product.preview_box.1 }}px;"></i>
-                {% endif %}
-              </span>
-              <span class="min-w-0">
-                <span class="flex flex-wrap items-center gap-1.5">
-                  <span class="size-name font-semibold leading-snug break-words">{{ item.product.name }}</span>
-                  {% if item.product.is_featured %}
-                  <span class="featured-badge">★ Featured</span>
+              <span class="size-card-head">
+                <span class="tpl-shape" aria-hidden="true">
+                  {% if item.product.shape_svg %}
+                    {{ item.product.shape_svg }}
+                  {% else %}
+                    <i style="width: {{ item.product.preview_box.0 }}px; height: {{ item.product.preview_box.1 }}px;"></i>
                   {% endif %}
                 </span>
-                <span class="block text-sm text-base-content/60 tabular-nums">
-                  {{ item.product.label }} · {{ item.pricing.n_up }}-up{% if item.pricing.paper_stock_name %} · {{ item.pricing.paper_stock_name }}{% endif %}
+                <span class="min-w-0 flex-1">
+                  <span class="size-name block font-semibold text-sm leading-snug break-words">{{ item.product.name }}</span>
+                  {% if item.product.is_featured %}
+                  <span class="featured-badge mt-1">★ Featured</span>
+                  {% endif %}
                 </span>
               </span>
               <span class="size-pricing" aria-label="Full-color cost per 1,000">
@@ -385,10 +402,10 @@
               </span>
             </label>
             {% empty %}
-            <p class="px-1 py-4 text-sm text-base-content/60">No products available.</p>
+            <p class="size-rows-empty px-1 py-4 text-sm text-base-content/60">No products available.</p>
             {% endfor %}
             {% if product_items and not has_featured_products %}
-            <p class="px-1 py-4 text-sm text-base-content/60" x-show="categoryId === 'featured'" x-cloak>
+            <p class="size-rows-empty px-1 py-4 text-sm text-base-content/60" x-show="categoryId === 'featured'" x-cloak>
               No featured products yet. Choose a category above to browse products.
             </p>
             {% endif %}

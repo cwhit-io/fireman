@@ -266,6 +266,11 @@ class TestFeaturedProducts:
         assert body.index(">Featured<") < body.index(">Postcard<")
         assert "★ Featured" in body
         assert "size-row-featured" in body
+        # Spec line (size · n-up · paper stock) is on the card tooltip, not visible card body,
+        # and the selector renders as a 3-4 column desktop card grid.
+        assert f'title="4 × 6 in · 8-up · {feat_stock.name}"' in body
+        assert "repeat(3, minmax(0, 1fr))" in body
+        assert "repeat(4, minmax(0, 1fr))" in body
         # Featured product appears BEFORE the smaller non-featured product.
         assert body.index("4 × 6 in Postcard") < body.index("2 × 3.5 in Card")
 
@@ -411,7 +416,12 @@ class TestFieryJobListReadback:
         )
         assert f"${expected_bw}" in body
         assert "125 shts · 2-sided" in body
-        assert "Printed" in body
+        # Created and Printed date columns are removed; Cost & Status (Printed badge) remain.
+        assert ">Created</th>" not in body
+        assert ">Printed</th>" not in body
+        assert ">Cost</th>" in body
+        assert ">Status</th>" in body
+        assert "badge-success" in body and ">Printed</span>" in body
 
     def test_job_list_resilient_when_fiery_unreachable_and_falls_back_to_print_log(
         self, client, user, settings, monkeypatch

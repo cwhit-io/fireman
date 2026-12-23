@@ -75,21 +75,10 @@
                   {% include "jobs/_job_source.html" %}
                 </p>
                 {% endif %}
-                <p class="text-xs text-base-content/40 mt-1 leading-4">
-                  <span class="block whitespace-nowrap">{{ job.created_at|date:"M j, Y" }}</span>
-                  <span class="block whitespace-nowrap">{{ job.created_at|date:"g:i A" }}</span>
-                </p>
-                {% if job.fiery_readback.is_printed or job.fiery_readback.total_cost is not None %}
+                {% if job.fiery_readback.total_cost is not None %}
                 <p class="text-xs text-base-content/70 mt-1 flex flex-wrap items-center gap-2 tabular-nums">
-                  {% if job.fiery_readback.printed_at %}
-                  <span class="text-success font-medium">Printed {{ job.fiery_readback.printed_at|date:"M j, g:i A" }}</span>
-                  {% elif job.fiery_readback.is_printed %}
-                  <span class="text-success font-medium">Printed</span>
-                  {% endif %}
-                  {% if job.fiery_readback.total_cost is not None %}
                   <span class="font-semibold">{{ job.fiery_readback.total_cost_display }}</span>
                   {% if job.fiery_readback.detail_summary %}<span class="text-base-content/50">({{ job.fiery_readback.detail_summary }})</span>{% endif %}
-                  {% endif %}
                 </p>
                 {% endif %}
               </div>
@@ -126,8 +115,6 @@
               <th class="w-16"></th>
               <th class="text-left text-xs font-medium text-base-content/60 uppercase">Name</th>
               <th class="text-left text-xs font-medium text-base-content/60 uppercase">Product / Option</th>
-              <th class="text-left text-xs font-medium text-base-content/60 uppercase">Created</th>
-              <th class="text-left text-xs font-medium text-base-content/60 uppercase">Printed</th>
               <th class="text-left text-xs font-medium text-base-content/60 uppercase">Cost</th>
               <th class="text-left text-xs font-medium text-base-content/60 uppercase">Status</th>
               <th class="text-left text-xs font-medium text-base-content/60 uppercase"></th>
@@ -145,20 +132,6 @@
               </td>
               <td class="px-3 py-4 text-sm whitespace-nowrap">
                 {% include "jobs/_job_source.html" %}
-              </td>
-              <td class="px-3 py-4 text-sm text-base-content/60 whitespace-nowrap leading-tight">
-                <div>{{ job.created_at|date:"M j, Y" }}</div>
-                <div class="text-xs mt-0.5">{{ job.created_at|date:"g:i A" }}</div>
-              </td>
-              <td class="px-3 py-4 text-sm whitespace-nowrap leading-tight">
-                {% if job.fiery_readback.printed_at %}
-                <div class="text-base-content/80">{{ job.fiery_readback.printed_at|date:"M j, Y" }}</div>
-                <div class="text-xs text-base-content/60 mt-0.5">{{ job.fiery_readback.printed_at|date:"g:i A" }}</div>
-                {% elif job.fiery_readback.is_printed %}
-                <span class="text-xs text-success font-medium">Printed</span>
-                {% else %}
-                <span class="text-base-content/40">—</span>
-                {% endif %}
               </td>
               <td class="px-3 py-4 text-sm whitespace-nowrap leading-tight tabular-nums">
                 {% if job.fiery_readback.total_cost is not None %}
@@ -226,21 +199,10 @@
               {% include "jobs/_job_source.html" %}
             </p>
             {% endif %}
-            <p class="text-xs text-base-content/40 mt-1 leading-4">
-              <span class="block whitespace-nowrap">{{ job.created_at|date:"M j, Y" }}</span>
-              <span class="block whitespace-nowrap">{{ job.created_at|date:"g:i A" }}</span>
-            </p>
-            {% if job.fiery_readback.is_printed or job.fiery_readback.total_cost is not None %}
+            {% if job.fiery_readback.total_cost is not None %}
             <p class="text-xs text-base-content/70 mt-1 flex flex-wrap items-center gap-2 tabular-nums">
-              {% if job.fiery_readback.printed_at %}
-              <span class="text-success font-medium">Printed {{ job.fiery_readback.printed_at|date:"M j, g:i A" }}</span>
-              {% elif job.fiery_readback.is_printed %}
-              <span class="text-success font-medium">Printed</span>
-              {% endif %}
-              {% if job.fiery_readback.total_cost is not None %}
               <span class="font-semibold">{{ job.fiery_readback.total_cost_display }}</span>
               {% if job.fiery_readback.detail_summary %}<span class="text-base-content/50">({{ job.fiery_readback.detail_summary }})</span>{% endif %}
-              {% endif %}
             </p>
             {% endif %}
           </div>
@@ -281,8 +243,6 @@
           <th class="w-16"></th>
           <th class="text-left text-xs font-medium text-base-content/60 uppercase">Name</th>
           <th class="text-left text-xs font-medium text-base-content/60 uppercase">Product / Option</th>
-          <th class="text-left text-xs font-medium text-base-content/60 uppercase">Created</th>
-          <th class="text-left text-xs font-medium text-base-content/60 uppercase">Printed</th>
           <th class="text-left text-xs font-medium text-base-content/60 uppercase">Cost</th>
           <th class="text-left text-xs font-medium text-base-content/60 uppercase">Status</th>
           <th class="text-left text-xs font-medium text-base-content/60 uppercase"></th>
@@ -300,20 +260,6 @@
           </td>
           <td class="px-3 py-4 text-sm whitespace-nowrap">
             {% include "jobs/_job_source.html" %}
-          </td>
-          <td class="px-3 py-4 text-sm text-base-content/60 whitespace-nowrap leading-tight">
-            <div>{{ job.created_at|date:"M j, Y" }}</div>
-            <div class="text-xs mt-0.5">{{ job.created_at|date:"g:i A" }}</div>
-          </td>
-          <td class="px-3 py-4 text-sm whitespace-nowrap leading-tight">
-            {% if job.fiery_readback.printed_at %}
-            <div class="text-base-content/80">{{ job.fiery_readback.printed_at|date:"M j, Y" }}</div>
-            <div class="text-xs text-base-content/60 mt-0.5">{{ job.fiery_readback.printed_at|date:"g:i A" }}</div>
-            {% elif job.fiery_readback.is_printed %}
-            <span class="text-xs text-success font-medium">Printed</span>
-            {% else %}
-            <span class="text-base-content/40">—</span>
-            {% endif %}
           </td>
           <td class="px-3 py-4 text-sm whitespace-nowrap leading-tight tabular-nums">
             {% if job.fiery_readback.total_cost is not None %}
@@ -352,7 +298,7 @@
           </td>
         </tr>
         {% empty %}
-        <tr><td colspan="8" class="px-6 py-10 text-center text-base-content/40">{% if search_query %}No jobs match “{{ search_query }}”.{% else %}No jobs yet. <a href="{% url 'jobs:upload' %}" class="link link-primary">Upload one</a>.{% endif %}</td></tr>
+        <tr><td colspan="6" class="px-6 py-10 text-center text-base-content/40">{% if search_query %}No jobs match “{{ search_query }}”.{% else %}No jobs yet. <a href="{% url 'jobs:upload' %}" class="link link-primary">Upload one</a>.{% endif %}</td></tr>
         {% endfor %}
       </tbody>
     </table>
