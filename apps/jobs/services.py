@@ -36,7 +36,9 @@ def resolve_job_spec_for_job(
     folded print preset. Jobs without a product option cannot resolve and
     raise ``ValueError``.
     """
-    if getattr(job, "product_id", None) and getattr(job, "cutter_profile_id", None):
+    if getattr(job, "product_id", None) and (
+        getattr(job, "cutter_profile_id", None) or getattr(job, "paper_stock_id", None)
+    ):
         from apps.impose.options import resolve_product_job_spec
 
         return resolve_product_job_spec(
@@ -110,6 +112,10 @@ def run_preflight_for_job(job, pdf_bytes: bytes | None = None) -> None:
         if cut_w is not None and cut_h is not None:
             trim_w = float(cut_w)
             trim_h = float(cut_h)
+    elif getattr(job, "product_id", None) and job.product is not None:
+        if job.product.final_width and job.product.final_height:
+            trim_w = float(job.product.final_width)
+            trim_h = float(job.product.final_height)
 
     if pdf_bytes is None:
         try:
@@ -345,16 +351,21 @@ def impose_job_to_storage(job) -> None:
     from apps.impose.services import impose_from_template
     from core.services import get_job_barcode_config
 
-    if not (
-        getattr(job, "product_id", None)
-        and getattr(job, "cutter_profile_id", None)
-        and job.cutter_profile is not None
-    ):
+    if not getattr(job, "product_id", None):
+        raise ValueError("Job has no product option assigned.")
+
+    if getattr(job, "cutter_profile_id", None) and job.cutter_profile is not None:
+        profile_source = job.cutter_profile
+    elif getattr(job, "paper_stock_id", None) and job.paper_stock is not None:
+        from apps.impose.options import sheet_only_imposition_target
+
+        profile_source = sheet_only_imposition_target(job.product, job.paper_stock)
+    else:
         raise ValueError("Job has no product option assigned.")
 
     # Resolve and persist the immutable JobSpec snapshot before imposing.
     resolve_and_persist_job_spec(job, commit=True)
-    target = _profile_imposition_target(job.cutter_profile)
+    target = _profile_imposition_target(profile_source)
 
     bc = get_job_barcode_config(job)
     stem = Path(job.name).stem if job.name else f"job_{job.pk}"

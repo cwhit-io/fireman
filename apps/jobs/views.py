@@ -72,8 +72,30 @@ def _preview_grid_for_profile(profile) -> dict | None:
 
 
 def _preview_grid_for_job(job) -> dict | None:
-    """Preview grid from the job's own cutter profile (product or template)."""
-    return _preview_grid_for_profile(job.effective_cutter_profile)
+    """Preview grid from the job's cutter profile or persisted/sheet-only geometry."""
+    profile = job.effective_cutter_profile
+    if profile is not None:
+        return _preview_grid_for_profile(profile)
+    geometry = job._spec_geometry()
+    if geometry is not None and geometry.get("cut_width") and geometry.get("cut_height"):
+        return {
+            "cut_w_pt": float(geometry["cut_width"]),
+            "cut_h_pt": float(geometry["cut_height"]),
+            "sheet_w_pt": float(geometry.get("sheet_width") or 0),
+            "sheet_h_pt": float(geometry.get("sheet_height") or 0),
+            "bleed_pt": float(geometry.get("bleed") or 0),
+            "columns": int(geometry.get("columns") or 1),
+            "rows": int(geometry.get("rows") or 1),
+        }
+    if job.product_id and job.paper_stock_id and job.product and job.paper_stock:
+        from apps.impose.options import sheet_only_imposition_target
+
+        try:
+            target = sheet_only_imposition_target(job.product, job.paper_stock)
+            return _preview_grid_for_profile(target)
+        except JobSpecError:
+            return None
+    return None
 
 
 def _resolve_product_submission(product: Product, option_raw: str):
@@ -95,6 +117,11 @@ def _resolve_product_submission(product: Product, option_raw: str):
     layout_opts = product_layout_options(product, groups=raw_groups)
     if not layout_opts:
         return None, "No options are available for the selected product."
+
+    # Sheet-only (no-cutter) products always resolve directly to their default
+    # paper stock without any cutter profile or layout selection.
+    if len(layout_opts) == 1 and layout_opts[0][1].cutter_profile_id is None:
+        return layout_opts[0][1], ""
 
     raw = (option_raw or "").strip()
     if not raw:
@@ -296,6 +323,17 @@ class JobUploadView(LoginRequiredMixin, View):
         from apps.impose.product_shape import product_shape_svg
 
         def _layout_view(group, opt):
+            if group is None or opt.cutter_profile_id is None:
+                return SimpleNamespace(
+                    key="",
+                    full_key="",
+                    label=opt.label,
+                    cutter_profile_id=None,
+                    cutter_profile_name="",
+                    paper_stock_name=opt.paper_stock_name,
+                    crease_label=opt.crease_label,
+                    sheet_label=opt.sheet_label,
+                )
             return SimpleNamespace(
                 key=str(opt.cutter_profile_id),
                 full_key=f"{opt.cutter_profile_id}:{opt.paper_stock_id}",
@@ -449,11 +487,13 @@ class JobUploadView(LoginRequiredMixin, View):
             messages.error(request, error)
             return render(request, self.template_name, _error_ctx(), status=400)
 
-        cutter_profile = CutterProfile.objects.filter(
-            pk=option.cutter_profile_id
-        ).first()
+        cutter_profile = (
+            CutterProfile.objects.filter(pk=option.cutter_profile_id).first()
+            if option.cutter_profile_id is not None
+            else None
+        )
         stock = PaperStock.objects.filter(pk=option.paper_stock_id).first()
-        if cutter_profile is None or stock is None:
+        if (option.cutter_profile_id is not None and cutter_profile is None) or stock is None:
             messages.error(request, "Selected option is no longer available.")
             return render(request, self.template_name, _error_ctx(), status=400)
 
@@ -545,11 +585,13 @@ class JobApplyOptionView(LoginRequiredMixin, View):
             messages.error(request, error)
             return redirect("jobs:detail", pk=pk)
 
-        cutter_profile = CutterProfile.objects.filter(
-            pk=option.cutter_profile_id
-        ).first()
+        cutter_profile = (
+            CutterProfile.objects.filter(pk=option.cutter_profile_id).first()
+            if option.cutter_profile_id is not None
+            else None
+        )
         stock = PaperStock.objects.filter(pk=option.paper_stock_id).first()
-        if cutter_profile is None or stock is None:
+        if (option.cutter_profile_id is not None and cutter_profile is None) or stock is None:
             messages.error(request, "Selected option is no longer available.")
             return redirect("jobs:detail", pk=pk)
 

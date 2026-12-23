@@ -497,7 +497,9 @@
             <option value="">— Choose a layout —</option>
             {% for item in product_items %}
               {% for layout in item.layouts %}
+                {% if layout.key %}
             <option value="{{ layout.key }}" data-product="{{ item.product.pk }}">{{ layout.label }}</option>
+                {% endif %}
               {% endfor %}
             {% endfor %}
           </select>

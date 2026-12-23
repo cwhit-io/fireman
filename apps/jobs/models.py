@@ -219,10 +219,10 @@ class PrintJob(models.Model):
     def has_imposition_source(self) -> bool:
         """Whether this job can resolve press geometry for preflight/impose.
 
-        True when the job's product option (product + cutter profile) is
-        still assigned; geometry resolves from the chosen CutterProfile.
+        True when the job has a product paired with either a CutterProfile or
+        (for no-cutter / sheet-only products) a PaperStock.
         """
-        return bool(self.product_id and self.cutter_profile_id)
+        return bool(self.product_id and (self.cutter_profile_id or self.paper_stock_id))
 
     @property
     def effective_cutter_profile(self):

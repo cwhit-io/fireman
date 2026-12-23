@@ -220,6 +220,137 @@ class TestPaperSelectionRemoved:
         assert job.cutter_profile_id == profile.pk
         assert job.paper_stock_id == default_stock.pk
 
+    def test_no_cutter_other_products_hide_layout_and_impose_cleanly(
+        self, client, user
+    ):
+        """Program Insert & Standard 8.5x11 need no cutter template: no layout
+        section on upload/detail, and full upload -> impose -> detail works."""
+        from io import BytesIO
+
+        from pypdf import PdfReader
+
+        from apps.cutter.models import CutterProfile
+        from apps.jobs.tasks import process_job_task
+
+        other_cat = ProductCategory.objects.create(name="Other")
+        # Create competing 13x19 cutter profiles for 5.5x8.5 and 8.5x11 (just like dev-1).
+        CutterProfile.objects.create(
+            name="GC_A2_4up",
+            duplo_code="087",
+            sheet_width=Decimal("936"),
+            sheet_height=Decimal("1368"),
+            cut_width=Decimal("396"),
+            cut_height=Decimal("612"),
+            columns=2,
+            rows=2,
+        )
+        CutterProfile.objects.create(
+            name="PC_5.5x8.5_4up",
+            duplo_code="101",
+            sheet_width=Decimal("936"),
+            sheet_height=Decimal("1368"),
+            cut_width=Decimal("396"),
+            cut_height=Decimal("612"),
+            columns=2,
+            rows=2,
+        )
+        CutterProfile.objects.create(
+            name="FL_8.5x11_2up",
+            duplo_code="073",
+            sheet_width=Decimal("936"),
+            sheet_height=Decimal("1368"),
+            cut_width=Decimal("792"),
+            cut_height=Decimal("612"),
+            columns=1,
+            rows=2,
+        )
+        CutterProfile.objects.create(
+            name="FL_8.5x11_Half_1up",
+            duplo_code="074",
+            sheet_width=Decimal("936"),
+            sheet_height=Decimal("1368"),
+            cut_width=Decimal("612"),
+            cut_height=Decimal("792"),
+            columns=1,
+            rows=1,
+        )
+
+        stock_11x17 = PaperStock.objects.get(key="11x17-60-omnilux")
+        stock_letter = PaperStock.objects.get(key="8.5x11-60-omnilux")
+        program_insert = Product.objects.create(
+            name="5.5 × 8.5 in Program Insert",
+            category=other_cat,
+            final_width=Decimal("396.000"),
+            final_height=Decimal("612.000"),
+            default_cutter_profile=None,
+            default_paper_stock=stock_11x17,
+        )
+        standard_letter = Product.objects.create(
+            name="8.5 × 11 in Standard",
+            category=other_cat,
+            final_width=Decimal("612.000"),
+            final_height=Decimal("792.000"),
+            default_cutter_profile=None,
+            default_paper_stock=stock_letter,
+        )
+
+        client.force_login(user)
+        upload_html = client.get(reverse("jobs:upload")).content.decode()
+        assert "5.5 × 8.5 in Program Insert" in upload_html
+        assert "8.5 × 11 in Standard" in upload_html
+        # Neither no-cutter product renders a Layout picker section.
+        assert f'data-layouts-for="{program_insert.pk}"' not in upload_html
+        assert f'data-layouts-for="{standard_letter.pk}"' not in upload_html
+
+        # Submit Program Insert with product_id only (no option/cutter).
+        resp = client.post(
+            reverse("jobs:upload"),
+            {"file": _pdf("insert.pdf"), "product_id": str(program_insert.pk)},
+        )
+        assert resp.status_code == 302
+        job = PrintJob.objects.get(name="insert.pdf")
+        assert job.cutter_profile_id is None
+        assert job.paper_stock_id == stock_11x17.pk
+        assert job.has_imposition_source is True
+        assert job.has_cutter is False
+
+        # Full processing pipeline imposes 4-up onto 11x17 with no barcode.
+        process_job_task(str(job.pk))
+        job.refresh_from_db()
+        assert job.status == PrintJob.Status.IMPOSED
+        assert job.imposed_file
+        with job.imposed_file.open("rb") as fh:
+            page = PdfReader(BytesIO(fh.read())).pages[0]
+        assert float(page.mediabox.width) == pytest.approx(792.0)
+        assert float(page.mediabox.height) == pytest.approx(1224.0)
+        assert b"Code 39" not in page.get_contents().get_data()
+
+        # Job detail renders cleanly with 4-up grid, no cutter, and no layout
+        # option entries for the no-cutter products.
+        detail_resp = client.get(reverse("jobs:detail", kwargs={"pk": job.pk}))
+        assert detail_resp.status_code == 200
+        assert detail_resp.context["per_sheet"] == 4
+        detail_html = detail_resp.content.decode()
+        assert "11 × 17 in" in detail_html
+        assert "No cutter assigned." in detail_html
+        assert f'data-product="{program_insert.pk}"' not in detail_html
+        assert f'data-product="{standard_letter.pk}"' not in detail_html
+
+        # Switching job to Standard 8.5x11 via apply_option works without option field.
+        apply_resp = client.post(
+            reverse("jobs:apply_option", kwargs={"pk": job.pk}),
+            {"product_id": str(standard_letter.pk)},
+        )
+        assert apply_resp.status_code == 302
+        job.refresh_from_db()
+        assert job.product_id == standard_letter.pk
+        assert job.cutter_profile_id is None
+        assert job.paper_stock_id == stock_letter.pk
+        assert job.job_spec["geometry"]["sheet_width"] == 612.0
+        assert job.job_spec["geometry"]["sheet_height"] == 792.0
+        assert job.job_spec["geometry"]["columns"] == 1
+        assert job.job_spec["geometry"]["rows"] == 1
+
 
 # ---------------------------------------------------------------------------
 # 3. Featured products
