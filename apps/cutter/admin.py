@@ -13,6 +13,11 @@ from django.shortcuts import get_object_or_404, render
 from django.urls import path, reverse
 from django.utils.html import format_html_join
 
+from apps.impose.barcode import (
+    BARCODE_BLOCK_HEIGHT_MM,
+    BARCODE_BLOCK_WIDTH_MM,
+    encode_job_number,
+)
 from apps.impose.forms import points_to_inches_text
 from apps.impose.models import Product
 from apps.impose.options import (
@@ -187,17 +192,23 @@ class CutterProfileAdmin(admin.ModelAdmin):
     def barcode_display(self, obj):
         if not obj.print_barcode:
             return "Overlay off"
-        bits = ["overlay on"]
+        encoded = encode_job_number(obj.duplo_code)
+        spec = (
+            f"{BARCODE_BLOCK_WIDTH_MM:g} × {BARCODE_BLOCK_HEIGHT_MM:g} mm "
+            "block incl. 3 mm quiet zones"
+        )
+        if encoded is None:
+            value_text = f"invalid job number {obj.duplo_code!r} (no stamp)"
+        else:
+            value_text = f"Code 39 {encoded}"
         if obj.barcode_x is not None and obj.barcode_y is not None:
-            bits.append(
+            position = (
                 f"@{points_to_inches_text(obj.barcode_x)}in, "
                 f"{points_to_inches_text(obj.barcode_y)}in"
             )
-        bits.append(
-            f"{points_to_inches_text(obj.barcode_width) or '0'} × "
-            f"{points_to_inches_text(obj.barcode_height) or '0'} in"
-        )
-        return " ".join(bits)
+        else:
+            position = "position not set (no stamp)"
+        return f"overlay on · {value_text} · {position} · {spec}"
 
     @admin.display(description="Crease / fold profile")
     def crease_display(self, obj):

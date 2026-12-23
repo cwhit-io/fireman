@@ -1,11 +1,10 @@
-"""
-Barcode TIF preview utilities for the Duplo DC-646 digital cutter.
+"""Legacy barcode image preview helper for cutter program screens.
 
-Barcode images are pre-generated TIF files stored in ``barcodes/NNN.tif``
-(where NNN is the zero-padded duplo program code).  This module provides a
-helper to serve those TIFs as browser-viewable PNGs for the cutter program
-list / form.  Placement on imposed PDFs is handled entirely by
-``apps.impose.services`` via the TIF inline-image pipeline.
+The pre-generated TIF files stored in ``assets/printer/barcodes/NNN.tif`` are
+still served as browser-viewable PNGs by the retired cutter program page.
+Imposed PDFs no longer use these images: ``apps.impose.barcode`` encodes Code
+39 and ``apps.impose.services`` draws crisp vector bars directly into the PDF
+content stream at the fixed Ember spec dimensions.
 """
 
 from __future__ import annotations

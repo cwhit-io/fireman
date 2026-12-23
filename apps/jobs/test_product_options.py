@@ -289,9 +289,11 @@ class TestProductJobResolution:
         page = reader.pages[0]
         assert float(page.mediabox.width) == pytest.approx(936.0)
         assert float(page.mediabox.height) == pytest.approx(1368.0)
-        # Barcode stamped from the CutterProfile geometry.
+        # Barcode stamped from the CutterProfile geometry as vector bars.
         content = page.get_contents().get_data()
-        assert b"57.600 0 0 18.000 14.184 14.184 cm" in content
+        assert b"% Code 39 *049D*" in content
+        assert content.count(b" re f") == 30
+        assert b"57.600 0 0 18.000 14.184 14.184 cm" not in content
 
     def test_preflight_uses_product_cutter_profile_trim(self):
         from django.core.files.base import ContentFile

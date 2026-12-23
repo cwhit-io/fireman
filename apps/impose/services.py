@@ -5,15 +5,13 @@ Imposition services — wrap PyPDF to place input pages onto press sheets.
 from __future__ import annotations
 
 import logging
-import os
 import zlib
 from dataclasses import dataclass
-from functools import lru_cache
-from pathlib import Path
 from typing import IO
 
 from apps.cutter.duplo_geometry import profile_barcode_value
 
+from .barcode import barcode_pdf_stream
 from .jobspec import resolve_geometry
 
 logger = logging.getLogger(__name__)
@@ -362,98 +360,6 @@ def compute_artwork_placement(
 
 def _pts(inches: float) -> float:
     return inches * 72.0
-
-
-# ── Barcode TIF helpers ────────────────────────────────────────────────────
-
-
-def _resolve_barcode_tif(barcode_value: str) -> str | None:
-    """Return the absolute path to the pre-generated barcode TIF for *barcode_value*.
-
-    The ``barcodes/`` directory at the project root contains files named
-    ``001.tif`` – ``250.tif``.  *barcode_value* is coerced to an integer,
-    zero-padded to three digits, and used as the filename stem.
-
-    Returns ``None`` if the value is not numeric or the file does not exist.
-    """
-    from django.conf import settings
-
-    try:
-        num = int(barcode_value)
-    except (TypeError, ValueError):
-        logger.warning(
-            "barcode_value %r is not numeric; cannot resolve TIF", barcode_value
-        )
-        return None
-
-    # Prefer new assets layout: assets/printer/barcodes/*.tif
-    assets_base = Path(getattr(settings, "ASSETS_DIR", settings.BASE_DIR))
-    tif_path = assets_base / "printer" / "barcodes" / f"{num:03d}.tif"
-    # Fallback to legacy project-root `barcodes/` for backward compatibility
-    if not tif_path.exists():
-        legacy = Path(settings.BASE_DIR) / "barcodes" / f"{num:03d}.tif"
-        if legacy.exists():
-            tif_path = legacy
-        else:
-            logger.warning(
-                "Barcode TIF not found: %s (checked assets/printer and legacy barcodes)",
-                tif_path,
-            )
-            return None
-
-    return str(tif_path)
-
-
-@lru_cache(maxsize=64)
-def _load_barcode_flate(tif_path: str, mtime_ns: int) -> tuple[int, int, bytes] | None:
-    """Load *tif_path* as 8-bit grayscale and Flate-compress once per file mtime."""
-    del mtime_ns  # part of cache key only
-    try:
-        from PIL import Image
-    except ImportError:
-        logger.error("Pillow is required for TIF barcode embedding.")
-        return None
-
-    try:
-        with Image.open(tif_path) as img:
-            gray = img.convert("L")  # 8-bit grayscale; handles 1-bit / RGBA / CMYK
-            img_w, img_h = gray.size
-            compressed = zlib.compress(gray.tobytes(), level=6)
-        return img_w, img_h, compressed
-    except Exception:
-        logger.exception("Failed to open barcode TIF %r", tif_path)
-        return None
-
-
-def _build_barcode_image_xobject(writer, tif_path: str):
-    """Add the barcode TIF as a single Flate-compressed Image XObject in *writer*.
-
-    Returns an indirect object reference that can be shared across every sheet
-    in the PDF instead of duplicating inline image hex per page.
-    """
-    from pypdf.generic import EncodedStreamObject, NameObject, NumberObject
-
-    try:
-        mtime_ns = os.stat(tif_path).st_mtime_ns
-    except OSError:
-        logger.warning("Could not stat barcode TIF %r", tif_path)
-        return None
-
-    loaded = _load_barcode_flate(tif_path, mtime_ns)
-    if loaded is None:
-        return None
-
-    img_w, img_h, compressed = loaded
-    xobj = EncodedStreamObject()
-    xobj._data = compressed
-    xobj[NameObject("/Type")] = NameObject("/XObject")
-    xobj[NameObject("/Subtype")] = NameObject("/Image")
-    xobj[NameObject("/Width")] = NumberObject(img_w)
-    xobj[NameObject("/Height")] = NumberObject(img_h)
-    xobj[NameObject("/ColorSpace")] = NameObject("/DeviceGray")
-    xobj[NameObject("/BitsPerComponent")] = NumberObject(8)
-    xobj[NameObject("/Filter")] = NameObject("/FlateDecode")
-    return writer._add_object(xobj)
 
 
 def _cut_marks_pdf_stream(
@@ -1174,9 +1080,16 @@ def impose_from_template(
 
     *cut_marks*, when ``True``, draws hairline crop marks at every cell corner
     on every output sheet to guide the cutter operator.
+
+    The barcode is always the fixed Ember Code 39 symbol (6 mm bars, 0.35 mm
+    narrow / 0.875 mm wide elements, 3 mm quiet zones each side). The legacy
+    ``barcode_width`` / ``barcode_height`` arguments are accepted for caller
+    compatibility and ignored. ``barcode_x`` / ``barcode_y`` default to the
+    paired profile geometry and mean the lower-left of the full block
+    including the quiet zones.
     """
     from pypdf import PdfReader, PdfWriter
-    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+    from pypdf.generic import DecodedStreamObject, NameObject
 
     layout = get_template_effective_margins(template)
     sheet_w = layout["sheet_w"]
@@ -1234,16 +1147,18 @@ def impose_from_template(
             **common,
         )
 
-    # ── Attach overlays (shared barcode Image XObject + cut marks) ────────
-    # The paired CutterProfile is authoritative for barcode value/placement.
-    # profile_barcode_value() is shared with the Duplo .Jm646 codec: only a
-    # valid task number (1–250) is ever stamped so the sheet barcode always
-    # matches the cutter task number.
-    eff_barcode_value = layout.get("barcode_value")
-    eff_barcode_x = layout["barcode_x"]
-    eff_barcode_y = layout["barcode_y"]
-    eff_barcode_width = layout["barcode_width"]
-    eff_barcode_height = layout["barcode_height"]
+    # ── Attach overlays (vector Code 39 barcode + cut marks) ──────────────
+    # Profile/JobSpec values are authoritative; explicit arguments override
+    # them when provided. profile_barcode_value() is shared with the Duplo
+    # .Jm646 codec: only a valid task number (1–250) is ever stamped so the
+    # sheet barcode always matches the cutter task number. Invalid values are
+    # skipped without stamping. Legacy barcode_width/barcode_height are ignored
+    # because the physical Code 39 spec is fixed.
+    eff_barcode_value = (
+        barcode_value if barcode_value is not None else layout.get("barcode_value")
+    )
+    eff_barcode_x = barcode_x if barcode_x is not None else layout["barcode_x"]
+    eff_barcode_y = barcode_y if barcode_y is not None else layout["barcode_y"]
     print_barcode = layout["print_barcode"]
 
     has_barcode = (
@@ -1254,18 +1169,18 @@ def impose_from_template(
     )
 
     overlay_stream_parts: list[bytes] = []
-    bc_ref = None
-    bc_name = NameObject("/Bc0")
 
     if has_barcode:
-        tif_path = _resolve_barcode_tif(str(eff_barcode_value))
-        if tif_path:
-            bc_ref = _build_barcode_image_xobject(writer, tif_path)
-            if bc_ref is not None:
-                overlay_stream_parts.append(
-                    f"q\n{eff_barcode_width:.3f} 0 0 {eff_barcode_height:.3f} "
-                    f"{eff_barcode_x:.3f} {eff_barcode_y:.3f} cm\n/Bc0 Do\nQ".encode()
-                )
+        barcode_stream = barcode_pdf_stream(
+            str(eff_barcode_value), float(eff_barcode_x), float(eff_barcode_y)
+        )
+        if barcode_stream:
+            overlay_stream_parts.append(barcode_stream)
+        else:
+            logger.warning(
+                "Skipping barcode stamp: invalid job number %r.",
+                eff_barcode_value,
+            )
 
     if cut_marks:
         cell_w = layout["cell_w"]
@@ -1283,16 +1198,6 @@ def impose_from_template(
     if overlay_stream_parts:
         overlay_bytes = b"\n" + b"\n".join(overlay_stream_parts)
         for page in writer.pages:
-            if bc_ref is not None:
-                res = page.get("/Resources")
-                if res is None:
-                    res = DictionaryObject()
-                    page[NameObject("/Resources")] = res
-                xobj_dict = res.get("/XObject")
-                if xobj_dict is None:
-                    xobj_dict = DictionaryObject()
-                    res[NameObject("/XObject")] = xobj_dict
-                xobj_dict[bc_name] = bc_ref
             contents = page.get("/Contents")
             existing = contents.get_data() if contents is not None else b""
             merged = DecodedStreamObject()

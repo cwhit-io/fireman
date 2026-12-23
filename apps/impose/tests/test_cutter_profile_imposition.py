@@ -6,6 +6,7 @@ from django.urls import reverse
 from pypdf import PageObject, PdfReader, PdfWriter
 
 from apps.cutter.models import CutterProfile
+from apps.impose.barcode import BAR_HEIGHT_PT, NARROW_PT, QUIET_ZONE_PT
 from apps.impose.jobspec import resolve_geometry
 from apps.impose.services import (
     get_template_effective_margins,
@@ -112,11 +113,17 @@ def test_impose_stamps_profile_duplo_code_and_barcode_rect():
     out = io.BytesIO()
     impose_from_template(template, io.BytesIO(_pdf(252, 144)), out)
     page = PdfReader(io.BytesIO(out.getvalue())).pages[0]
-    xobjects = page["/Resources"]["/XObject"]
-    assert "/Bc0" in xobjects
+    resources = page.get("/Resources") or {}
+    assert "/Bc0" not in (resources.get("/XObject") or {})
     assert profile.duplo_code == "001"
     content = page.get_contents().get_data()
-    assert b"57.600 0 0 18.000 14.184 14.184 cm" in content
+    assert b"% Code 39 *0011*" in content
+    assert b"57.600 0 0 18.000 14.184 14.184 cm" not in content
+    expected_first_bar = (
+        f"{14.184 + QUIET_ZONE_PT:.4f} 14.1840 {NARROW_PT:.4f} {BAR_HEIGHT_PT:.4f} re f"
+    ).encode()
+    assert expected_first_bar in content
+    assert content.count(b" re f") == 30
 
 
 def test_impose_profile_skips_barcode_when_print_barcode_off():
@@ -128,6 +135,9 @@ def test_impose_profile_skips_barcode_when_print_barcode_off():
     page = PdfReader(io.BytesIO(out.getvalue())).pages[0]
     resources = page.get("/Resources") or {}
     assert "/Bc0" not in (resources.get("/XObject") or {})
+    content = page.get_contents().get_data()
+    assert b"Code 39" not in content
+    assert b" re f" not in content
 
 
 def test_retired_template_admin_post_redirects(client, django_user_model):
