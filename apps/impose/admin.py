@@ -17,7 +17,17 @@ from django.http import FileResponse, Http404, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.urls import path, reverse
 from django.utils.html import format_html, format_html_join, mark_safe
+from django.utils.text import slugify
 
+from apps.routing.fiery_options import (
+    PRODUCT_FIERY_OPTION_KEYS,
+    PRODUCT_FIERY_OPTION_SECTIONS,
+    format_fiery_option_summary,
+)
+from apps.routing.properties import (
+    get_cached_fiery_properties,
+    validate_fiery_attributes,
+)
 from core.admin_mixins import ImportExportAdminMixin
 
 from .forms import InchesDecimalField, points_to_inches_text
@@ -77,8 +87,11 @@ def duplicate_product_selected(modeladmin, request, queryset):
     return HttpResponseRedirect(f"{add_url}?duplicate={source.pk}")
 
 
+FIERY_FIELD_PREFIX = "fiery_opt__"
+
+
 class ProductAdminForm(forms.ModelForm):
-    """Product form: final size is entered in inches, stored in points."""
+    """Product form: final size in inches plus structured Fiery option dropdowns."""
 
     final_width = InchesDecimalField(label="Final width (in)", required=True)
     final_height = InchesDecimalField(label="Final height (in)", required=True)
@@ -102,9 +115,62 @@ class ProductAdminForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        initial = kwargs.get("initial") or {}
+
+        # Existing Fiery options (from saved instance or duplicate initial data).
+        existing_opts: dict[str, str] = {}
+        if (
+            self.instance
+            and self.instance.pk
+            and isinstance(self.instance.fiery_options, dict)
+        ):
+            existing_opts = {
+                str(k): str(v)
+                for k, v in self.instance.fiery_options.items()
+                if v not in (None, "")
+            }
+        elif isinstance(initial.get("fiery_options"), dict):
+            existing_opts = {
+                str(k): str(v)
+                for k, v in initial["fiery_options"].items()
+                if v not in (None, "")
+            }
+
+        # Preserve any non-catalog / custom keys that might already be stored.
+        self._preserved_custom_fiery_options = {
+            k: v for k, v in existing_opts.items() if k not in PRODUCT_FIERY_OPTION_KEYS
+        }
+
+        # Dynamically register a ChoiceField for every Product Fiery PPD option.
+        for _section_title, opts in PRODUCT_FIERY_OPTION_SECTIONS:
+            for key, label, raw_choices in opts:
+                field_name = f"{FIERY_FIELD_PREFIX}{key}"
+                choices = [("", "— inherit (stock / printer default) —")]
+                seen_vals = {""}
+                for val, val_label in raw_choices:
+                    if not val or val in seen_vals:
+                        continue
+                    choices.append((val, val_label))
+                    seen_vals.add(val)
+                current_val = existing_opts.get(key, "")
+                if current_val and current_val not in seen_vals:
+                    choices.append((current_val, f"{current_val} (stored)"))
+                self.fields[field_name] = forms.ChoiceField(
+                    label=label,
+                    required=False,
+                    choices=choices,
+                    initial=current_val,
+                    widget=forms.Select(
+                        attrs={
+                            "class": "fiery-opt-select",
+                            "data-fiery-key": key,
+                            "data-fiery-label": label,
+                        }
+                    ),
+                )
+
         if self.is_bound:
             return
-        initial = kwargs.get("initial") or {}
         if self.instance and self.instance.pk:
             # Change form: model_to_dict put points in initial; show inches.
             for name in ("final_width", "final_height"):
@@ -112,6 +178,69 @@ class ProductAdminForm(forms.ModelForm):
                     self.initial[name] = points_to_inches_text(
                         getattr(self.instance, name)
                     )
+
+    def clean(self):
+        cleaned = super().clean()
+        fiery_options = dict(self._preserved_custom_fiery_options)
+        for _section_title, opts in PRODUCT_FIERY_OPTION_SECTIONS:
+            for key, _label, _choices in opts:
+                field_name = f"{FIERY_FIELD_PREFIX}{key}"
+                val = str(cleaned.get(field_name) or "").strip()
+                if val:
+                    fiery_options[key] = val
+
+        if fiery_options:
+            props = get_cached_fiery_properties()
+            if props:
+                errors = validate_fiery_attributes(fiery_options, props)
+                if errors:
+                    raise forms.ValidationError(
+                        "Fiery option conflict: " + "; ".join(errors)
+                    )
+
+        cleaned["fiery_options"] = fiery_options
+        return cleaned
+
+    def save(self, commit=True):
+        instance = super().save(commit=False)
+        instance.fiery_options = dict(self.cleaned_data.get("fiery_options") or {})
+        if commit:
+            instance.save()
+            self.save_m2m()
+        return instance
+
+    def fiery_option_groups(self):
+        """Return structured section metadata for rendering Fiery dropdowns."""
+        groups = []
+        for section_title, opts in PRODUCT_FIERY_OPTION_SECTIONS:
+            items = []
+            set_count = 0
+            for key, label, _choices in opts:
+                field_name = f"{FIERY_FIELD_PREFIX}{key}"
+                bound = self[field_name]
+                val = str(bound.value() or "").strip()
+                is_set = bool(val)
+                if is_set:
+                    set_count += 1
+                items.append(
+                    {
+                        "bound": bound,
+                        "key": key,
+                        "label": label,
+                        "is_set": is_set,
+                    }
+                )
+            groups.append(
+                {
+                    "title": section_title,
+                    "slug": slugify(section_title),
+                    "total_count": len(items),
+                    "set_count": set_count,
+                    "open_by_default": section_title == "Finishing" or set_count > 0,
+                    "fields": items,
+                }
+            )
+        return groups
 
 
 @admin.register(Product)
@@ -123,6 +252,7 @@ class ProductAdmin(admin.ModelAdmin):
         "final_size_column",
         "category",
         "options_column",
+        "fiery_options_column",
         "is_featured",
         "published_status",
         "is_active",
@@ -230,6 +360,16 @@ class ProductAdmin(admin.ModelAdmin):
             )
         total = sum(len(group.options) for group in groups)
         return f"{len(groups)} profile(s), {total} option(s)"
+
+    @admin.display(description="Fiery options")
+    def fiery_options_column(self, obj):
+        items = format_fiery_option_summary(obj.fiery_options)
+        if not items:
+            return "—"
+        preview = ", ".join(f"{label}: {val}" for _, label, val in items[:3])
+        if len(items) > 3:
+            preview += f" (+{len(items) - 3})"
+        return preview
 
     @admin.display(description="Thumbnail")
     def thumbnail_preview(self, obj):
@@ -370,6 +510,7 @@ class ProductAdmin(admin.ModelAdmin):
                     "notes": source.notes,
                     "default_cutter_profile": source.default_cutter_profile_id,
                     "default_paper_stock": source.default_paper_stock_id,
+                    "fiery_options": dict(source.fiery_options or {}),
                 }
         initial = super().get_changeform_initial_data(request)
         initial.setdefault("is_published", True)

@@ -691,6 +691,7 @@ def resolve_option_job_spec(
     *,
     cutter_profile: Any,
     paper_stock: Any = None,
+    product_fiery_options: dict[str, Any] | None = None,
     template_name: str = "",
     fiery_properties: Any = None,
     validate_fiery: bool = True,
@@ -698,11 +699,11 @@ def resolve_option_job_spec(
 ) -> JobSpec:
     """Resolve a derived product option (cutter profile + paper stock) into a JobSpec.
 
-    Geometry from
-    :func:`resolve_profile_geometry`, media from the PaperStock, and print
-    settings from the PaperStock's folded print preset fields.
-    Cutter/stock sheet-size agreement
-    is validated with the same tolerance as template resolution.
+    Geometry comes from :func:`resolve_profile_geometry`, media from the
+    PaperStock, and print settings from the PaperStock's folded print preset
+    fields overridden by any ``product_fiery_options`` configured on the
+    Product. Cutter/stock sheet-size agreement is validated with the same
+    tolerance as template resolution.
     """
     if cutter_profile is None:
         raise JobSpecError("No CutterProfile is available for geometry.")
@@ -744,6 +745,40 @@ def resolve_option_job_spec(
 
     media = _media_from_stock(paper_stock)
     print_spec = print_spec_from_paper_stock(paper_stock, warnings)
+
+    if isinstance(product_fiery_options, dict) and product_fiery_options:
+        merged_options = dict(print_spec.fiery_options)
+        duplex = print_spec.duplex
+        color_mode = print_spec.color_mode
+        for raw_key, raw_val in product_fiery_options.items():
+            if raw_val is None or str(raw_val).strip() == "":
+                continue
+            key = str(raw_key).strip()
+            val = str(raw_val).strip()
+            if not key:
+                continue
+            merged_options[key] = val
+            # Sync structured duplex/color_mode so PaperStock defaults do not
+            # overwrite a Product's explicit EFDuplex / EFColorMode override.
+            if key == "EFDuplex":
+                duplex_map = {
+                    "false": "simplex",
+                    "toptop": "duplex_long",
+                    "topbottom": "duplex_short",
+                }
+                if val.lower() in duplex_map:
+                    duplex = duplex_map[val.lower()]
+            elif key == "EFColorMode":
+                if val.lower() == "cmyk":
+                    color_mode = "color"
+                elif val.lower() in ("grayscale", "gray"):
+                    color_mode = "bw"
+        print_spec = replace(
+            print_spec,
+            fiery_options=merged_options,
+            duplex=duplex,
+            color_mode=color_mode,
+        )
 
     spec = JobSpec(
         geometry=geometry,
