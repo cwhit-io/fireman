@@ -32,6 +32,7 @@
     {% if printer_status.active_job.paper_status == 'missing' %}
     <span class="text-error shrink-0" title="Paper not loaded">⚠️</span>
     {% endif %}
+    {% if printer_status.active_job.id %}
     <form method="post"
           action="{% url 'routing:fiery_job_action' printer_status.active_job.id %}"
           @submit.prevent="submitForm($el)"
@@ -40,6 +41,7 @@
       <input type="hidden" name="action" value="cancel">
       <button type="submit" class="btn btn-xs btn-error btn-outline" title="Cancel this job">✕ Cancel</button>
     </form>
+    {% endif %}
   </div>
   {% endif %}
 

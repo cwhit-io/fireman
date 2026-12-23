@@ -375,3 +375,31 @@ class TestConsoleViews:
         assert 'value="print"' in html
         assert 'value="restart"' not in html
         assert 'value="print_and_hold"' in html
+
+    def test_empty_id_active_row_does_not_crash_url_reverse(self, staff_client):
+        fake_client = mock.MagicMock()
+        fake_client.list_jobs.return_value = [
+            {
+                "id": "",
+                "title": "Transient Spooling Job",
+                "status": "spooling",
+                "pqm queue": "print",
+            },
+            {
+                "id": "A00244361.1.9",
+                "title": "Valid Job.pdf",
+                "status": "done spooling",
+                "pqm queue": "hold",
+            },
+        ]
+        with (
+            mock.patch.object(fc, "fiery_api_configured", return_value=True),
+            mock.patch.object(fc, "get_pooled_fiery_client", return_value=fake_client),
+            mock.patch.object(fc, "get_fiery_trays_cached", return_value=([], False)),
+            mock.patch.object(fc, "_fetch_devices_cached", return_value=([], True)),
+            mock.patch.object(fc, "get_sidebar_toners", return_value=[]),
+        ):
+            resp = staff_client.get(reverse("routing:fiery_console"))
+
+        assert resp.status_code == 200
+        assert "Valid Job.pdf" in resp.content.decode()

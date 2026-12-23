@@ -151,7 +151,15 @@ def _fetch_console_jobs() -> tuple[list[dict[str, Any]], bool]:
     try:
         client = get_pooled_fiery_client()
         rows = client.list_jobs(params={"key[]": list(CONSOLE_JOB_FIELDS)})
-        result = ([r for r in rows if isinstance(r, dict)], True)
+        valid_rows: list[dict[str, Any]] = []
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            raw_id = str(r.get("id") or "").strip()
+            if not raw_id or "/" in raw_id:
+                continue
+            valid_rows.append(r)
+        result = (valid_rows, True)
         ttl = CONSOLE_JOBS_CACHE_TTL
     except Exception as exc:
         logger.debug("Fiery console job list unavailable: %s", type(exc).__name__)
@@ -499,9 +507,9 @@ def _fetch_printer_status(
             break
     if active_job is None:
         for j in jobs:
-            if j.get("is_active"):
+            if j.get("is_active") and j.get("id"):
                 active_job = {
-                    "id": j.get("id", ""),
+                    "id": j["id"],
                     "title": j.get("title", ""),
                     "status": j.get("raw_status", ""),
                     "paper_status": j.get("paper_status", "unknown"),
