@@ -102,8 +102,7 @@ def product_shape_svg(product, *, longest=36, max_area=None, max_px=40):
         orig_pw = pw
         pw, ph = ph, pw
         lines = [
-            ("v", pos) if kind == "h" else ("h", orig_pw - pos)
-            for kind, pos in lines
+            ("v", pos) if kind == "h" else ("h", orig_pw - pos) for kind, pos in lines
         ]
 
     box_w, box_h = _icon_box(pw, ph, longest=longest, max_area=max_area, max_px=max_px)

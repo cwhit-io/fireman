@@ -113,12 +113,20 @@ class TestNormalizeJobRow:
                 True,
             ),
             (
-                {"status": "done printing", "state": "completed", "pqm queue": "printed"},
+                {
+                    "status": "done printing",
+                    "state": "completed",
+                    "pqm queue": "printed",
+                },
                 "printed",
                 False,
             ),
             (
-                {"status": "done printing", "state": "canceled", "pqm queue": "printed"},
+                {
+                    "status": "done printing",
+                    "state": "canceled",
+                    "pqm queue": "printed",
+                },
                 "canceled",
                 False,
             ),
@@ -142,7 +150,11 @@ class TestNormalizeJobRow:
                 False,
             ),
             (
-                {"status": "done spooling", "state": "done spooling", "pqm queue": "hold"},
+                {
+                    "status": "done spooling",
+                    "state": "done spooling",
+                    "pqm queue": "hold",
+                },
                 "spooled",
                 False,
             ),
@@ -265,7 +277,9 @@ class TestConsoleViews:
         return client
 
     def test_reprint_action_calls_print_and_invalidates_cache(self, staff_client):
-        cache.set(fc.CONSOLE_JOBS_CACHE_KEY, {"rows": [{"id": "old"}], "available": True}, 60)
+        cache.set(
+            fc.CONSOLE_JOBS_CACHE_KEY, {"rows": [{"id": "old"}], "available": True}, 60
+        )
         cache.set(fc.CONSOLE_DEVICES_CACHE_KEY, {"items": [], "ok": True}, 60)
         fake_client = mock.MagicMock()
 
@@ -363,7 +377,9 @@ class TestConsoleViews:
         with (
             mock.patch.object(fc, "fiery_api_configured", return_value=True),
             mock.patch.object(fc, "get_fiery_trays_cached", return_value=([], False)),
-            mock.patch.object(fc, "_fetch_console_jobs", return_value=(sample_rows, True)),
+            mock.patch.object(
+                fc, "_fetch_console_jobs", return_value=(sample_rows, True)
+            ),
             mock.patch.object(fc, "_fetch_devices_cached", return_value=([], True)),
             mock.patch.object(fc, "get_sidebar_toners", return_value=[]),
         ):
@@ -411,7 +427,11 @@ class TestUpdateJobAttributesPcmid:
         session.cookies = requests.cookies.RequestsCookieJar()
         session.request.return_value = _mock_response(
             200,
-            {"data": {"item": {"id": "A00244361.1.1", "attributes": True, "pcmid": True}}},
+            {
+                "data": {
+                    "item": {"id": "A00244361.1.1", "attributes": True, "pcmid": True}
+                }
+            },
         )
         client = FieryClient("10.10.96.103", session=session)
         client.update_job_attributes("A00244361.1.1", {}, pcmid="82442")
@@ -425,7 +445,11 @@ class TestUpdateJobAttributesPcmid:
         session.cookies = requests.cookies.RequestsCookieJar()
         session.request.return_value = _mock_response(
             200,
-            {"data": {"item": {"id": "A00244361.1.1", "attributes": False, "pcmid": False}}},
+            {
+                "data": {
+                    "item": {"id": "A00244361.1.1", "attributes": False, "pcmid": False}
+                }
+            },
         )
         client = FieryClient("10.10.96.103", session=session)
 
@@ -677,7 +701,9 @@ class TestMatchPaperTrayView:
             mock.patch.object(
                 fc, "get_fiery_trays_cached", return_value=(self._trays(), True)
             ),
-            mock.patch.object(fc, "_fetch_console_jobs", return_value=(sample_rows, True)),
+            mock.patch.object(
+                fc, "_fetch_console_jobs", return_value=(sample_rows, True)
+            ),
             mock.patch.object(fc, "_fetch_devices_cached", return_value=([], True)),
             mock.patch.object(fc, "get_sidebar_toners", return_value=[]),
         ):

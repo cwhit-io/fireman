@@ -56,9 +56,7 @@ def test_half_fold_crease_drawn_vertical_at_piece_midpoint():
 
 @pytest.mark.django_db
 def test_tri_fold_draws_two_vertical_creases():
-    profile = make_profile(
-        crease_lines=[{"position": 553.608}, {"position": 819.216}]
-    )
+    profile = make_profile(crease_lines=[{"position": 553.608}, {"position": 819.216}])
     product = make_product(612, 792, profile)
     svg = product_shape_svg(product)
     assert 'viewBox="0 0 792 612"' in svg

@@ -389,9 +389,7 @@ def _classify_job_state(row: dict[str, Any]) -> str:
         str(row.get("is waiting to print?") or "").strip().lower() == "yes"
     )
     is_ripping = str(row.get("is ripping?") or "").strip().lower() == "yes"
-    is_waiting_rip = (
-        str(row.get("is waiting to rip?") or "").strip().lower() == "yes"
-    )
+    is_waiting_rip = str(row.get("is waiting to rip?") or "").strip().lower() == "yes"
 
     # 1. Active states take top priority (must not be confused with "done printing").
     if is_printing or (raw_status == "printing"):
@@ -585,14 +583,20 @@ def _check_job_paper(job_row: dict[str, Any], trays: list) -> str:
                 return False
         if req_weight and req_weight not in wildcard:
             tray_weight = (tray.media_weight or "").strip().lower()
-            if tray_weight and tray_weight not in wildcard and req_weight != tray_weight:
+            if (
+                tray_weight
+                and tray_weight not in wildcard
+                and req_weight != tray_weight
+            ):
                 return False
         return True
 
     # Strategy 2a: parsed custom dimensions against tray.dimensions
     if custom_dims is not None:
         for tray in loaded_trays:
-            if tray.dimensions is not None and _dims_close(custom_dims, tray.dimensions):
+            if tray.dimensions is not None and _dims_close(
+                custom_dims, tray.dimensions
+            ):
                 if _type_and_weight_ok(tray):
                     return _tray_number(tray)
 
@@ -695,9 +699,7 @@ def _fetch_printer_status(
             printer_state = "Receiving"
 
     # Queue size: jobs actually queued/held/active (exclude printed/canceled/errored/masters).
-    queue_size = sum(
-        1 for j in jobs if j.get("simplified_state") in _QUEUED_STATES
-    )
+    queue_size = sum(1 for j in jobs if j.get("simplified_state") in _QUEUED_STATES)
 
     # Toner warnings
     toners = get_sidebar_toners()
@@ -706,9 +708,7 @@ def _fetch_printer_status(
     # Paper warnings: empty trays + actively queued jobs missing paper
     empty_trays = [t for t in trays if t.is_empty]
     paper_blocked = sum(
-        1
-        for j in jobs
-        if j.get("is_active") and j.get("paper_status") == "missing"
+        1 for j in jobs if j.get("is_active") and j.get("paper_status") == "missing"
     )
 
     return {
@@ -738,9 +738,7 @@ def _build_status_context() -> dict[str, Any]:
         else:
             job["paper_status"] = "unknown"
 
-    printer_status = _fetch_printer_status(
-        jobs, trays, fiery_available=available
-    )
+    printer_status = _fetch_printer_status(jobs, trays, fiery_available=available)
     return {
         "fiery_available": available,
         "fiery_configured": fiery_api_configured(),
@@ -762,9 +760,7 @@ def _build_console_context(request) -> dict[str, Any]:
         )
 
     # Build status strip data BEFORE search filtering so status reflects the whole Fiery.
-    printer_status = _fetch_printer_status(
-        jobs, trays, fiery_available=available
-    )
+    printer_status = _fetch_printer_status(jobs, trays, fiery_available=available)
 
     # Search filter
     query = request.GET.get("q", "").strip().lower()
@@ -823,17 +819,13 @@ def fiery_console(request):
 @staff_member_required
 def fiery_console_status(request):
     """HTMX fragment: status strip only (polled every few seconds)."""
-    return render(
-        request, "routing/_status_strip.html", _build_status_context()
-    )
+    return render(request, "routing/_status_strip.html", _build_status_context())
 
 
 @staff_member_required
 def fiery_console_jobs(request):
     """HTMX fragment: jobs table + pagination only (polled less frequently)."""
-    return render(
-        request, "routing/_jobs_table.html", _build_console_context(request)
-    )
+    return render(request, "routing/_jobs_table.html", _build_console_context(request))
 
 
 @staff_member_required
@@ -1052,7 +1044,9 @@ def fiery_job_match_tray(request, job_id: str):
         client = get_pooled_fiery_client()
         job = client.get_job(clean_id)
     except FieryApiError as exc:
-        logger.warning("Fiery get_job failed before tray match (job=%s): %s", clean_id, exc)
+        logger.warning(
+            "Fiery get_job failed before tray match (job=%s): %s", clean_id, exc
+        )
         return _respond(False, str(exc) or "Could not load job from Fiery.")
 
     job_state = _classify_job_state(job)
