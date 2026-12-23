@@ -643,6 +643,7 @@ def resolve_product_job_spec(
     )
     if final_dims[0] is None or final_dims[1] is None:
         raise JobSpecError(f"Product {product!r} has no final dimensions.")
+    product_fiery_options = getattr(product, "fiery_options", None) or None
     if cutter_profile is None:
         if paper_stock is None:
             raise JobSpecError(
@@ -652,6 +653,7 @@ def resolve_product_job_spec(
         return resolve_option_job_spec(
             cutter_profile=target,
             paper_stock=paper_stock,
+            product_fiery_options=product_fiery_options,
             template_name=str(product),
             fiery_properties=fiery_properties,
             validate_fiery=validate_fiery,
@@ -666,6 +668,7 @@ def resolve_product_job_spec(
     return resolve_option_job_spec(
         cutter_profile=cutter_profile,
         paper_stock=paper_stock,
+        product_fiery_options=product_fiery_options,
         template_name=str(product),
         fiery_properties=fiery_properties,
         validate_fiery=validate_fiery,

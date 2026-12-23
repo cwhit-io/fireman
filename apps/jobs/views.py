@@ -696,6 +696,14 @@ class JobUploadView(LoginRequiredMixin, View):
         """Create the PrintJob with the shared upload options captured."""
         pages_are_unique = request.POST.get("pages_are_unique") == "on"
         is_double_sided = request.POST.get("is_double_sided") == "on"
+        if not is_double_sided:
+            product = fields.get("product")
+            product_opts = getattr(product, "fiery_options", None) or {}
+            if str(product_opts.get("EFDuplex") or "").strip().lower() in (
+                "toptop",
+                "topbottom",
+            ):
+                is_double_sided = True
         fit_mode = request.POST.get("fit_mode", "")
         if fit_mode not in PrintJob.FitMode.values:
             fit_mode = PrintJob.FitMode.STRETCH
@@ -1169,9 +1177,14 @@ class JobResendView(LoginRequiredMixin, View):
             else None
         )
 
-        # Allow per-send duplex override
+        # Allow per-send duplex override (preserve duplex_short when configured)
         is_double_sided = request.POST.get("is_double_sided") == "1"
-        duplex_override = "duplex_long" if is_double_sided else "simplex"
+        if is_double_sided:
+            duplex_override = (
+                "duplex_short" if spec.print.duplex == "duplex_short" else "duplex_long"
+            )
+        else:
+            duplex_override = "simplex"
 
         tmp_path = None
         try:

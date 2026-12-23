@@ -123,6 +123,15 @@ class Product(models.Model):
         related_name="default_for_products",
         help_text="Optional default paper stock for this product's derived options.",
     )
+    fiery_options = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=(
+            "Optional Fiery PPD attributes forced for this product "
+            "(e.g. EFStapler, EFPunchEdge, EFPunchHoleType). Overrides "
+            "PaperStock defaults when resolving JobSpec and submitting to Fiery."
+        ),
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

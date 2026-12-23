@@ -1,6 +1,151 @@
 {% extends "admin/change_form.html" %}
 {% load i18n admin_urls static admin_modify %}
 
+{% block extrahead %}
+{{ block.super }}
+<style>
+  .fiery-opts-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.75rem 1.25rem;
+    border-bottom: 1px solid color-mix(in srgb, var(--color-base-content) 10%, transparent);
+    background: color-mix(in srgb, var(--color-base-200) 60%, transparent);
+  }
+  .fiery-opts-search {
+    min-width: 14rem;
+    flex: 1 1 14rem;
+    max-width: 24rem;
+    padding: 0.4rem 0.75rem;
+    border-radius: 0.5rem;
+    border: 1px solid color-mix(in srgb, var(--color-base-content) 20%, transparent);
+    background: var(--color-base-100);
+    font-size: 0.875rem;
+  }
+  .fiery-opts-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    padding: 0.75rem 1.25rem 0.25rem;
+  }
+  .fiery-opts-pills:empty {
+    display: none;
+  }
+  .fiery-opt-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.2rem 0.55rem;
+    border-radius: 9999px;
+    font-size: 0.75rem;
+    font-weight: 500;
+    background: color-mix(in srgb, var(--color-primary) 14%, transparent);
+    color: var(--color-base-content);
+    border: 1px solid color-mix(in srgb, var(--color-primary) 30%, transparent);
+  }
+  .fiery-opt-pill button {
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    font-weight: 700;
+    padding: 0 0.15rem;
+    line-height: 1;
+    opacity: 0.7;
+  }
+  .fiery-opt-pill button:hover {
+    opacity: 1;
+  }
+  .fiery-opts-sections {
+    padding: 0.75rem 1.25rem 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+  .fiery-opt-section {
+    border: 1px solid color-mix(in srgb, var(--color-base-content) 12%, transparent);
+    border-radius: 0.6rem;
+    background: var(--color-base-100);
+    overflow: hidden;
+  }
+  .fiery-opt-section > summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.65rem 0.9rem;
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 0.9rem;
+    background: color-mix(in srgb, var(--color-base-200) 75%, transparent);
+    user-select: none;
+  }
+  .fiery-opt-section-badges {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+  }
+  .fiery-opt-set-badge {
+    padding: 0.1rem 0.5rem;
+    border-radius: 9999px;
+    background: var(--color-primary);
+    color: var(--color-primary-content);
+    font-weight: 600;
+  }
+  .fiery-opt-count-badge {
+    color: color-mix(in srgb, var(--color-base-content) 55%, transparent);
+  }
+  .fiery-opt-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+    gap: 0.75rem 1rem;
+    padding: 0.9rem;
+  }
+  .fiery-opt-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0.45rem 0.55rem;
+    border-radius: 0.5rem;
+    border: 1px solid transparent;
+    transition: background-color 0.12s ease, border-color 0.12s ease;
+  }
+  .fiery-opt-field.is-set {
+    background: color-mix(in srgb, var(--color-primary) 7%, transparent);
+    border-color: color-mix(in srgb, var(--color-primary) 28%, transparent);
+  }
+  .fiery-opt-field label {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    margin: 0;
+  }
+  .fiery-opt-key {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.7rem;
+    font-weight: 400;
+    opacity: 0.55;
+  }
+  .fiery-opt-select {
+    width: 100%;
+    padding: 0.35rem 0.5rem;
+    border-radius: 0.4rem;
+    border: 1px solid color-mix(in srgb, var(--color-base-content) 20%, transparent);
+    background: var(--color-base-100);
+    font-size: 0.82rem;
+  }
+  .fiery-opt-hidden {
+    display: none !important;
+  }
+</style>
+{% endblock %}
+
 {% block object-tools-items %}
   {% if original %}
     <a href="{% url 'admin:impose_product_duplicate' original.pk %}"
@@ -41,13 +186,78 @@
     {% if duplicate_source %}
       <div class="tpl-callout">
         Starting from a copy of <strong>{{ duplicate_source.name }}</strong>.
-        Give the copy its own final size (the size pair is unique), then save.
+        Adjust the name or Fiery options as needed, then save.
       </div>
     {% endif %}
 
     <div class="tpl-admin-layout">
       <div class="tpl-admin-main">
         {% for fieldset in adminform %}
+          {% if fieldset.name == "Timestamps" %}
+            {# Render Fiery Print Options card right before Timestamps #}
+            <section class="tpl-card" id="fiery-options-card" data-fieldset="fiery-print-options">
+              <header class="tpl-card-head">
+                <h2>Fiery Print Options</h2>
+              </header>
+              <div class="tpl-card-desc">
+                Force Fiery PPD options whenever this product is printed (e.g.
+                <strong>Staple</strong>, <strong>Punch Edge</strong> +
+                <strong>Punch Holes</strong>, <strong>Fold Style</strong>,
+                <strong>Booklet Type</strong>). Anything left blank inherits
+                from the paper stock or printer default. Paper stock still owns
+                media/catalog (<code>pcmid</code>) and queue hold rules.
+              </div>
+
+              <div class="fiery-opts-toolbar">
+                <input type="search"
+                       id="fiery-opts-search"
+                       class="fiery-opts-search"
+                       placeholder="Filter options (e.g. punch, staple, fold, duplex, booklet)…"
+                       aria-label="Filter Fiery options">
+                <div class="flex items-center gap-2">
+                  <span id="fiery-opts-total-badge" class="badge badge-sm badge-ghost">0 forced</span>
+                  <button type="button" id="fiery-opts-clear-all" class="btn btn-xs btn-ghost hidden">Clear all</button>
+                </div>
+              </div>
+
+              <div id="fiery-opts-pills" class="fiery-opts-pills" aria-live="polite"></div>
+
+              <div class="fiery-opts-sections">
+                {% for group in adminform.form.fiery_option_groups %}
+                <details class="fiery-opt-section"
+                         data-fiery-section="{{ group.slug }}"
+                         data-default-open="{% if group.open_by_default %}1{% else %}0{% endif %}"
+                         {% if group.open_by_default %}open{% endif %}>
+                  <summary>
+                    <span>{{ group.title }}</span>
+                    <span class="fiery-opt-section-badges">
+                      <span class="fiery-opt-set-badge{% if not group.set_count %} hidden{% endif %}"
+                            data-section-set-badge>{{ group.set_count }} set</span>
+                      <span class="fiery-opt-count-badge">{{ group.total_count }} options</span>
+                    </span>
+                  </summary>
+                  <div class="fiery-opt-grid">
+                    {% for item in group.fields %}
+                    <div class="fiery-opt-field{% if item.is_set %} is-set{% endif %}"
+                         data-fiery-field
+                         data-search-text="{{ group.title|lower }} {{ item.label|lower }} {{ item.key|lower }}">
+                      <label for="{{ item.bound.id_for_label }}">
+                        <span>{{ item.label }}</span>
+                        <span class="fiery-opt-key">{{ item.key }}</span>
+                      </label>
+                      {{ item.bound }}
+                      {% if item.bound.errors %}
+                        <div class="text-error text-xs">{{ item.bound.errors }}</div>
+                      {% endif %}
+                    </div>
+                    {% endfor %}
+                  </div>
+                </details>
+                {% endfor %}
+              </div>
+            </section>
+          {% endif %}
+
           {% if "collapse" in fieldset.classes %}
             <details class="tpl-card tpl-collapsible {{ fieldset.classes }}"
                      data-fieldset="{{ fieldset.name|slugify }}">
@@ -82,15 +292,15 @@
             <h2>How products work</h2>
           </header>
           <p class="tpl-card-desc">
-            A <strong>Product</strong> is one final cut size. Its sellable
-            options are derived automatically: every active
-            <strong>CutterProfile</strong> whose cut size equals this final
-            size, paired with every active <strong>PaperStock</strong> whose
-            sheet size equals that profile's sheet size.
+            A <strong>Product</strong> is one sellable finished size and
+            finishing setup. Its layout options pair active
+            <strong>CutterProfiles</strong> (matching final cut size) with
+            active <strong>PaperStocks</strong> (matching sheet size).
           </p>
           <p class="tpl-card-desc">
-            To add an option, upload a matching cutter profile or activate a
-            matching paper stock — no pairing records to maintain.
+            Use <strong>Fiery Print Options</strong> to force finisher settings
+            like 3-hole punch or corner staple per product while sharing the
+            same underlying Paper Stock.
           </p>
         </section>
         <div class="tpl-submit-wrap">
@@ -100,4 +310,98 @@
     </div>
   </form>
 </div>
+
+<script>
+(function() {
+  const card = document.getElementById('fiery-options-card');
+  if (!card) return;
+
+  const searchInput = document.getElementById('fiery-opts-search');
+  const pillsContainer = document.getElementById('fiery-opts-pills');
+  const totalBadge = document.getElementById('fiery-opts-total-badge');
+  const clearAllBtn = document.getElementById('fiery-opts-clear-all');
+  const sections = Array.from(card.querySelectorAll('details[data-fiery-section]'));
+  const selects = Array.from(card.querySelectorAll('select.fiery-opt-select'));
+
+  function syncState() {
+    pillsContainer.innerHTML = '';
+    let totalSet = 0;
+
+    sections.forEach((sec) => {
+      let secSet = 0;
+      sec.querySelectorAll('select.fiery-opt-select').forEach((sel) => {
+        const wrapper = sel.closest('[data-fiery-field]');
+        const val = (sel.value || '').trim();
+        const isSet = val !== '';
+        if (wrapper) wrapper.classList.toggle('is-set', isSet);
+        if (isSet) {
+          secSet++;
+          totalSet++;
+          const label = sel.dataset.fieryLabel || sel.dataset.fieryKey || sel.name;
+          const optText = sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].text : val;
+          const pill = document.createElement('span');
+          pill.className = 'fiery-opt-pill';
+          const textNode = document.createElement('span');
+          textNode.textContent = label + ': ' + optText;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.title = 'Reset ' + label;
+          btn.setAttribute('aria-label', 'Clear ' + label);
+          btn.textContent = '×';
+          btn.addEventListener('click', () => {
+            sel.value = '';
+            syncState();
+          });
+          pill.appendChild(textNode);
+          pill.appendChild(btn);
+          pillsContainer.appendChild(pill);
+        }
+      });
+      const badge = sec.querySelector('[data-section-set-badge]');
+      if (badge) {
+        badge.textContent = secSet + ' set';
+        badge.classList.toggle('hidden', secSet === 0);
+      }
+    });
+
+    totalBadge.textContent = totalSet === 0 ? '0 forced' : totalSet + ' forced';
+    totalBadge.classList.toggle('badge-primary', totalSet > 0);
+    totalBadge.classList.toggle('badge-ghost', totalSet === 0);
+    clearAllBtn.classList.toggle('hidden', totalSet === 0);
+  }
+
+  function applyFilter() {
+    const q = (searchInput.value || '').trim().toLowerCase();
+    sections.forEach((sec) => {
+      const fields = Array.from(sec.querySelectorAll('[data-fiery-field]'));
+      if (!q) {
+        sec.classList.remove('fiery-opt-hidden');
+        fields.forEach((f) => f.classList.remove('fiery-opt-hidden'));
+        const hasSet = !!sec.querySelector('[data-fiery-field].is-set');
+        sec.open = sec.dataset.defaultOpen === '1' || hasSet;
+        return;
+      }
+      let visible = 0;
+      fields.forEach((f) => {
+        const match = (f.dataset.searchText || '').includes(q);
+        f.classList.toggle('fiery-opt-hidden', !match);
+        if (match) visible++;
+      });
+      sec.classList.toggle('fiery-opt-hidden', visible === 0);
+      if (visible > 0) sec.open = true;
+    });
+  }
+
+  selects.forEach((sel) => sel.addEventListener('change', syncState));
+  if (searchInput) searchInput.addEventListener('input', applyFilter);
+  if (clearAllBtn) {
+    clearAllBtn.addEventListener('click', () => {
+      selects.forEach((sel) => { sel.value = ''; });
+      syncState();
+    });
+  }
+
+  syncState();
+})();
+</script>
 {% endblock %}

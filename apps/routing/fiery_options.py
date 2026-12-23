@@ -1743,3 +1743,67 @@ FIERY_OPTION_SECTIONS = [
         ],
     ),
 ]
+
+
+# ── Product-level Fiery option sections ──────────────────────────────────────
+# Excludes Media (owned by PaperStock / Fiery Paper Catalog pcmid) and
+# Print Queue Action (EFRaster is locked to Hold by Ember's Hold-only policy).
+# Ordered with shop-daily finishing/layout/output sections first.
+_PRODUCT_SECTION_ORDER: tuple[str, ...] = (
+    "Finishing",
+    "Layout",
+    "Output & Delivery",
+    "Booklet",
+    "Color",
+    "Print Quality",
+    "Slip Sheet",
+    "Banner & Cover Page",
+    "Color — Profiles & Rendering",
+    "Color — Separations",
+    "Image Enhancement",
+    "Inspection & Proofing",
+    "Copy Protection",
+    "Control & Diagnostics",
+)
+
+_SECTIONS_BY_TITLE = dict(FIERY_OPTION_SECTIONS)
+
+PRODUCT_FIERY_OPTION_SECTIONS: list[
+    tuple[str, list[tuple[str, str, list[tuple[str, str]]]]]
+] = [
+    (title, _SECTIONS_BY_TITLE[title])
+    for title in _PRODUCT_SECTION_ORDER
+    if title in _SECTIONS_BY_TITLE
+]
+
+PRODUCT_FIERY_OPTION_KEYS: frozenset[str] = frozenset(
+    key for _, opts in PRODUCT_FIERY_OPTION_SECTIONS for key, _, _ in opts
+)
+
+PRODUCT_FIERY_OPTION_META: dict[str, tuple[str, dict[str, str]]] = {
+    key: (label, {val: val_label for val, val_label in choices if val})
+    for _, opts in PRODUCT_FIERY_OPTION_SECTIONS
+    for key, label, choices in opts
+}
+
+
+def format_fiery_option_summary(
+    fiery_options: dict | None,
+) -> list[tuple[str, str, str]]:
+    """Return ``[(key, label, value_label), ...]`` for non-empty Fiery options."""
+    if not isinstance(fiery_options, dict):
+        return []
+    items: list[tuple[str, str, str]] = []
+    for key, value in fiery_options.items():
+        if value is None or str(value).strip() == "":
+            continue
+        val_str = str(value).strip()
+        meta = PRODUCT_FIERY_OPTION_META.get(str(key))
+        if meta:
+            label, val_map = meta
+            val_label = val_map.get(val_str, val_str)
+        else:
+            label = str(key)
+            val_label = val_str
+        items.append((str(key), label, val_label))
+    return items
