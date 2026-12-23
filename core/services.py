@@ -16,7 +16,11 @@ def get_job_barcode_config(job: PrintJob) -> dict:
 
     Returns a dict with keys:
         barcode_value, barcode_x, barcode_y, barcode_width, barcode_height
-    All positional values are float or None.
+    All positional values are float or None. ``barcode_x`` / ``barcode_y``
+    are optional stored placement overrides (full block lower-left including
+    quiet zones); imposition validates them against the Duplo zone and falls
+    back to auto placement. ``barcode_width`` / ``barcode_height`` are kept
+    for snapshot compatibility and ignored when drawing.
     """
     spec = getattr(job, "job_spec", None)
     if isinstance(spec, dict):

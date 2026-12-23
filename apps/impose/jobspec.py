@@ -60,6 +60,18 @@ class CellRect:
 
 @dataclass(frozen=True)
 class GeometrySpec:
+    """Immutable press geometry snapshot for a JobSpec.
+
+    ``barcode_x`` / ``barcode_y`` (full block lower-left including 3 mm quiet
+    zones, PDF points) are optional stored overrides. Imposition uses them
+    only when the bars land inside the Duplo DC-646 zone (3–20 mm from the
+    lead/top edge, 25–60 mm from the right edge) with the block clear of cell
+    trim/artwork; otherwise it auto-places at bars right 25 mm from right and
+    top 5 mm from lead, or refuses when clear lead waste is insufficient.
+    ``barcode_width`` / ``barcode_height`` are legacy snapshot fields and are
+    ignored for drawing (fixed Ember Code 39 spec).
+    """
+
     sheet_width: float
     sheet_height: float
     cut_width: float | None

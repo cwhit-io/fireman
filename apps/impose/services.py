@@ -11,7 +11,13 @@ from typing import IO
 
 from apps.cutter.duplo_geometry import profile_barcode_value
 
-from .barcode import barcode_pdf_stream
+from .barcode import (
+    BARCODE_BLOCK_HEIGHT_PT,
+    BARCODE_BLOCK_WIDTH_PT,
+    barcode_pdf_stream,
+    encode_job_number,
+    resolve_barcode_placement,
+)
 from .jobspec import resolve_geometry
 
 logger = logging.getLogger(__name__)
@@ -362,12 +368,58 @@ def _pts(inches: float) -> float:
     return inches * 72.0
 
 
+def _clip_segment_outside_rect(
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    exclude_rect: tuple[float, float, float, float] | None,
+) -> list[str]:
+    """Return move/line PDF commands for an axis-aligned segment, clipped."""
+    if exclude_rect is None:
+        return [f"{x1:.3f} {y1:.3f} m {x2:.3f} {y2:.3f} l S"]
+    ex, ey, ew, eh = exclude_rect
+    ex2, ey2 = ex + ew, ey + eh
+    if abs(y1 - y2) < 1e-9:
+        # Horizontal segment: subtract the excluded x interval when y is inside.
+        if not (ey <= y1 <= ey2):
+            return [f"{x1:.3f} {y1:.3f} m {x2:.3f} {y2:.3f} l S"]
+        a, b = sorted((x1, x2))
+        pieces: list[tuple[float, float]] = []
+        if a < ex:
+            pieces.append((a, min(b, ex)))
+        if b > ex2:
+            pieces.append((max(a, ex2), b))
+        return [
+            f"{p1:.3f} {y1:.3f} m {p2:.3f} {y1:.3f} l S"
+            for p1, p2 in pieces
+            if p2 - p1 > 1e-6
+        ]
+    if abs(x1 - x2) < 1e-9:
+        # Vertical segment: subtract the excluded y interval when x is inside.
+        if not (ex <= x1 <= ex2):
+            return [f"{x1:.3f} {y1:.3f} m {x2:.3f} {y2:.3f} l S"]
+        a, b = sorted((y1, y2))
+        pieces = []
+        if a < ey:
+            pieces.append((a, min(b, ey)))
+        if b > ey2:
+            pieces.append((max(a, ey2), b))
+        return [
+            f"{x1:.3f} {p1:.3f} m {x1:.3f} {p2:.3f} l S"
+            for p1, p2 in pieces
+            if p2 - p1 > 1e-6
+        ]
+    return [f"{x1:.3f} {y1:.3f} m {x2:.3f} {y2:.3f} l S"]
+
+
 def _cut_marks_pdf_stream(
     cells: list[tuple[float, float, float, float]],
     bleed: float,
     offset: float = 5.0,
     length: float = 18.0,
     line_width: float = 0.5,
+    exclude_rect: tuple[float, float, float, float] | None = None,
 ) -> bytes:
     """Return PDF content-stream bytes for press cut marks at each cell corner.
 
@@ -395,11 +447,17 @@ def _cut_marks_pdf_stream(
             # horizontal arm
             hx1 = cx + dx * total
             hx2 = cx + dx * (total + length)
-            cmds.append(f"{hx1:.3f} {cy:.3f} m {hx2:.3f} {cy:.3f} l S".encode())
+            cmds.extend(
+                cmd.encode()
+                for cmd in _clip_segment_outside_rect(hx1, cy, hx2, cy, exclude_rect)
+            )
             # vertical arm
             vy1 = cy + dy * total
             vy2 = cy + dy * (total + length)
-            cmds.append(f"{cx:.3f} {vy1:.3f} m {cx:.3f} {vy2:.3f} l S".encode())
+            cmds.extend(
+                cmd.encode()
+                for cmd in _clip_segment_outside_rect(cx, vy1, cx, vy2, exclude_rect)
+            )
 
     cmds.append(b"Q")
     return b"\n".join(cmds)
@@ -1041,6 +1099,43 @@ def get_template_effective_margins(template) -> dict:
     }
 
 
+def _layout_artwork_rects(layout: dict) -> list[tuple[float, float, float, float]]:
+    """Return bleed-inclusive cell artwork rects ``(x, y, w, h)`` in points."""
+    sheet_h = layout["sheet_h"]
+    gutter_h = layout["gutter_horizontal"]
+    gutter_v = layout["gutter_vertical"]
+    margin_left = layout["margin_left"]
+    margin_right = layout["margin_right"]
+    margin_top = layout["margin_top"]
+    margin_bottom = layout["margin_bottom"]
+    rows = int(layout["rows"])
+    cols = int(layout["cols"])
+    cell_w, cell_h, margin_left, margin_top = _compute_cell_margins(
+        layout["sheet_w"],
+        sheet_h,
+        cols,
+        rows,
+        margin_top,
+        margin_right,
+        margin_bottom,
+        margin_left,
+        gutter_h,
+        gutter_v,
+    )
+    rects: list[tuple[float, float, float, float]] = []
+    for row in range(rows):
+        for col in range(cols):
+            rects.append(
+                (
+                    margin_left + col * (cell_w + gutter_h),
+                    sheet_h - margin_top - (row + 1) * cell_h - row * gutter_v,
+                    cell_w,
+                    cell_h,
+                )
+            )
+    return rects
+
+
 def impose_from_template(
     template,
     input_pdf: IO[bytes],
@@ -1082,11 +1177,18 @@ def impose_from_template(
     on every output sheet to guide the cutter operator.
 
     The barcode is always the fixed Ember Code 39 symbol (6 mm bars, 0.35 mm
-    narrow / 0.875 mm wide elements, 3 mm quiet zones each side). The legacy
+    narrow / 0.875 mm wide elements, 3 mm quiet zones each side). Legacy
     ``barcode_width`` / ``barcode_height`` arguments are accepted for caller
-    compatibility and ignored. ``barcode_x`` / ``barcode_y`` default to the
-    paired profile geometry and mean the lower-left of the full block
-    including the quiet zones.
+    compatibility and ignored. ``barcode_x`` / ``barcode_y`` are optional
+    stored overrides (lower-left of the full block including the quiet zones)
+    and are used only when the bars land inside the Duplo DC-646 zone (3–20 mm
+    from the lead/top edge and 25–60 mm from the right edge) with the whole
+    block on-sheet and clear of artwork/cell trim. Otherwise the block is
+    auto-placed at bars' right edge 25 mm from the right and bars' top edge
+    5 mm from the lead. If the layout has insufficient clear lead waste for
+    any compliant placement, the barcode is refused (not stamped) and a clear
+    warning is logged instead of printing over artwork. ``print_barcode`` and
+    valid job-number (1–250) gating remain.
     """
     from pypdf import PdfReader, PdfWriter
     from pypdf.generic import DecodedStreamObject, NameObject
@@ -1148,12 +1250,12 @@ def impose_from_template(
         )
 
     # ── Attach overlays (vector Code 39 barcode + cut marks) ──────────────
-    # Profile/JobSpec values are authoritative; explicit arguments override
-    # them when provided. profile_barcode_value() is shared with the Duplo
-    # .Jm646 codec: only a valid task number (1–250) is ever stamped so the
-    # sheet barcode always matches the cutter task number. Invalid values are
-    # skipped without stamping. Legacy barcode_width/barcode_height are ignored
-    # because the physical Code 39 spec is fixed.
+    # Profile/JobSpec stored barcode_x/barcode_y are optional overrides;
+    # explicit arguments override them when provided. Placement is resolved
+    # against the Duplo lead/right zone and cell artwork. profile_barcode_value()
+    # is shared with the Duplo .Jm646 codec: only a valid task number (1–250)
+    # is ever stamped. Invalid values and non-compliant layouts are skipped
+    # without stamping rather than printing a bad barcode over artwork.
     eff_barcode_value = (
         barcode_value if barcode_value is not None else layout.get("barcode_value")
     )
@@ -1161,26 +1263,44 @@ def impose_from_template(
     eff_barcode_y = barcode_y if barcode_y is not None else layout["barcode_y"]
     print_barcode = layout["print_barcode"]
 
-    has_barcode = (
-        eff_barcode_value
-        and eff_barcode_x is not None
-        and eff_barcode_y is not None
-        and print_barcode
-    )
-
     overlay_stream_parts: list[bytes] = []
+    barcode_block_rect: tuple[float, float, float, float] | None = None
 
-    if has_barcode:
-        barcode_stream = barcode_pdf_stream(
-            str(eff_barcode_value), float(eff_barcode_x), float(eff_barcode_y)
-        )
-        if barcode_stream:
-            overlay_stream_parts.append(barcode_stream)
-        else:
+    if print_barcode and str(eff_barcode_value or "").strip():
+        encoded = encode_job_number(eff_barcode_value)
+        if encoded is None:
             logger.warning(
                 "Skipping barcode stamp: invalid job number %r.",
                 eff_barcode_value,
             )
+        else:
+            placement = resolve_barcode_placement(
+                sheet_w,
+                sheet_h,
+                artwork_rects=_layout_artwork_rects(layout),
+                stored_x=eff_barcode_x,
+                stored_y=eff_barcode_y,
+            )
+            for warning in placement.warnings:
+                logger.warning("Barcode placement: %s", warning)
+            if placement.available:
+                barcode_stream = barcode_pdf_stream(
+                    str(eff_barcode_value),
+                    float(placement.block_x),
+                    float(placement.block_y),
+                )
+                if barcode_stream:
+                    overlay_stream_parts.append(barcode_stream)
+                    barcode_block_rect = (
+                        float(placement.block_x),
+                        float(placement.block_y),
+                        BARCODE_BLOCK_WIDTH_PT,
+                        BARCODE_BLOCK_HEIGHT_PT,
+                    )
+            else:
+                logger.warning(
+                    "Skipping barcode stamp: %s", " ".join(placement.reasons)
+                )
 
     if cut_marks:
         cell_w = layout["cell_w"]
@@ -1193,7 +1313,9 @@ def impose_from_template(
                 tw = cell_w - 2 * bleed
                 th = cell_h - 2 * bleed
                 cells.append((tl, tb, tw, th))
-        overlay_stream_parts.append(_cut_marks_pdf_stream(cells, bleed))
+        overlay_stream_parts.append(
+            _cut_marks_pdf_stream(cells, bleed, exclude_rect=barcode_block_rect)
+        )
 
     if overlay_stream_parts:
         overlay_bytes = b"\n" + b"\n".join(overlay_stream_parts)

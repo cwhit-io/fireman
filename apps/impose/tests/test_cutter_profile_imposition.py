@@ -6,7 +6,12 @@ from django.urls import reverse
 from pypdf import PageObject, PdfReader, PdfWriter
 
 from apps.cutter.models import CutterProfile
-from apps.impose.barcode import BAR_HEIGHT_PT, NARROW_PT, QUIET_ZONE_PT
+from apps.impose.barcode import (
+    BAR_HEIGHT_PT,
+    NARROW_PT,
+    QUIET_ZONE_PT,
+    default_barcode_block_position,
+)
 from apps.impose.jobspec import resolve_geometry
 from apps.impose.services import (
     get_template_effective_margins,
@@ -109,7 +114,13 @@ def test_impose_uses_profile_geometry_grid_and_gutter_placement():
 
 
 def test_impose_stamps_profile_duplo_code_and_barcode_rect():
-    template, profile = _template_with_profile(name="Barcode Authority Profile")
+    template, profile = _template_with_profile(
+        name="Barcode Authority Profile",
+        rows=1,
+        margin_top=Decimal("40"),
+        margin_right=Decimal("36"),
+        margin_bottom=Decimal("662"),
+    )
     out = io.BytesIO()
     impose_from_template(template, io.BytesIO(_pdf(252, 144)), out)
     page = PdfReader(io.BytesIO(out.getvalue())).pages[0]
@@ -119,8 +130,10 @@ def test_impose_stamps_profile_duplo_code_and_barcode_rect():
     content = page.get_contents().get_data()
     assert b"% Code 39 *0011*" in content
     assert b"57.600 0 0 18.000 14.184 14.184 cm" not in content
+    block_x, block_y = default_barcode_block_position(936.0, 1368.0)
     expected_first_bar = (
-        f"{14.184 + QUIET_ZONE_PT:.4f} 14.1840 {NARROW_PT:.4f} {BAR_HEIGHT_PT:.4f} re f"
+        f"{block_x + QUIET_ZONE_PT:.4f} {block_y:.4f} "
+        f"{NARROW_PT:.4f} {BAR_HEIGHT_PT:.4f} re f"
     ).encode()
     assert expected_first_bar in content
     assert content.count(b" re f") == 30

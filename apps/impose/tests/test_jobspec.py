@@ -547,3 +547,63 @@ def test_gutters_are_reflected_in_cell_rects():
     assert pytest.approx(first.trim_left) == geometry.margin_left
     assert pytest.approx(second_col.trim_left) == geometry.margin_left + 400
     assert pytest.approx(next_row.trim_bottom) == first.trim_bottom - 350
+
+
+def test_job_spec_barcode_override_optional_and_duplo_auto_placement():
+    from apps.impose.barcode import (
+        default_barcode_block_position,
+        resolve_geometry_barcode_placement,
+    )
+    from apps.impose.jobspec import MediaSpec, PrintSpec
+
+    # NULL barcode_x/barcode_y are optional overrides: JobSpec preserves them
+    # and placement resolves to the canonical Duplo auto position.
+    profile = _make_profile(
+        name="Auto Barcode Profile",
+        barcode=(None, None, 90, 25.2),
+        margins=(36, 36, 36, 36),
+    )
+    geometry, warnings = resolve_profile_geometry(profile)
+    assert warnings == []
+    assert geometry.barcode_x is None
+    assert geometry.barcode_y is None
+    assert (geometry.barcode_width, geometry.barcode_height) == (
+        pytest.approx(90.0),
+        pytest.approx(25.2),
+    )
+    placement = resolve_geometry_barcode_placement(
+        geometry, geometry.barcode_x, geometry.barcode_y
+    )
+    assert placement.available is True
+    assert placement.source == "auto"
+    default_x, default_y = default_barcode_block_position(
+        geometry.sheet_width, geometry.sheet_height
+    )
+    assert placement.block_x == pytest.approx(default_x)
+    assert placement.block_y == pytest.approx(default_y)
+
+    spec = JobSpec(
+        geometry=geometry,
+        media=MediaSpec(),
+        print=PrintSpec(source="none"),
+    )
+    assert JobSpec.from_dict(spec.to_dict()).to_dict() == spec.to_dict()
+
+    # Legacy stored overrides remain in the snapshot (not silently migrated)
+    # but placement rejects them and falls back to compliant auto placement.
+    legacy = _make_profile(
+        name="Legacy Barcode Profile",
+        barcode=(14.184, 14.184, 57.6, 18.0),
+        margins=(36, 36, 36, 36),
+    )
+    legacy_geometry, _warnings = resolve_profile_geometry(legacy)
+    assert legacy_geometry.barcode_x == pytest.approx(14.184)
+    assert legacy_geometry.barcode_y == pytest.approx(14.184)
+    legacy_placement = resolve_geometry_barcode_placement(
+        legacy_geometry,
+        legacy_geometry.barcode_x,
+        legacy_geometry.barcode_y,
+    )
+    assert legacy_placement.available is True
+    assert legacy_placement.source == "auto"
+    assert legacy_placement.warnings

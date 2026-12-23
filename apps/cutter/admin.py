@@ -17,6 +17,7 @@ from apps.impose.barcode import (
     BARCODE_BLOCK_HEIGHT_MM,
     BARCODE_BLOCK_WIDTH_MM,
     encode_job_number,
+    resolve_geometry_barcode_placement,
 )
 from apps.impose.forms import points_to_inches_text
 from apps.impose.models import Product
@@ -103,7 +104,14 @@ class CutterProfileAdmin(admin.ModelAdmin):
                 ],
                 "description": (
                     "Uploaded Duplo geometry, shown in inches. To change it, "
-                    "import a new .Jm646/.Am646 job file into this profile."
+                    "import a new .Jm646/.Am646 job file into this profile. "
+                    "Barcode overlay placement uses the fixed Ember Code 39 "
+                    "spec and Duplo zone (bars 3–20 mm from lead/top and "
+                    "25–60 mm from right); stored barcode_x/barcode_y values "
+                    "are optional overrides only when they land inside that "
+                    "zone and clear of artwork, otherwise placement is "
+                    "auto-computed or refused. Set the DC-646 BC reader to "
+                    "3 Digits with check digit enabled."
                 ),
             },
         ),
@@ -198,17 +206,48 @@ class CutterProfileAdmin(admin.ModelAdmin):
             "block incl. 3 mm quiet zones"
         )
         if encoded is None:
-            value_text = f"invalid job number {obj.duplo_code!r} (no stamp)"
-        else:
-            value_text = f"Code 39 {encoded}"
+            return (
+                f"overlay on · invalid job number {obj.duplo_code!r} "
+                f"(no stamp) · {spec}"
+            )
+        placement = None
+        try:
+            from apps.impose.jobspec import resolve_profile_geometry
+
+            geometry, _warnings = resolve_profile_geometry(
+                obj, validate_fit=False, warn=False
+            )
+            placement = resolve_geometry_barcode_placement(
+                geometry,
+                stored_x=obj.barcode_x,
+                stored_y=obj.barcode_y,
+            )
+        except Exception:
+            placement = None
+        if placement is not None and placement.available:
+            source = "stored" if placement.source == "stored" else "auto"
+            text = (
+                f"overlay on · Code 39 {encoded} · {source} block "
+                f"@({placement.block_x / 72:g}in, "
+                f"{placement.block_y / 72:g}in) · {spec}"
+            )
+            if placement.warnings:
+                text += " · " + " ".join(placement.warnings)
+            return text
+        if placement is not None:
+            return (
+                f"overlay on · Code 39 {encoded} · REFUSED: "
+                + " ".join(placement.reasons)
+                + f" · {spec}"
+            )
         if obj.barcode_x is not None and obj.barcode_y is not None:
             position = (
-                f"@{points_to_inches_text(obj.barcode_x)}in, "
-                f"{points_to_inches_text(obj.barcode_y)}in"
+                f"stored @({points_to_inches_text(obj.barcode_x)}in, "
+                f"{points_to_inches_text(obj.barcode_y)}in)"
             )
         else:
-            position = "position not set (no stamp)"
-        return f"overlay on · {value_text} · {position} · {spec}"
+            position = "auto"
+        return f"overlay on · Code 39 {encoded} · {position} · {spec}"
 
     @admin.display(description="Crease / fold profile")
     def crease_display(self, obj):

@@ -244,12 +244,56 @@ class PrintJob(models.Model):
 
     @property
     def prints_barcode(self) -> bool:
+        """True when imposition will actually stamp a compliant barcode.
+
+        Reflects both the profile/JobSpec print_barcode setting, a valid
+        3-digit job number, and a Duplo-compliant placement (stored override
+        or auto placement clear of cell trim/artwork). When False, the job
+        detail view shows the manual Duplo task number instead.
+        """
+        from apps.impose.barcode import (
+            encode_job_number,
+            resolve_geometry_barcode_placement,
+        )
+
         geometry = self._spec_geometry()
+        enabled = True
         if geometry is not None and "print_barcode" in geometry:
-            return bool(geometry.get("print_barcode"))
+            enabled = bool(geometry.get("print_barcode"))
+        else:
+            profile = self.effective_cutter_profile
+            if profile is not None:
+                enabled = bool(profile.print_barcode)
+        if not enabled:
+            return False
+        if encode_job_number(self.cutter_duplo_code) is None:
+            return False
+        if geometry is not None:
+            try:
+                from apps.impose.jobspec import GeometrySpec
+
+                geo = GeometrySpec.from_dict(geometry)
+                placement = resolve_geometry_barcode_placement(
+                    geo, geo.barcode_x, geo.barcode_y
+                )
+                if placement.available or geo.cells:
+                    return placement.available
+            except Exception:
+                pass
         profile = self.effective_cutter_profile
         if profile is not None:
-            return bool(profile.print_barcode)
+            try:
+                from apps.impose.jobspec import resolve_profile_geometry
+
+                geo, _warnings = resolve_profile_geometry(
+                    profile, validate_fit=False, warn=False
+                )
+                placement = resolve_geometry_barcode_placement(
+                    geo, geo.barcode_x, geo.barcode_y
+                )
+                return placement.available
+            except Exception:
+                return bool(profile.print_barcode)
         return True
 
     @property
