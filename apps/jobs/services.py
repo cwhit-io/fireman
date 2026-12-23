@@ -130,7 +130,7 @@ def run_preflight_for_job(job, pdf_bytes: bytes | None = None) -> None:
             pdf_bytes,
             trim_w,
             trim_h,
-            fit_mode=getattr(job, "fit_mode", "") or "cover",
+            fit_mode=getattr(job, "fit_mode", "") or "stretch",
         )
     except Exception as exc:
         logger.exception("Preflight failed for job %s: %s", job.pk, exc)

@@ -105,7 +105,9 @@ class TestJobUploadView:
         assert "renderPreview" in html
         assert "removeFile" in html
         assert "before imposition" in html
-        assert html.index("Artwork placement") < html.index(">Category<")
+        # Fit mode options live on Page Preview, not the initial upload form.
+        assert 'name="fit_mode"' not in html
+        assert "Artwork placement" not in html
 
     def test_other_category_is_last(self, client, user):
         client.force_login(user)
@@ -290,10 +292,10 @@ class TestJobUploadView:
         job = PrintJob.objects.filter(owner=user).latest("created_at")
         assert job.fit_mode == "center"
 
-    def test_upload_fit_mode_invalid_falls_back_to_cover(
+    def test_upload_fit_mode_invalid_falls_back_to_stretch(
         self, client, user, monkeypatch
     ):
-        """An unrecognised fit_mode value falls back to the default 'cover'."""
+        """An unrecognised fit_mode value falls back to the default 'stretch'."""
         client.force_login(user)
         monkeypatch.setattr(
             "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
@@ -317,10 +319,12 @@ class TestJobUploadView:
         )
         assert response.status_code == 302
         job = PrintJob.objects.filter(owner=user).latest("created_at")
-        assert job.fit_mode == "cover"
+        assert job.fit_mode == "stretch"
 
-    def test_upload_without_fit_mode_defaults_to_cover(self, client, user, monkeypatch):
-        """A missing fit_mode field saves the default 'cover'."""
+    def test_upload_without_fit_mode_defaults_to_stretch(
+        self, client, user, monkeypatch
+    ):
+        """A missing fit_mode field saves the default 'stretch'."""
         client.force_login(user)
         monkeypatch.setattr(
             "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
@@ -343,7 +347,7 @@ class TestJobUploadView:
         )
         assert response.status_code == 302
         job = PrintJob.objects.filter(owner=user).latest("created_at")
-        assert job.fit_mode == "cover"
+        assert job.fit_mode == "stretch"
 
 
 class TestValidateAndRepairPDF:
@@ -1644,8 +1648,12 @@ class TestEffectiveGeometryInJobUI:
         html = client.get(
             reverse("jobs:detail", kwargs={"pk": job.pk})
         ).content.decode()
-        assert "cut_w_pt: 396.0, cut_h_pt: 612.0" in html
-        assert "bleed_pt: 9.0, columns: 2, rows: 2" in html
+        assert 'id="preview-grid-data"' in html
+        assert '"cut_w_pt": 396.0' in html
+        assert '"cut_h_pt": 612.0' in html
+        assert '"bleed_pt": 9.0' in html
+        assert '"columns": 2' in html
+        assert '"rows": 2' in html
         assert "13 × 19 in" in html
 
     def test_job_detail_create_product_link_points_to_admin_add(self, client, user):

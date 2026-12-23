@@ -9,7 +9,7 @@ router = Router(tags=["jobs"])
 
 # Per-job option values: duplex override and PrintJob.FitMode.
 DuplexMode = Literal["simplex", "duplex_long", "duplex_short"]
-FitMode = Literal["cover", "center"]
+FitMode = Literal["stretch", "cover", "center"]
 
 
 class PrintJobOut(Schema):

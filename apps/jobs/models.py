@@ -57,16 +57,18 @@ class PrintJob(models.Model):
     )
 
     class FitMode(models.TextChoices):
-        COVER = "cover", "Stretch to cover bleed"
-        CENTER = "center", "Center within cut size"
+        STRETCH = "stretch", "Stretch to fill bleed"
+        COVER = "cover", "Scale to fill bleed"
+        CENTER = "center", "Center"
 
     fit_mode = models.CharField(
         max_length=10,
         choices=FitMode.choices,
-        default=FitMode.COVER,
+        default=FitMode.STRETCH,
         help_text=(
-            "How artwork fills the selected canvas: 'cover' stretches it to "
-            "fill trim + bleed; 'center' fits it inside the cut size, centred."
+            "How artwork fills each slot: 'stretch' stretches X/Y to fill bleed; "
+            "'cover' scales proportionally to fill bleed; 'center' places at 1:1 "
+            "centred. All modes mask artwork to slot bounds."
         ),
     )
     is_saved = models.BooleanField(

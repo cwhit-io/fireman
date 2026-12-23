@@ -253,7 +253,7 @@ def _proportional_trim_scale(
     trim_h_pt: float,
     size_tol_pt: float,
     ar_tol_pct: float,
-    fit_mode: str = "cover",
+    fit_mode: str = "stretch",
 ) -> float:
     """Return the effective page scale factor when proportional trim scaling applies.
 
@@ -287,7 +287,7 @@ def _proportional_trim_scale(
     scale_x = trim_w_pt / eff_w
     scale_y = trim_h_pt / eff_h
     if fit_mode == "center":
-        return min(scale_x, scale_y, 1.0)
+        return 1.0
     return max(scale_x, scale_y)
 
 
@@ -743,7 +743,7 @@ def run_preflight(
     pdf_bytes: bytes,
     trim_w_pt: float,
     trim_h_pt: float,
-    fit_mode: str = "cover",
+    fit_mode: str = "stretch",
 ) -> PreflightResult:
     """
     Run all preflight rules against *pdf_bytes* and a target trim size.

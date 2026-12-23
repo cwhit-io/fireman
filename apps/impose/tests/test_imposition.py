@@ -308,7 +308,7 @@ class TestComputeArtworkPlacement:
         assert p.clip_h == pytest.approx(432.0 + 18.0)
 
     def test_no_bleed_covers_full_cell(self):
-        """Exact 4×6" source is stretched to fill trim + bleed (R1)."""
+        """Scale-to-fill-bleed (cover) scales uniformly to cover trim + bleed and clips to slot."""
         from apps.impose.services import compute_artwork_placement
 
         cell = self._cell()
@@ -326,20 +326,61 @@ class TestComputeArtworkPlacement:
             cell_trim_left=cell["cell_trim_left"],
             cell_trim_bottom=cell["cell_trim_bottom"],
             bleed=cell["bleed"],
+            fit_mode="cover",
         )
         assert p.src_has_bleed is False
-        # Cover uses max(cell/trim). Adding equal bleed to both axes changes AR,
-        # so the scaled page overflows the long axis and is centred.
-        assert p.scale == pytest.approx(cell["cell_w"] / 288.0)  # 306/288
+        # Cover uses uniform max(cell/trim). Adding equal bleed to both axes
+        # changes AR, so the scaled page overflows the long axis and is centred
+        # and clipped to the slot bounds.
+        assert p.sx == pytest.approx(cell["cell_w"] / 288.0)  # 306/288
+        assert p.sy == pytest.approx(p.sx)
         cell_origin_x = cell["cell_trim_left"] - cell["bleed"]
         cell_origin_y = cell["cell_trim_bottom"] - cell["bleed"]
-        placed_w = 288.0 * p.scale
-        placed_h = 432.0 * p.scale
+        placed_w = 288.0 * p.sx
+        placed_h = 432.0 * p.sy
         assert placed_w >= cell["cell_w"] - 1e-6
         assert placed_h >= cell["cell_h"] - 1e-6
         ox, oy = p.map_point(0.0, 0.0)
         assert ox == pytest.approx(cell_origin_x + (cell["cell_w"] - placed_w) / 2)
         assert oy == pytest.approx(cell_origin_y + (cell["cell_h"] - placed_h) / 2)
+        # Mapped clip rect equals the exact slot bounds (no spillover).
+        cx0, cy0 = p.map_point(p.clip_x, p.clip_y)
+        cx1, cy1 = p.map_point(p.clip_x + p.clip_w, p.clip_y + p.clip_h)
+        assert cx0 == pytest.approx(cell_origin_x)
+        assert cy0 == pytest.approx(cell_origin_y)
+        assert cx1 == pytest.approx(cell_origin_x + cell["cell_w"])
+        assert cy1 == pytest.approx(cell_origin_y + cell["cell_h"])
+
+    def test_stretch_mode_fills_slot_non_uniformly(self):
+        """Stretch-to-fill-bleed scales X and Y independently to fill slot bounds."""
+        from apps.impose.services import compute_artwork_placement
+
+        cell = self._cell()
+        p = compute_artwork_placement(
+            src_trim_w=200.0,
+            src_trim_h=400.0,
+            src_trim_left=0.0,
+            src_trim_bottom=0.0,
+            src_media_w=200.0,
+            src_media_h=400.0,
+            src_media_left=0.0,
+            src_media_bottom=0.0,
+            cell_w=cell["cell_w"],
+            cell_h=cell["cell_h"],
+            cell_trim_left=cell["cell_trim_left"],
+            cell_trim_bottom=cell["cell_trim_bottom"],
+            bleed=cell["bleed"],
+            fit_mode="stretch",
+        )
+        assert p.sx == pytest.approx(306.0 / 200.0)
+        assert p.sy == pytest.approx(450.0 / 400.0)
+        assert p.sx != pytest.approx(p.sy)
+        x0, y0 = p.map_point(0.0, 0.0)
+        x1, y1 = p.map_point(200.0, 400.0)
+        assert x0 == pytest.approx(0.0)
+        assert y0 == pytest.approx(0.0)
+        assert x1 == pytest.approx(306.0)
+        assert y1 == pytest.approx(450.0)
 
     def test_center_mode_no_bleed_fits_inside_trim(self):
         """Center mode: exact 4×6" source stays at scale 1, centred in the trim."""
@@ -403,11 +444,11 @@ class TestComputeArtworkPlacement:
         assert ox == pytest.approx(9.0 + (288.0 - 216.0) / 2)
         assert oy == pytest.approx(9.0 + (432.0 - 216.0) / 2)
 
-    def test_center_mode_oversized_page_scaled_down(self):
-        """Center mode: a page larger than the cell trim is uniformly shrunk."""
+    def test_center_mode_oversized_page_stays_1to1_and_masks_to_slot(self):
+        """Center mode keeps 1:1 scale (no shrinking) and masks to slot bounds."""
         from apps.impose.services import compute_artwork_placement
 
-        # Source 400×600 into a 288×432 trim → scale limited by height.
+        # Source 400×600 into a 288×432 trim + 9pt bleed (slot 306×450).
         p = compute_artwork_placement(
             src_trim_w=400.0,
             src_trim_h=600.0,
@@ -424,20 +465,22 @@ class TestComputeArtworkPlacement:
             bleed=9.0,
             fit_mode="center",
         )
-        expected_scale = 432.0 / 600.0
-        assert p.scale == pytest.approx(expected_scale)
-        # The scaled page must fit inside the trim on both axes.
-        placed_w = 400.0 * p.scale
-        placed_h = 600.0 * p.scale
-        assert placed_w <= 288.0 + 1e-6
-        assert placed_h <= 432.0 + 1e-6
-        # Centred horizontally: leftover width split evenly.
-        ox, _ = p.map_point(0.0, 0.0)
-        assert ox == pytest.approx(9.0 + (288.0 - placed_w) / 2)
+        assert p.sx == pytest.approx(1.0)
+        assert p.sy == pytest.approx(1.0)
+        # Centred 1:1 on trim center (153, 225) -> origin at (-47, -75).
+        ox, oy = p.map_point(0.0, 0.0)
+        assert ox == pytest.approx(9.0 + (288.0 - 400.0) / 2)
+        assert oy == pytest.approx(9.0 + (432.0 - 600.0) / 2)
+        # Clipped/masked strictly to slot bounds [0..306] × [0..450].
+        cx0, cy0 = p.map_point(p.clip_x, p.clip_y)
+        cx1, cy1 = p.map_point(p.clip_x + p.clip_w, p.clip_y + p.clip_h)
+        assert cx0 == pytest.approx(0.0)
+        assert cy0 == pytest.approx(0.0)
+        assert cx1 == pytest.approx(306.0)
+        assert cy1 == pytest.approx(450.0)
 
-    def test_center_mode_with_source_bleed_keeps_trim_size(self):
-        """Center mode: 4.25×6.25" source is clipped to its trim and fitted, not
-        stretched — the artwork is never scaled up to fill the bleed gutter."""
+    def test_center_mode_with_source_bleed_keeps_1to1_size(self):
+        """Center mode: 4.25×6.25" source stays at 1:1 centred in the 4.25×6.25" slot."""
         from apps.impose.services import compute_artwork_placement
 
         cell = self._cell()
@@ -458,27 +501,19 @@ class TestComputeArtworkPlacement:
             fit_mode="center",
         )
         assert p.src_has_bleed is True
-        # Center mode fits the whole MediaBox (306×450) inside the cell trim
-        # (288×432) — the limiting axis is width → 288/306, capped at 1.0.
-        assert p.scale == pytest.approx(288.0 / 306.0)
-        # The whole MediaBox (including its bleed margin) must sit inside the
-        # cell's trim area.
-        placed_w = 306.0 * p.scale
-        placed_h = 450.0 * p.scale
-        assert placed_w <= 288.0 + 1e-6
-        assert placed_h <= 432.0 + 1e-6
-        # Centred within the cell trim: leftover space split evenly.
+        assert p.sx == pytest.approx(1.0)
+        assert p.sy == pytest.approx(1.0)
+        # 306×450 centred on 288×432 trim at (9, 9) lands exactly at (0, 0).
         ox, oy = p.map_point(0.0, 0.0)
-        assert ox == pytest.approx(cell["cell_trim_left"] + (288.0 - placed_w) / 2)
-        assert oy == pytest.approx(cell["cell_trim_bottom"] + (432.0 - placed_h) / 2)
-        # Clip covers the whole MediaBox, including the source bleed margin.
+        assert ox == pytest.approx(0.0)
+        assert oy == pytest.approx(0.0)
         assert p.clip_x == pytest.approx(0.0)
         assert p.clip_y == pytest.approx(0.0)
         assert p.clip_w == pytest.approx(306.0)
         assert p.clip_h == pytest.approx(450.0)
 
-    def test_default_fit_mode_is_cover(self):
-        """Omitting fit_mode reproduces the legacy cover behaviour exactly."""
+    def test_default_fit_mode_is_stretch(self):
+        """Omitting fit_mode uses stretch-to-fill-bleed by default."""
         from apps.impose.services import compute_artwork_placement
 
         cell = self._cell()
@@ -498,8 +533,85 @@ class TestComputeArtworkPlacement:
             "bleed": cell["bleed"],
         }
         default = compute_artwork_placement(**kwargs)
-        explicit = compute_artwork_placement(**kwargs, fit_mode="cover")
+        explicit = compute_artwork_placement(**kwargs, fit_mode="stretch")
         assert default == explicit
+
+    @pytest.mark.parametrize("fit_mode", ["stretch", "cover", "center"])
+    def test_step_and_repeat_clips_all_modes_without_overlap(self, fit_mode):
+        """All 3 fit modes emit non-overlapping sheet clip masks on step-and-repeat."""
+        from pypdf import PdfReader
+        from pypdf.generic import DecodedStreamObject, NameObject
+
+        from apps.impose.services import impose_step_repeat
+
+        # Oversized tall source (300×500) placed into a 3×4 Duplo-like sheet
+        # (bleed=0, gutters=18pt, margins=45pt) so every mode would overlap
+        # neighbors if unclipped.
+        buf = io.BytesIO()
+        w = PdfWriter()
+        pg = PageObject.create_blank_page(width=300, height=500)
+        st = DecodedStreamObject()
+        st.set_data(b"0 0 300 500 re f\n")
+        pg[NameObject("/Contents")] = st
+        w.add_page(pg)
+        w.write(buf)
+
+        out = io.BytesIO()
+        impose_step_repeat(
+            io.BytesIO(buf.getvalue()),
+            out,
+            columns=3,
+            rows=4,
+            sheet_width=936.0,
+            sheet_height=1368.0,
+            bleed=0.0,
+            margin_top=81.36,
+            margin_right=71.784,
+            margin_bottom=80.64,
+            margin_left=72.216,
+            gutter_horizontal=18.0,
+            gutter_vertical=18.0,
+            fit_mode=fit_mode,
+        )
+        out.seek(0)
+        data = PdfReader(out).pages[0].get_contents().get_data().decode("latin1")
+        clips = [
+            tuple(float(v) for v in m.groups())
+            for m in re.finditer(
+                r"(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+re\s+W\s+n",
+                data,
+            )
+        ]
+        assert len(clips) == 12
+        # Verify pairwise disjointness (allowing <= 0.01pt float rounding at shared boundary).
+        for i, (x1, y1, w1, h1) in enumerate(clips):
+            assert x1 >= -0.01 and y1 >= -0.01
+            assert x1 + w1 <= 936.01 and y1 + h1 <= 1368.01
+            for x2, y2, w2, h2 in clips[i + 1 :]:
+                overlap_x = min(x1 + w1, x2 + w2) - max(x1, x2)
+                overlap_y = min(y1 + h1, y2 + h2) - max(y1, y2)
+                assert not (overlap_x > 0.02 and overlap_y > 0.02), (
+                    f"Overlap detected in mode={fit_mode}: {(x1, y1, w1, h1)} vs {(x2, y2, w2, h2)}"
+                )
+
+        # Verify expected cm scale characteristics per mode
+        cms = [
+            tuple(float(v) for v in m.groups())
+            for m in re.finditer(
+                r"(-?[\d.]+)\s+0\s+0\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+cm",
+                data,
+            )
+        ]
+        assert len(cms) == 12
+        sx, sy, _, _ = cms[0]
+        if fit_mode == "stretch":
+            assert sx != pytest.approx(sy)
+        elif fit_mode == "cover":
+            assert sx == pytest.approx(sy)
+            assert sx != pytest.approx(1.0)
+        elif fit_mode == "center":
+            assert sx == pytest.approx(1.0)
+            assert sy == pytest.approx(1.0)
 
 
 class TestImposeNup:

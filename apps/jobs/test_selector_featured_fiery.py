@@ -2,6 +2,7 @@
 featured products, Fiery job-list read-back & cost, and tray paper warnings.
 """
 
+import io
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -11,6 +12,7 @@ from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 
+from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
 from apps.estimates.pricing import BW_CLICK, COLOR_CLICK, money
 from apps.impose.models import Product, ProductCategory
@@ -848,3 +850,383 @@ class TestTrayPaperAvailabilityWarning:
         assert data["queued"] is True
         assert data["tray_status"] == "unavailable"
         assert "Could not confirm loaded printer trays" in data["tray_warning"]
+
+
+# ---------------------------------------------------------------------------
+# 6. Page Preview cut/crease lines + Stretch/Scale/Center dynamic switcher
+# ---------------------------------------------------------------------------
+
+
+class TestPagePreviewCutCreaseAndFitMode:
+    """Tests for CutterProfile-derived preview lines and dynamic fit-mode reload."""
+
+    def _make_pdf_bytes(self, width: float = 200.0, height: float = 350.0) -> bytes:
+        from pypdf import PageObject, PdfWriter
+        from pypdf.generic import DecodedStreamObject, NameObject
+
+        buf = io.BytesIO()
+        w = PdfWriter()
+        pg = PageObject.create_blank_page(width=width, height=height)
+        st = DecodedStreamObject()
+        st.set_data(f"0 0 {width:g} {height:g} re f\n".encode())
+        pg[NameObject("/Contents")] = st
+        w.add_page(pg)
+        w.write(buf)
+        return buf.getvalue()
+
+    def _extract_preview_grid(self, html: str) -> dict | None:
+        import json
+        import re
+
+        m = re.search(
+            r'<script id="preview-grid-data" type="application/json">(.*?)</script>',
+            html,
+            re.DOTALL,
+        )
+        return json.loads(m.group(1)) if m else None
+
+    def test_slit_and_cut_profile_preview_lines_match_duplo_geometry(
+        self, client, user
+    ):
+        """A guttered slit+cut profile emits exact Duplo slits & cuts and zero creases."""
+        stock = PaperStock.objects.get(key="13x19-100-blazer-cover")
+        profile = CutterProfile.objects.create(
+            name="PC_4x6_8up_Preview",
+            duplo_code="096",
+            sheet_width=Decimal("936.000"),
+            sheet_height=Decimal("1368.000"),
+            cut_width=Decimal("432.000"),
+            cut_height=Decimal("288.000"),
+            bleed=Decimal("0.000"),
+            margin_top=Decimal("81.360"),
+            margin_right=Decimal("27.000"),
+            margin_bottom=Decimal("80.640"),
+            margin_left=Decimal("27.000"),
+            gutter_horizontal=Decimal("18.000"),
+            gutter_vertical=Decimal("18.000"),
+            columns=2,
+            rows=4,
+            crease_lines=[{"enabled": False}],
+        )
+        product = Product.objects.create(
+            name="4 × 6 in Preview Postcard",
+            final_width=Decimal("432.000"),
+            final_height=Decimal("288.000"),
+            default_cutter_profile=profile,
+            default_paper_stock=stock,
+        )
+        job = PrintJob.objects.create(
+            name="pc.pdf",
+            owner=user,
+            product=product,
+            cutter_profile=profile,
+            paper_stock=stock,
+            uses_product_option=True,
+            status=PrintJob.Status.IMPOSED,
+        )
+        job.imposed_file.save(
+            "pc_imposed.pdf", ContentFile(self._make_pdf_bytes(936, 1368)), save=True
+        )
+
+        client.force_login(user)
+        html = client.get(
+            reverse("jobs:detail", kwargs={"pk": job.pk})
+        ).content.decode()
+        grid = self._extract_preview_grid(html)
+        assert grid is not None
+        assert grid["has_slitters"] is True
+        assert grid["has_cuts"] is True
+        assert grid["has_creases"] is False
+
+        slits = [
+            ln["position_pt"] for ln in grid["lines"] if ln["kind"] == "slitter"
+        ]
+        cuts = [ln["position_pt"] for ln in grid["lines"] if ln["kind"] == "cut"]
+        creases = [
+            ln["position_pt"] for ln in grid["lines"] if ln["kind"] == "crease"
+        ]
+        assert slits == pytest.approx([27.0, 459.0, 477.0, 909.0], abs=0.5)
+        assert len(cuts) == 8
+        assert cuts[0] == pytest.approx(81.36, abs=0.5)
+        assert cuts[1] == pytest.approx(369.36, abs=0.5)
+        assert cuts[2] == pytest.approx(387.36, abs=0.5)
+        assert creases == []
+        assert "Show cut lines" in html
+        assert "Show cut &amp; crease lines" not in html
+
+    def test_creased_profile_emits_exact_crease_lines_and_legend(self, client, user):
+        """A folded/creased profile includes exact crease positions and Crease legend."""
+        stock = PaperStock.objects.get(key="13x19-100-blazer-cover")
+        profile = CutterProfile.objects.create(
+            name="BC_3.5x4_12up_Preview",
+            duplo_code="070",
+            sheet_width=Decimal("936.000"),
+            sheet_height=Decimal("1368.000"),
+            cut_width=Decimal("252.000"),
+            cut_height=Decimal("288.000"),
+            bleed=Decimal("0.000"),
+            margin_top=Decimal("81.360"),
+            margin_right=Decimal("71.784"),
+            margin_bottom=Decimal("80.640"),
+            margin_left=Decimal("72.216"),
+            gutter_horizontal=Decimal("18.000"),
+            gutter_vertical=Decimal("18.000"),
+            columns=3,
+            rows=4,
+            crease_lines=[
+                {"source": "duplo_jm646", "position": 225.36},
+                {"source": "duplo_jm646", "position": 531.216},
+                {"source": "duplo_jm646", "position": 837.072},
+                {"source": "duplo_jm646", "position": 1143.0},
+            ],
+        )
+        product = Product.objects.create(
+            name="3.5 × 4 in Folded Preview Card",
+            final_width=Decimal("252.000"),
+            final_height=Decimal("288.000"),
+            default_cutter_profile=profile,
+            default_paper_stock=stock,
+        )
+        job = PrintJob.objects.create(
+            name="folded.pdf",
+            owner=user,
+            product=product,
+            cutter_profile=profile,
+            paper_stock=stock,
+            uses_product_option=True,
+            status=PrintJob.Status.IMPOSED,
+        )
+        job.imposed_file.save(
+            "folded_imposed.pdf",
+            ContentFile(self._make_pdf_bytes(936, 1368)),
+            save=True,
+        )
+
+        client.force_login(user)
+        html = client.get(
+            reverse("jobs:detail", kwargs={"pk": job.pk})
+        ).content.decode()
+        grid = self._extract_preview_grid(html)
+        assert grid is not None
+        assert grid["has_creases"] is True
+        creases = [
+            ln["position_pt"] for ln in grid["lines"] if ln["kind"] == "crease"
+        ]
+        assert creases == pytest.approx([225.36, 531.216, 837.072, 1143.0], abs=0.05)
+        assert "Show cut &amp; crease lines" in html
+        assert "Crease" in html
+
+    def test_unconfigured_empty_crease_lines_does_not_invent_midpoints(
+        self, client, user
+    ):
+        """Empty crease_lines=[] with no duplo_settings creases draws zero creases."""
+        stock = PaperStock.objects.get(key="13x19-100-blazer-cover")
+        profile = CutterProfile.objects.create(
+            name="Plain_2x2_NoCrease",
+            sheet_width=Decimal("792.000"),
+            sheet_height=Decimal("1224.000"),
+            cut_width=Decimal("396.000"),
+            cut_height=Decimal("612.000"),
+            columns=2,
+            rows=2,
+            crease_lines=[],
+        )
+        product = Product.objects.create(
+            name="Plain 2x2",
+            final_width=Decimal("396.000"),
+            final_height=Decimal("612.000"),
+            default_cutter_profile=profile,
+            default_paper_stock=stock,
+        )
+        job = PrintJob.objects.create(
+            name="plain.pdf",
+            owner=user,
+            product=product,
+            cutter_profile=profile,
+            paper_stock=stock,
+            uses_product_option=True,
+            status=PrintJob.Status.IMPOSED,
+        )
+        job.imposed_file.save(
+            "plain_imposed.pdf",
+            ContentFile(self._make_pdf_bytes(792, 1224)),
+            save=True,
+        )
+
+        client.force_login(user)
+        html = client.get(
+            reverse("jobs:detail", kwargs={"pk": job.pk})
+        ).content.decode()
+        grid = self._extract_preview_grid(html)
+        assert grid is not None
+        assert grid["has_creases"] is False
+        assert [ln for ln in grid["lines"] if ln["kind"] == "crease"] == []
+
+    def test_no_cutter_product_omits_preview_overlay_but_keeps_per_sheet(
+        self, client, user
+    ):
+        """Sheet-only products (no cutter profile) omit cut/crease overlay cleanly."""
+        stock = PaperStock.objects.get(key="11x17-60-omnilux")
+        product = Product.objects.create(
+            name="No-Cutter Program Insert",
+            final_width=Decimal("396.000"),
+            final_height=Decimal("612.000"),
+            default_cutter_profile=None,
+            default_paper_stock=stock,
+        )
+        job = PrintJob.objects.create(
+            name="insert.pdf",
+            owner=user,
+            product=product,
+            cutter_profile=None,
+            paper_stock=stock,
+            uses_product_option=True,
+            status=PrintJob.Status.IMPOSED,
+        )
+        job.imposed_file.save(
+            "insert_imposed.pdf",
+            ContentFile(self._make_pdf_bytes(792, 1224)),
+            save=True,
+        )
+
+        client.force_login(user)
+        resp = client.get(reverse("jobs:detail", kwargs={"pk": job.pk}))
+        html = resp.content.decode()
+        assert self._extract_preview_grid(html) is None
+        assert 'id="preview-grid-data"' not in html
+        assert "Show cut lines" not in html
+        assert resp.context["per_sheet"] == 4
+
+    def test_dynamic_fit_mode_endpoint_reimposes_and_persists(
+        self, client, user, django_user_model
+    ):
+        """POST /jobs/<pk>/fit-mode/ switches stretch/cover/center dynamically."""
+        import json
+        import re
+
+        from pypdf import PdfReader
+
+        stock = PaperStock.objects.get(key="13x19-100-blazer-cover")
+        profile = CutterProfile.objects.create(
+            name="Dynamic_Fit_BC",
+            duplo_code="070",
+            sheet_width=Decimal("936.000"),
+            sheet_height=Decimal("1368.000"),
+            cut_width=Decimal("252.000"),
+            cut_height=Decimal("288.000"),
+            bleed=Decimal("0.000"),
+            margin_top=Decimal("81.360"),
+            margin_right=Decimal("71.784"),
+            margin_bottom=Decimal("80.640"),
+            margin_left=Decimal("72.216"),
+            gutter_horizontal=Decimal("18.000"),
+            gutter_vertical=Decimal("18.000"),
+            columns=3,
+            rows=4,
+            crease_lines=[{"enabled": False}],
+        )
+        product = Product.objects.create(
+            name="Dynamic Fit Card",
+            final_width=Decimal("252.000"),
+            final_height=Decimal("288.000"),
+            default_cutter_profile=profile,
+            default_paper_stock=stock,
+        )
+        job = PrintJob.objects.create(
+            name="tall_art.pdf",
+            owner=user,
+            product=product,
+            cutter_profile=profile,
+            paper_stock=stock,
+            uses_product_option=True,
+            pages_are_unique=False,
+            status=PrintJob.Status.IMPOSED,
+        )
+        # Default model fit_mode is stretch
+        assert job.fit_mode == PrintJob.FitMode.STRETCH
+        job.file.save(
+            "tall_art.pdf", ContentFile(self._make_pdf_bytes(180, 360)), save=True
+        )
+        job.imposed_file.save(
+            "tall_art_imposed.pdf",
+            ContentFile(self._make_pdf_bytes(936, 1368)),
+            save=True,
+        )
+
+        client.force_login(user)
+        # Detail page displays the 3 fit-mode buttons on Page Preview
+        detail_html = client.get(
+            reverse("jobs:detail", kwargs={"pk": job.pk})
+        ).content.decode()
+        assert "Stretch to fill bleed" in detail_html
+        assert "Scale to fill bleed" in detail_html
+        assert ">Center<" in detail_html or "Center\n" in detail_html
+
+        url = reverse("jobs:fit_mode", kwargs={"pk": job.pk})
+
+        # Invalid mode -> 400
+        bad = client.post(
+            url,
+            data=json.dumps({"fit_mode": "invalid"}),
+            content_type="application/json",
+        )
+        assert bad.status_code == 400
+
+        # Switch through cover, center, and back to stretch
+        for mode, expected_label in (
+            ("cover", "Scale to fill bleed"),
+            ("center", "Center"),
+            ("stretch", "Stretch to fill bleed"),
+        ):
+            resp = client.post(
+                url,
+                data=json.dumps({"fit_mode": mode}),
+                content_type="application/json",
+            )
+            assert resp.status_code == 200
+            data = resp.json()
+            assert data["ok"] is True
+            assert data["fit_mode"] == mode
+            assert data["fit_mode_label"] == expected_label
+            assert f"/jobs/{job.pk}/preview/?v=" in data["preview_url"]
+
+            job.refresh_from_db()
+            assert job.fit_mode == mode
+            with job.imposed_file.open("rb") as fh:
+                stream = (
+                    PdfReader(fh).pages[0].get_contents().get_data().decode("latin1")
+                )
+            cms = [
+                tuple(float(v) for v in m.groups())
+                for m in re.finditer(
+                    r"(-?[\d.]+)\s+0\s+0\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+cm",
+                    stream,
+                )
+            ]
+            clips = re.findall(
+                r"(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+re\s+W\s+n",
+                stream,
+            )
+            assert len(cms) == 12
+            assert len(clips) == 12
+            sx, sy, _, _ = cms[0]
+            if mode == "stretch":
+                assert sx != pytest.approx(sy)
+            elif mode == "cover":
+                assert sx == pytest.approx(sy)
+                assert sx > 1.0
+            else:
+                assert sx == pytest.approx(1.0)
+                assert sy == pytest.approx(1.0)
+
+        # Another non-staff user gets 404
+        other = django_user_model.objects.create_user(
+            username="other_fit_user", email="other_fit@example.com", password="pw"
+        )
+        client.force_login(other)
+        denied = client.post(
+            url,
+            data=json.dumps({"fit_mode": "center"}),
+            content_type="application/json",
+        )
+        assert denied.status_code == 404

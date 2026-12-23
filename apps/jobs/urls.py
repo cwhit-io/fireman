@@ -13,6 +13,11 @@ urlpatterns = [
         views.JobApplyOptionView.as_view(),
         name="apply_option",
     ),
+    path(
+        "<uuid:pk>/fit-mode/",
+        views.JobFitModeView.as_view(),
+        name="fit_mode",
+    ),
     path("<uuid:pk>/delete/", views.JobDeleteView.as_view(), name="delete"),
     path("<uuid:pk>/preview/", views.JobPreviewView.as_view(), name="preview"),
     path(

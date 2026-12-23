@@ -79,11 +79,62 @@ class TestBuildLprCommand:
             copies=1,
             fiery_options={"EFDuplex": "TopTop"},
         )
-        cmd_str = " ".join(
-            _build_lpr_command(profile, "/tmp/x.pdf", duplex_override="simplex")
-        )
+        cmd = _build_lpr_command(profile, "/tmp/x.pdf", duplex_override="simplex")
+        cmd_str = " ".join(cmd)
         assert "EFDuplex=False" in cmd_str
+        assert "EFDuplex=TopTop" not in cmd_str
+        assert sum(1 for arg in cmd if arg.startswith("EFDuplex=")) == 1
         assert "sides=" not in cmd_str
+
+    def test_send_to_fiery_lpr_surfaces_stderr_on_error(self, monkeypatch):
+        import subprocess
+
+        from apps.routing.services import CupsCommandError, send_to_fiery_lpr
+
+        monkeypatch.setattr("apps.routing.services.shutil.which", lambda _: "/usr/bin/lpr")
+
+        def fail_run(cmd, **kwargs):
+            raise subprocess.CalledProcessError(
+                1,
+                cmd,
+                output="",
+                stderr="lpr: The printer or class does not exist.\n",
+            )
+
+        monkeypatch.setattr("apps.routing.services.subprocess.run", fail_run)
+        profile = _preset(printer_queue="fiery_hold", fiery_options={"EFDuplex": "TopTop"})
+        with pytest.raises(subprocess.CalledProcessError) as exc_info:
+            send_to_fiery_lpr("/tmp/x.pdf", profile, duplex_override="simplex")
+        assert isinstance(exc_info.value, CupsCommandError)
+        assert "The printer or class does not exist." in str(exc_info.value)
+
+    def test_send_to_fiery_ipp_deduplicates_duplex_and_surfaces_stderr(self, monkeypatch):
+        import subprocess
+
+        from apps.routing.services import CupsCommandError, send_to_fiery_ipp
+
+        monkeypatch.setattr("apps.routing.services.shutil.which", lambda _: "/usr/bin/lp")
+        seen_cmd = []
+
+        def fail_run(cmd, **kwargs):
+            seen_cmd.extend(cmd)
+            raise subprocess.CalledProcessError(
+                1,
+                cmd,
+                output="",
+                stderr="lp: The printer or class does not exist.\n",
+            )
+
+        monkeypatch.setattr("apps.routing.services.subprocess.run", fail_run)
+        profile = _preset(printer_queue="fiery_hold", fiery_options={"EFDuplex": "TopTop"})
+        with pytest.raises(CupsCommandError) as exc_info:
+            send_to_fiery_ipp(
+                "/tmp/x.pdf", "fiery_hold", profile, duplex_override="simplex"
+            )
+        assert sum(1 for arg in seen_cmd if arg.startswith("EFDuplex=")) == 1
+        assert "EFDuplex=False" in seen_cmd
+        assert "EFDuplex=TopTop" not in seen_cmd
+        assert "The printer or class does not exist." in str(exc_info.value)
 
     def test_duplex_override_plain_cups_uses_sides(self):
         from apps.routing.services import _build_lpr_command

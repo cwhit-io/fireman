@@ -1,3 +1,4 @@
+import json
 import logging
 import math
 
@@ -7,8 +8,9 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.files.base import ContentFile
 from django.db import models
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.urls import reverse_lazy
+from django.urls import reverse, reverse_lazy
 from django.utils import timezone
 from django.views import View
 from django.views.generic import DeleteView, DetailView, ListView
@@ -47,9 +49,10 @@ def _apply_job_search(qs, query: str):
 
 
 def _preview_grid_for_profile(profile) -> dict | None:
-    """Effective geometry for the job-detail cut-line overlay (matches imposition)."""
+    """Effective cutter-profile geometry and cut/crease lines for Page Preview."""
     if profile is None:
         return None
+    from apps.cutter.duplo_geometry import DuploGeometryError, derive_duplo_layout
     from apps.impose.jobspec import JobSpecError, resolve_profile_geometry
 
     try:
@@ -60,42 +63,209 @@ def _preview_grid_for_profile(profile) -> dict | None:
         return None
     if geometry.cut_width is None or geometry.cut_height is None:
         return None
+    sheet_w = float(geometry.sheet_width)
+    sheet_h = float(geometry.sheet_height)
+    if sheet_w <= 0 or sheet_h <= 0:
+        return None
+
+    bleed_pt = float(geometry.bleed or 0.0)
+    cells = [
+        {
+            "left_pt": round(float(cell.trim_left), 4),
+            "top_pt": round(
+                sheet_h - float(cell.trim_bottom) - float(cell.trim_height), 4
+            ),
+            "width_pt": round(float(cell.trim_width), 4),
+            "height_pt": round(float(cell.trim_height), 4),
+        }
+        for cell in geometry.cells
+    ]
+
+    lines: list[dict] = []
+    has_slitters = False
+    has_cuts = False
+    has_creases = False
+    has_perforations = False
+
+    try:
+        layout = derive_duplo_layout(profile)
+    except DuploGeometryError:
+        layout = None
+
+    if layout is not None:
+        for pos in layout.longitudinal_cut_positions_pt:
+            if 0.0 <= pos <= sheet_w:
+                lines.append(
+                    {
+                        "kind": "slitter",
+                        "orientation": "longitudinal",
+                        "position_pt": round(float(pos), 4),
+                    }
+                )
+                has_slitters = True
+        for pos in layout.transverse_cut_positions_pt:
+            if 0.0 <= pos <= sheet_h:
+                lines.append(
+                    {
+                        "kind": "cut",
+                        "orientation": "transverse",
+                        "position_pt": round(float(pos), 4),
+                    }
+                )
+                has_cuts = True
+        # Only emit crease lines when explicitly configured on the profile
+        # (crease_lines or duplo_settings["creases"]); an empty crease_lines
+        # list derives default row midpoints for the Duplo codec, not fold
+        # intent for uncreased profiles.
+        if layout.crease_source != "default_midpoints":
+            for pos in layout.crease_positions_pt:
+                if 0.0 <= pos <= sheet_h:
+                    lines.append(
+                        {
+                            "kind": "crease",
+                            "orientation": "transverse",
+                            "position_pt": round(float(pos), 4),
+                        }
+                    )
+                    has_creases = True
+        for perf in layout.perforation_lines:
+            limit = sheet_w if perf.orientation == "longitudinal" else sheet_h
+            if 0.0 <= perf.position_pt <= limit:
+                lines.append(
+                    {
+                        "kind": "perforation",
+                        "orientation": perf.orientation,
+                        "position_pt": round(float(perf.position_pt), 4),
+                    }
+                )
+                has_perforations = True
+
+        if not lines and bleed_pt <= 0:
+            return None
+    elif not cells:
+        return None
+
     return {
-        "cut_w_pt": float(geometry.cut_width),
-        "cut_h_pt": float(geometry.cut_height),
-        "sheet_w_pt": float(geometry.sheet_width),
-        "sheet_h_pt": float(geometry.sheet_height),
-        "bleed_pt": float(geometry.bleed),
+        "cut_w_pt": round(float(geometry.cut_width), 4),
+        "cut_h_pt": round(float(geometry.cut_height), 4),
+        "sheet_w_pt": round(sheet_w, 4),
+        "sheet_h_pt": round(sheet_h, 4),
+        "bleed_pt": round(bleed_pt, 4),
         "columns": int(geometry.columns),
         "rows": int(geometry.rows),
+        "margin_top_pt": round(float(geometry.margin_top), 4),
+        "margin_right_pt": round(float(geometry.margin_right), 4),
+        "margin_bottom_pt": round(float(geometry.margin_bottom), 4),
+        "margin_left_pt": round(float(geometry.margin_left), 4),
+        "gutter_h_pt": round(float(geometry.gutter_horizontal), 4),
+        "gutter_v_pt": round(float(geometry.gutter_vertical), 4),
+        "cells": cells,
+        "lines": lines,
+        "has_slitters": has_slitters,
+        "has_cuts": has_cuts,
+        "has_creases": has_creases,
+        "has_perforations": has_perforations,
     }
 
 
 def _preview_grid_for_job(job) -> dict | None:
-    """Preview grid from the job's cutter profile or persisted/sheet-only geometry."""
+    """Cut/crease overlay geometry from the job's active CutterProfile.
+
+    Returns ``None`` for no-cutter (sheet-only) products so Page Preview omits
+    cut and crease lines cleanly when no cutter profile applies.
+    """
     profile = job.effective_cutter_profile
     if profile is not None:
         return _preview_grid_for_profile(profile)
+
+    if job.product_id and job.product is not None:
+        from apps.impose.options import sheet_only_product_stock
+
+        if sheet_only_product_stock(job.product) is not None:
+            return None
+
     geometry = job._spec_geometry()
-    if geometry is not None and geometry.get("cut_width") and geometry.get("cut_height"):
-        return {
-            "cut_w_pt": float(geometry["cut_width"]),
-            "cut_h_pt": float(geometry["cut_height"]),
-            "sheet_w_pt": float(geometry.get("sheet_width") or 0),
-            "sheet_h_pt": float(geometry.get("sheet_height") or 0),
-            "bleed_pt": float(geometry.get("bleed") or 0),
-            "columns": int(geometry.get("columns") or 1),
-            "rows": int(geometry.get("rows") or 1),
-        }
+    if (
+        geometry is not None
+        and geometry.get("cut_width")
+        and geometry.get("cut_height")
+        and geometry.get("sheet_width")
+        and geometry.get("sheet_height")
+        and (
+            str(geometry.get("duplo_code") or "").strip()
+            or geometry.get("crease_lines")
+            or geometry.get("slit_lines")
+            or geometry.get("perforation_lines")
+        )
+    ):
+        from decimal import Decimal
+        from types import SimpleNamespace
+
+        def _dec(key, default="0"):
+            val = geometry.get(key)
+            return Decimal(str(default if val is None else val))
+
+        snapshot_profile = SimpleNamespace(
+            pk=None,
+            name=str(getattr(job, "name", "") or "Job snapshot"),
+            duplo_code=str(geometry.get("duplo_code") or ""),
+            sheet_width=_dec("sheet_width"),
+            sheet_height=_dec("sheet_height"),
+            cut_width=_dec("cut_width"),
+            cut_height=_dec("cut_height"),
+            bleed=_dec("bleed"),
+            margin_top=_dec("margin_top"),
+            margin_right=_dec("margin_right"),
+            margin_bottom=_dec("margin_bottom"),
+            margin_left=_dec("margin_left"),
+            gutter_horizontal=_dec("gutter_horizontal"),
+            gutter_vertical=_dec("gutter_vertical"),
+            columns=int(geometry.get("columns") or 1),
+            rows=int(geometry.get("rows") or 1),
+            barcode_x=geometry.get("barcode_x"),
+            barcode_y=geometry.get("barcode_y"),
+            barcode_width=_dec("barcode_width", "90"),
+            barcode_height=_dec("barcode_height", "25.2"),
+            print_barcode=bool(geometry.get("print_barcode", False)),
+            crease_lines=list(geometry.get("crease_lines") or []),
+            slit_lines=list(geometry.get("slit_lines") or []),
+            perforation_lines=list(geometry.get("perforation_lines") or []),
+            duplo_settings={},
+        )
+        return _preview_grid_for_profile(snapshot_profile)
+
+    return None
+
+
+def _per_sheet_for_job(job, *, preview_grid: dict | None = None) -> int:
+    """Return pieces per press sheet for both cutter-backed and sheet-only jobs."""
+    if preview_grid is not None:
+        return max(
+            1, int(preview_grid.get("columns") or 1) * int(preview_grid.get("rows") or 1)
+        )
+    profile = job.effective_cutter_profile
+    if profile is not None:
+        from apps.impose.jobspec import JobSpecError, resolve_profile_geometry
+
+        try:
+            geometry, _warnings = resolve_profile_geometry(
+                profile, validate_fit=False, warn=False
+            )
+            return max(1, int(geometry.columns) * int(geometry.rows))
+        except JobSpecError:
+            pass
+    geometry = job._spec_geometry()
+    if geometry is not None and geometry.get("columns") and geometry.get("rows"):
+        return max(1, int(geometry["columns"]) * int(geometry["rows"]))
     if job.product_id and job.paper_stock_id and job.product and job.paper_stock:
         from apps.impose.options import sheet_only_imposition_target
 
         try:
             target = sheet_only_imposition_target(job.product, job.paper_stock)
-            return _preview_grid_for_profile(target)
+            return max(1, int(target.columns) * int(target.rows))
         except JobSpecError:
-            return None
-    return None
+            pass
+    return 1
 
 
 def _resolve_product_submission(product: Product, option_raw: str):
@@ -285,7 +455,7 @@ class JobDetailView(LoginRequiredMixin, DetailView):
         grid = _preview_grid_for_job(job)
         ctx["preview_grid"] = grid
         if job.has_imposition_source:
-            per_sheet = (grid["columns"] * grid["rows"]) if grid else 1
+            per_sheet = _per_sheet_for_job(job, preview_grid=grid)
             ctx["per_sheet"] = per_sheet
             if job.pages_are_unique and job.page_count and per_sheet:
                 sheets_needed = math.ceil(job.page_count / per_sheet)
@@ -528,7 +698,7 @@ class JobUploadView(LoginRequiredMixin, View):
         is_double_sided = request.POST.get("is_double_sided") == "on"
         fit_mode = request.POST.get("fit_mode", "")
         if fit_mode not in PrintJob.FitMode.values:
-            fit_mode = PrintJob.FitMode.COVER
+            fit_mode = PrintJob.FitMode.STRETCH
         return PrintJob.objects.create(
             name=file.name,
             is_double_sided=is_double_sided,
@@ -642,6 +812,81 @@ class JobApplyOptionView(LoginRequiredMixin, View):
             request, f"Option '{option.label}' applied — job is being re-processed."
         )
         return redirect("jobs:detail", pk=pk)
+
+
+class JobFitModeView(LoginRequiredMixin, View):
+    """Update a job's artwork placement mode and re-impose synchronously for Page Preview."""
+
+    def post(self, request, pk):
+        from .services import impose_job_to_storage
+
+        if request.user.is_staff:
+            job = get_object_or_404(PrintJob, pk=pk)
+        else:
+            job = get_object_or_404(PrintJob, pk=pk, owner=request.user)
+
+        fit_mode = ""
+        content_type = (request.content_type or "").lower()
+        if "application/json" in content_type:
+            try:
+                payload = json.loads(request.body.decode("utf-8") or "{}")
+            except (UnicodeDecodeError, ValueError):
+                return JsonResponse(
+                    {"ok": False, "error": "Invalid JSON body."}, status=400
+                )
+            if isinstance(payload, dict):
+                fit_mode = str(payload.get("fit_mode") or "").strip()
+        else:
+            fit_mode = request.POST.get("fit_mode", "").strip()
+
+        if fit_mode not in PrintJob.FitMode.values:
+            return JsonResponse(
+                {"ok": False, "error": "Invalid artwork placement mode."}, status=400
+            )
+
+        if not job.has_imposition_source or not job.file:
+            return JsonResponse(
+                {"ok": False, "error": "Job cannot be re-imposed."}, status=400
+            )
+
+        previous_mode = job.fit_mode
+        job.fit_mode = fit_mode
+        job.save(update_fields=["fit_mode", "updated_at"])
+
+        try:
+            impose_job_to_storage(job)
+        except Exception as exc:
+            logger.exception("Failed to re-impose job %s with fit_mode=%s", job.pk, fit_mode)
+            job.fit_mode = previous_mode
+            job.save(update_fields=["fit_mode", "updated_at"])
+            return JsonResponse(
+                {"ok": False, "error": f"Could not update preview: {exc}"},
+                status=500,
+            )
+
+        if job.status in (
+            PrintJob.Status.PENDING,
+            PrintJob.Status.PROCESSING,
+            PrintJob.Status.ERROR,
+        ):
+            job.status = PrintJob.Status.IMPOSED
+            job.error_message = ""
+            job.save(update_fields=["status", "error_message", "updated_at"])
+
+        job.refresh_from_db(fields=["fit_mode", "updated_at", "imposed_file"])
+        ts_sec = int(job.updated_at.timestamp())
+        ts_usec = job.updated_at.microsecond
+        preview_url = (
+            f"{reverse('jobs:preview', kwargs={'pk': job.pk})}?v={ts_sec}-{ts_usec}"
+        )
+        return JsonResponse(
+            {
+                "ok": True,
+                "fit_mode": job.fit_mode,
+                "fit_mode_label": job.get_fit_mode_display(),
+                "preview_url": preview_url,
+            }
+        )
 
 
 class JobToggleSaveView(LoginRequiredMixin, View):
@@ -1028,7 +1273,7 @@ def calc_sheets(request, pk):
         finished_qty = 1
 
     grid = _preview_grid_for_job(job)
-    per_sheet = (grid["columns"] * grid["rows"]) if grid else 1
+    per_sheet = _per_sheet_for_job(job, preview_grid=grid)
     sheets_needed = math.ceil(finished_qty / per_sheet) if per_sheet else 1
 
     ctx = {
