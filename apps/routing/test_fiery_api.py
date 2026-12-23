@@ -630,8 +630,8 @@ class TestTransportFeatureFlagAndHealth:
         mock_api_send.assert_called_once()
         job.refresh_from_db()
         assert job.status == PrintJob.Status.SENT
-        # The Fiery job name prefix is the stock preset name (PrinterProfile dropped).
-        assert job.printer_job_name == f"{stock.name}_brochure"
+        # Simplified Fiery job title omits paper stock / preset prefix.
+        assert job.printer_job_name == "brochure"
         assert result["transport"] == "api"
         assert result["fiery_job_id"] == "A00244361.6B2993A6.7777"
         assert job.fiery_job_id == result["fiery_job_id"]

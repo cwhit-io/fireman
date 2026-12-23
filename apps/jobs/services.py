@@ -1,6 +1,8 @@
 """Business logic for job intake and metadata extraction."""
 
 import logging
+import re
+import unicodedata
 from pathlib import Path
 
 from core.pdf_utils import (
@@ -11,7 +13,25 @@ from core.pdf_utils import (
 
 logger = logging.getLogger(__name__)
 
+FIERY_TITLE_MAX_LENGTH = 80
+_FILE_EXT_RE = re.compile(r"\.(?:pdf|png|jpe?g|tiff?)$", re.IGNORECASE)
+_IMPOSED_SUFFIX_RE = re.compile(r"(?:[_\s-]+imposed)+$", re.IGNORECASE)
+_UNICODE_PUNCT_TRANS = str.maketrans(
+    {
+        "\u00d7": "x",  # ×
+        "\u2013": "-",  # –
+        "\u2014": "-",  # —
+        "\u2212": "-",  # −
+        "\u2018": "'",  # ‘
+        "\u2019": "'",  # ’
+        "\u201c": '"',  # “
+        "\u201d": '"',  # ”
+        "\u00a0": " ",  # NBSP
+    }
+)
+
 __all__ = [
+    "FIERY_TITLE_MAX_LENGTH",
     "compute_fiery_name",
     "extract_pdf_metadata",
     "generate_job_thumbnail",
@@ -20,6 +40,7 @@ __all__ = [
     "resolve_and_persist_job_spec",
     "resolve_job_spec_for_job",
     "run_preflight_for_job",
+    "sanitize_fiery_title",
     "validate_and_repair_pdf",
     "validate_pdf_file",
 ]
@@ -60,25 +81,48 @@ def resolve_and_persist_job_spec(job, *, commit: bool = True, fiery_properties=N
     return spec
 
 
-def compute_fiery_name(job) -> str:
-    """Return the job title as it will appear on the Fiery print queue.
+def sanitize_fiery_title(
+    raw_title: str,
+    *,
+    fallback: str = "Ember Job",
+    max_length: int = FIERY_TITLE_MAX_LENGTH,
+) -> str:
+    """Normalize a job title into a short, readable, ASCII-safe Fiery title.
 
-    The title follows the pattern: ``{preset}_{stem}_{barcode}``
-    matching what ``process_job_task`` sends via lpr.
+    Strips file extensions and trailing ``_imposed`` suffixes, converts common
+    Unicode punctuation (e.g. ``×`` -> ``x``) to ASCII, removes slashes and
+    control characters, collapses repeated whitespace, and truncates cleanly.
     """
-    from core.services import get_job_barcode_config
+    text = str(raw_title or "").strip()
+    if text:
+        text = text.replace("/", " ").replace("\\", " ")
+        text = _FILE_EXT_RE.sub("", text).strip()
+        text = _IMPOSED_SUFFIX_RE.sub("", text).strip()
+        text = text.translate(_UNICODE_PUNCT_TRANS)
+        text = (
+            unicodedata.normalize("NFKD", text)
+            .encode("ascii", "ignore")
+            .decode("ascii")
+        )
+        # Drop control characters and collapse whitespace
+        text = "".join(ch if 32 <= ord(ch) < 127 else " " for ch in text)
+        text = re.sub(r"\s+", " ", text).strip(" _-.")
+        if max_length > 0 and len(text) > max_length:
+            text = text[:max_length].rstrip(" _-.")
+    if text:
+        return text
+    return fallback
 
-    preset_name = ""
-    spec = getattr(job, "job_spec", None)
-    if isinstance(spec, dict):
-        print_block = spec.get("print") if isinstance(spec.get("print"), dict) else {}
-        preset_name = str(print_block.get("printer_profile_name") or "")
-    raw_name = Path(job.name).stem if job.name else f"job-{job.pk}"
-    bc = get_job_barcode_config(job)
-    barcode_suffix = f"_{bc['barcode_value']}" if bc["barcode_value"] else ""
-    if preset_name:
-        return f"{preset_name}_{raw_name}{barcode_suffix}"
-    return f"{raw_name}{barcode_suffix}"
+
+def compute_fiery_name(job) -> str:
+    """Return the simplified job title sent to the Fiery print queue.
+
+    Uses the clean stem of the job's name without prepending paper stock/preset
+    names or appending barcode/``_imposed`` suffixes.
+    """
+    pk = getattr(job, "pk", None)
+    fallback = f"job-{str(pk)[:8]}" if pk else "Ember Job"
+    return sanitize_fiery_title(getattr(job, "name", "") or "", fallback=fallback)
 
 
 def run_preflight_for_job(job, pdf_bytes: bytes | None = None) -> None:

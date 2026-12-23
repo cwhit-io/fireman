@@ -1003,15 +1003,13 @@ class FieryClient:
         form_data["attributes[queue]"] = "hold"
         form_data["attributes[job action]"] = "hold"
 
-        clean_title = (title or "").strip().replace("/", "_").replace("\\", "_")
+        from apps.jobs.services import sanitize_fiery_title
+
+        clean_title = sanitize_fiery_title(title or "", fallback="")
         if clean_title:
-            upload_name = (
-                clean_title
-                if clean_title.lower().endswith(".pdf")
-                else f"{clean_title}.pdf"
-            )
+            upload_name = f"{clean_title}.pdf"
         else:
-            upload_name = path.name
+            upload_name = f"{sanitize_fiery_title(path.name, fallback='Ember Job')}.pdf"
 
         t0 = time.perf_counter()
         with path.open("rb") as fh:

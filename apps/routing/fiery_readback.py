@@ -177,7 +177,7 @@ def get_fiery_jobs_cached(
 
 
 def _title_keys(raw_title: str) -> tuple[str, ...]:
-    cleaned = (raw_title or "").strip().lower()
+    cleaned = " ".join((raw_title or "").strip().lower().split())
     if not cleaned:
         return ()
     if cleaned.endswith(".pdf"):
@@ -528,16 +528,22 @@ def attach_fiery_readback(
     ]
 
     # Collect IDs / titles for fallback PrintLog lookup in one query.
+    from apps.jobs.services import compute_fiery_name
+
+    def _effective_job_title(job) -> str:
+        pjn = (getattr(job, "printer_job_name", "") or "").strip()
+        if pjn:
+            return pjn
+        if getattr(job, "sent_at", None) is not None:
+            return compute_fiery_name(job)
+        return ""
+
     job_fiery_ids = {
         j.fiery_job_id.strip()
         for j in jobs
         if getattr(j, "fiery_job_id", "") and j.fiery_job_id.strip()
     }
-    job_titles = {
-        j.printer_job_name.strip()
-        for j in jobs
-        if getattr(j, "printer_job_name", "") and j.printer_job_name.strip()
-    }
+    job_titles = {t for j in jobs if (t := _effective_job_title(j))}
     logs_by_id: dict[str, Any] = {}
     logs_by_title: dict[str, list[Any]] = {}
     if job_fiery_ids or job_titles:
@@ -556,7 +562,7 @@ def attach_fiery_readback(
 
     for job in jobs:
         fid = (getattr(job, "fiery_job_id", "") or "").strip()
-        pjn = (getattr(job, "printer_job_name", "") or "").strip()
+        pjn = _effective_job_title(job)
 
         matched_row = by_id.get(fid) if fid else None
         if matched_row is None and pjn:

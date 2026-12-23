@@ -384,36 +384,57 @@
 
         {% if job.has_imposition_source and job.file %}
         {# Artwork placement / bleed fit mode switcher (dynamically re-imposes & reloads preview) #}
-        <div class="flex items-center justify-between gap-3 mb-3 flex-wrap rounded-lg bg-base-200/70 border border-base-300 px-3 py-2">
-          <div class="flex items-center gap-2 flex-wrap">
+        <div class="flex items-center justify-between gap-3 mb-3 flex-wrap rounded-lg bg-base-200/70 border border-base-300 px-3.5 py-2.5">
+          <div class="flex items-center gap-3 flex-wrap">
             <span class="text-xs font-semibold uppercase tracking-wide text-base-content/60">Artwork fit</span>
-            <div class="join" role="radiogroup" aria-label="Artwork fit mode">
+            <div class="flex items-stretch gap-2 flex-wrap" role="radiogroup" aria-label="Artwork fit mode">
               <button type="button"
                       role="radio"
                       :aria-checked="fitMode === 'stretch'"
                       :disabled="updatingFitMode"
                       @click="setFitMode('stretch')"
-                      class="btn btn-xs join-item"
-                      :class="fitMode === 'stretch' ? 'btn-primary' : 'btn-outline'">
-                Stretch to fill bleed
+                      class="btn h-auto min-h-0 py-2 px-3.5 gap-2.5 text-sm font-medium"
+                      :class="fitMode === 'stretch' ? 'btn-primary' : 'btn-outline bg-base-100'">
+                <svg class="w-8 h-8 shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 28 28" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="2.5" y="2.5" width="23" height="23" rx="2" stroke-dasharray="2.5 2.5" opacity="0.65"/>
+                  <rect x="8.5" y="8.5" width="11" height="11" rx="1"/>
+                  <path d="M14 8.5V4.5m0 0L12 6.5m2-2 2 2"/>
+                  <path d="M14 19.5v4m0 0-2-2m2 2 2-2"/>
+                  <path d="M8.5 14h-4m0 0 2-2m-2 2 2 2"/>
+                  <path d="M19.5 14h4m0 0-2-2m2 2-2 2"/>
+                </svg>
+                <span>Stretch to fill bleed</span>
               </button>
               <button type="button"
                       role="radio"
                       :aria-checked="fitMode === 'cover'"
                       :disabled="updatingFitMode"
                       @click="setFitMode('cover')"
-                      class="btn btn-xs join-item"
-                      :class="fitMode === 'cover' ? 'btn-primary' : 'btn-outline'">
-                Scale to fill bleed
+                      class="btn h-auto min-h-0 py-2 px-3.5 gap-2.5 text-sm font-medium"
+                      :class="fitMode === 'cover' ? 'btn-primary' : 'btn-outline bg-base-100'">
+                <svg class="w-8 h-8 shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 28 28" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="2.5" y="2.5" width="23" height="23" rx="2" stroke-dasharray="2.5 2.5" opacity="0.65"/>
+                  <rect x="9" y="9" width="10" height="10" rx="1"/>
+                  <path d="M9.5 9.5 4.75 4.75m0 0H8.5m-3.75 0V8.5"/>
+                  <path d="M18.5 9.5 23.25 4.75m0 0H19.5m3.75 0V8.5"/>
+                  <path d="M9.5 18.5 4.75 23.25m0 0H8.5m-3.75 0V19.5"/>
+                  <path d="M18.5 18.5 23.25 23.25m0 0H19.5m3.75 0V19.5"/>
+                </svg>
+                <span>Scale to fill bleed</span>
               </button>
               <button type="button"
                       role="radio"
                       :aria-checked="fitMode === 'center'"
                       :disabled="updatingFitMode"
                       @click="setFitMode('center')"
-                      class="btn btn-xs join-item"
-                      :class="fitMode === 'center' ? 'btn-primary' : 'btn-outline'">
-                Center
+                      class="btn h-auto min-h-0 py-2 px-3.5 gap-2.5 text-sm font-medium"
+                      :class="fitMode === 'center' ? 'btn-primary' : 'btn-outline bg-base-100'">
+                <svg class="w-8 h-8 shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 28 28" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="2.5" y="2.5" width="23" height="23" rx="2" stroke-dasharray="2.5 2.5" opacity="0.65"/>
+                  <rect x="9" y="9" width="10" height="10" rx="1" fill="currentColor" fill-opacity="0.16"/>
+                  <circle cx="14" cy="14" r="1.4" fill="currentColor"/>
+                </svg>
+                <span>Center</span>
               </button>
             </div>
           </div>

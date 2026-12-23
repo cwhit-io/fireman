@@ -1230,3 +1230,72 @@ class TestPagePreviewCutCreaseAndFitMode:
             content_type="application/json",
         )
         assert denied.status_code == 404
+
+
+class TestSimplifiedFieryTitles:
+    """Tests for clean, ASCII-safe, simplified Fiery job titles and read-back matching."""
+
+    def test_compute_fiery_name_strips_stock_barcode_imposed_and_unicode(self):
+        from apps.jobs.services import FIERY_TITLE_MAX_LENGTH, compute_fiery_name
+
+        job = PrintJob.objects.create(
+            name="4×6 — Spring Postcard_imposed.pdf",
+            job_spec={
+                "print": {
+                    "printer_profile_name": "13×19 100# Blazer Digital Satin Cover"
+                },
+                "geometry": {"duplo_code": "096", "print_barcode": True},
+            },
+        )
+        title = compute_fiery_name(job)
+        assert title == "4x6 - Spring Postcard"
+        assert title.isascii()
+
+        long_name = ("Very Long Event Brochure Name " * 5).strip() + ".pdf"
+        long_job = PrintJob(name=long_name)
+        short = compute_fiery_name(long_job)
+        assert len(short) <= FIERY_TITLE_MAX_LENGTH
+        assert short.isascii()
+        assert not short.endswith((" ", "_", "-", "."))
+
+    def test_readback_matches_simplified_title_fallback(self, settings, monkeypatch):
+        settings.FIERY_IP = "127.0.0.1"
+        settings.FIERY_API_PASS = "test-pass"
+
+        cover = PaperStock.objects.get(key="13x19-100-blazer-cover")
+        cover.price_per_m = Decimal("169.12")
+        cover.save(update_fields=["price_per_m"])
+
+        job = PrintJob.objects.create(
+            name="Easter_Invite_4x6.pdf",
+            status=PrintJob.Status.SENT,
+            sent_at=datetime(2026, 12, 22, 10, 0, tzinfo=UTC),
+            printer_job_name="Easter_Invite_4x6",
+            paper_stock=cover,
+            is_double_sided=True,
+        )
+
+        fiery_rows = [
+            {
+                "id": "A00244361.SIMPLE.1",
+                "title": "Easter_Invite_4x6.pdf",
+                "status": "done printing",
+                "state": "completed",
+                "timestamp done printing": "Tue, 22 Dec 2026 10:02:00 GMT",
+                "copies printed": 50,
+                "total color pages printed": 100,
+                "total bw pages printed": 0,
+                "total sheets printed": 50,
+                "EFDuplex": "TopTop",
+            }
+        ]
+        monkeypatch.setattr(
+            "apps.routing.fiery_readback._fetch_fiery_jobs_raw",
+            lambda timeout=3.0: fiery_rows,
+        )
+
+        ok = attach_fiery_readback([job], use_cache=False)
+        assert ok is True
+        assert job.fiery_readback.is_printed is True
+        assert job.fiery_readback.sheets == 50
+        assert job.fiery_readback.source == "fiery"

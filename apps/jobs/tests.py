@@ -979,7 +979,7 @@ class TestIntakeService:
         return buf.getvalue()
 
     def test_compute_fiery_name_no_preset(self):
-        """Without a routing preset the fiery name is just the stem."""
+        """Without a routing preset the fiery name is the clean stem."""
         from apps.jobs.models import PrintJob
         from apps.jobs.services import compute_fiery_name
 
@@ -987,19 +987,24 @@ class TestIntakeService:
         result = compute_fiery_name(job)
         assert result == "my_file"
 
-    def test_compute_fiery_name_with_preset(self):
-        """With a snapshot preset name the fiery name starts with it."""
+    def test_compute_fiery_name_omits_preset_and_barcode_noise(self):
+        """Fiery title stays clean without prepending long paper/preset names."""
         from apps.jobs.models import PrintJob
 
         job = PrintJob.objects.create(
-            name="flyer.pdf",
-            job_spec={"print": {"printer_profile_name": "CoatedStock"}},
+            name="flyer_imposed.pdf",
+            job_spec={
+                "print": {"printer_profile_name": "13×19 100# Blazer Digital Satin Cover"},
+                "geometry": {"duplo_code": "111", "print_barcode": True},
+            },
         )
         from apps.jobs.services import compute_fiery_name
 
         result = compute_fiery_name(job)
-        assert result.startswith("CoatedStock_")
-        assert "flyer" in result
+        assert result == "flyer"
+        assert "Blazer" not in result
+        assert "111" not in result
+        assert "_imposed" not in result
 
     def test_run_preflight_for_job_no_option(self):
         """Without a product option, preflight still runs without crashing."""
