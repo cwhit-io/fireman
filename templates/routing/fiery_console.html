@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Fiery Console{% endblock %}
+{% block content %}
+<div class="max-w-7xl mx-auto px-4 py-8" x-data="{ editingJob: null, editUrl: '', deleteJob: null, deleteUrl: '', toast: null, showToast(msg, type) { this.toast = { msg, type }; setTimeout(() => { this.toast = null; }, 3000); } }">
+
+  {# Toast notification #}
+  <div x-show="toast" x-transition class="toast toast-end z-50">
+    <div class="alert" :class="toast && toast.type === 'error' ? 'alert-error' : 'alert-success'">
+      <span x-text="toast ? toast.msg : ''"></span>
+    </div>
+  </div>
+
+  {# Header #}
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+    <div>
+      <h1 class="text-3xl font-extrabold tracking-tight">Fiery Console</h1>
+      <p class="text-base-content/60 mt-1 text-sm">
+        Experimental Command WorkStation replacement — manage jobs directly on the Fiery.
+      </p>
+    </div>
+    <div class="flex items-center gap-2">
+      {% if fiery_configured and not fiery_available %}
+      <span class="badge badge-warning badge-soft">Fiery offline</span>
+      {% elif fiery_available %}
+      <span class="badge badge-success badge-soft">Fiery connected</span>
+      {% else %}
+      <span class="badge badge-ghost">Fiery not configured</span>
+      {% endif %}
+      <span class="badge badge-outline"> Experimental </span>
+    </div>
+  </div>
+
+  {# Messages #}
+  {% if messages %}
+  <div class="space-y-2 mb-6">
+    {% for message in messages %}
+      <div class="alert {% if message.tags == 'error' %}alert-error{% elif message.tags == 'warning' %}alert-warning{% else %}alert-success{% endif %} shadow-sm">
+        <span>{{ message }}</span>
+      </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {# Printer trays — SVG diagram with paper overlays #}
+  {% if trays_available and trays %}
+  <div class="card bg-base-100 shadow border border-base-300 mb-6">
+    <div class="card-header bg-base-200 border-b border-base-300 px-6 py-3">
+      <span class="text-sm font-semibold text-base-content/60 uppercase tracking-wide">Printer Trays</span>
+    </div>
+    <div class="card-body p-4">
+      <div class="relative w-full max-w-4xl mx-auto" style="aspect-ratio: 1080/690;">
+        <img src="{% static 'accuriopress-c4070.svg' %}" alt="AccurioPress C4070 tray diagram" class="w-full h-full">
+        {# Tray overlays — positioned as % of the 1080×690 viewBox #}
+        {% for num, tray in trays_by_number.items %}
+        {% if num == 1 %}
+        <div class="absolute transform -translate-y-1/2" style="left: 25.4%; top: 74.5%;">
+          <div class="badge {% if tray.is_empty %}badge-error{% else %}badge-success{% endif %} badge-lg whitespace-nowrap font-mono text-sm">
+            T1: {{ tray.short_label }}
+          </div>
+        </div>
+        {% elif num == 2 %}
+        <div class="absolute transform -translate-y-1/2" style="left: 25.4%; top: 81.2%;">
+          <div class="badge {% if tray.is_empty %}badge-error{% else %}badge-success{% endif %} badge-lg whitespace-nowrap font-mono text-sm">
+            T2: {{ tray.short_label }}
+          </div>
+        </div>
+        {% elif num == 3 %}
+        <div class="absolute transform -translate-y-1/2" style="left: 67.3%; top: 42.0%;">
+          <div class="badge {% if tray.is_empty %}badge-error{% else %}badge-success{% endif %} badge-lg whitespace-nowrap font-mono text-sm">
+            T3: {{ tray.short_label }}
+          </div>
+        </div>
+        {% elif num == 4 %}
+        <div class="absolute transform -translate-y-1/2" style="left: 67.3%; top: 60.7%;">
+          <div class="badge {% if tray.is_empty %}badge-error{% else %}badge-success{% endif %} badge-lg whitespace-nowrap font-mono text-sm">
+            T4: {{ tray.short_label }}
+          </div>
+        </div>
+        {% elif num == 5 %}
+        <div class="absolute transform -translate-y-1/2" style="left: 67.3%; top: 79.1%;">
+          <div class="badge {% if tray.is_empty %}badge-error{% else %}badge-success{% endif %} badge-lg whitespace-nowrap font-mono text-sm">
+            T5: {{ tray.short_label }}
+          </div>
+        </div>
+        {% endif %}
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  {# Delete confirmation modal #}
+  <div class="modal" :class="deleteJob ? 'modal-open' : ''" role="dialog" aria-modal="true">
+    <div class="modal-box max-w-sm">
+      <h3 class="font-bold text-lg">Delete job from Fiery?</h3>
+      <p class="py-4 text-base-content/70">This will permanently remove the job from the Fiery. This cannot be undone.</p>
+      <div class="modal-action">
+        <form method="post" :action="deleteUrl" x-ref="deleteForm">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-error">Delete</button>
+        </form>
+        <button type="button" @click="deleteJob = null" class="btn btn-ghost">Cancel</button>
+      </div>
+    </div>
+    <div class="modal-backdrop bg-black/40" @click="deleteJob = null"></div>
+  </div>
+
+  {# Edit attributes modal #}
+  <div class="modal" :class="editingJob ? 'modal-open' : ''" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <h3 class="font-bold text-lg mb-4">Edit Job Attributes</h3>
+      <form method="post" :action="editUrl">
+        {% csrf_token %}
+        <div class="form-control w-full mb-3">
+          <label class="label"><span class="label-text">Copies</span></label>
+          <input type="number" name="copies" min="1" class="input input-bordered w-full" placeholder="Leave blank to keep current">
+        </div>
+        <div class="form-control w-full mb-3">
+          <label class="label"><span class="label-text">Paper Catalog ID (pcmid)</span></label>
+          <input type="text" name="pcmid" class="input input-bordered w-full" placeholder="Leave blank to keep current">
+        </div>
+        <div class="form-control w-full mb-3">
+          <label class="label"><span class="label-text">Duplex</span></label>
+          <select name="duplex" class="select select-bordered w-full">
+            <option value="">Keep current</option>
+            <option value="simplex">Simplex (1-sided)</option>
+            <option value="duplex_long">Duplex (long edge)</option>
+            <option value="duplex_short">Duplex (short edge)</option>
+          </select>
+        </div>
+        <div class="modal-action">
+          <button type="submit" class="btn btn-primary">Save Changes</button>
+          <button type="button" @click="editingJob = null" class="btn btn-ghost">Cancel</button>
+        </div>
+      </form>
+    </div>
+    <div class="modal-backdrop bg-black/40" @click="editingJob = null"></div>
+  </div>
+
+  {# Status strip — HTMX polls every 5s #}
+  {% include "routing/_status_strip.html" %}
+
+  {# Jobs card #}
+  <div class="card bg-base-100 shadow border border-base-300">
+    <div class="card-header bg-base-200 border-b border-base-300 px-6 py-3 flex flex-wrap items-center justify-between gap-2">
+      <span class="text-sm font-semibold text-base-content/60 uppercase tracking-wide">
+        Fiery Jobs ({{ page_obj.paginator.count }})
+      </span>
+      <div class="flex items-center gap-2">
+        <form method="get" action="{% url 'routing:fiery_console' %}" class="join" role="search">
+          <input type="search" name="q" value="{{ search_query }}"
+                 placeholder="Search title, user, ID…"
+                 class="input input-bordered input-sm join-item w-44 sm:w-64"
+                 aria-label="Search Fiery jobs">
+          <button type="submit" class="btn btn-sm btn-neutral join-item">Search</button>
+          {% if search_query %}
+          <a href="{% url 'routing:fiery_console' %}" class="btn btn-sm btn-ghost join-item">Clear</a>
+          {% endif %}
+        </form>
+      </div>
+    </div>
+
+    {# Jobs table — HTMX polls every 15s #}
+    {% include "routing/_jobs_table.html" %}
+  </div>
+</div>
+{% endblock %}

@@ -1068,6 +1068,9 @@ class FieryClient:
         ``attributes`` are sent as JSON ``{"attributes": ...}`` (verified live).
         ``pcmid`` and ``preset_id`` are sent as the query parameters documented
         by the Fiery API; callers may also pass them inside *attributes*.
+
+        Queue/action changes (e.g. ``queue=print``, ``job action=proof``) are
+        permitted — use :meth:`set_job_queue` for a typed convenience wrapper.
         """
         clean_id = validate_job_id(job_id)
         if not isinstance(attributes, dict) or not attributes:
@@ -1083,10 +1086,6 @@ class FieryClient:
                 raise FieryValidationError("attribute keys must be non-empty strings.")
             if v is None:
                 raise FieryValidationError(f"attribute {key!r} value must not be None.")
-            if _is_hold_override(key, v):
-                raise FieryValidationError(
-                    f"update_job_attributes is Hold-only; disallowed attribute {key}={v!r}."
-                )
             norm = _normalize_attr_key(key)
             if norm == "pcmid":
                 pcmid_value = pcmid_value or str(v).strip()
@@ -1110,6 +1109,47 @@ class FieryClient:
             "PUT",
             f"/live/api/v5/jobs/{clean_id}",
             **kwargs,
+        )
+        return payload if isinstance(payload, dict) else {"data": payload}
+
+    def set_job_queue(self, job_id: str, queue: str, action: str | None = None) -> dict[str, Any]:
+        """Trigger a job action via ``PUT /live/api/v5/jobs/{id}/{action}``.
+
+        Uses the Fiery's dedicated action endpoints rather than attribute
+        updates. Available actions include: print, hold, rip, restart,
+        print_and_hold, print_and_delete, cancel, duplicate, rerip.
+
+        Maps common queue names to action endpoints:
+        - ``print`` → /print (release and print)
+        - ``hold`` → /hold (return to hold)
+        - ``rip`` → /rip (process without printing)
+        - ``proof`` → /print_and_hold (print then return to hold)
+        - ``restart`` → /restart (reprint a printed job)
+        """
+        clean_id = validate_job_id(job_id)
+        q = str(queue).strip().lower()
+        if not q:
+            raise FieryValidationError("queue must be a non-empty string.")
+
+        # Map queue names to Fiery action endpoints
+        action_map = {
+            "print": "print",
+            "hold": "hold",
+            "rip": "rip",
+            "process": "rip",
+            "process_hold": "rip",
+            "proof": "print_and_hold",
+            "restart": "restart",
+            "reprint": "restart",
+            "direct": "print",
+            "cancel": "cancel",
+            "duplicate": "duplicate",
+        }
+        endpoint_action = action_map.get(q, q)
+
+        payload = self._request(
+            "PUT",
+            f"/live/api/v5/jobs/{clean_id}/{endpoint_action}",
         )
         return payload if isinstance(payload, dict) else {"data": payload}
 
