@@ -259,6 +259,11 @@ class TestFeaturedProducts:
         client.force_login(user)
         body = client.get(reverse("jobs:upload")).content.decode()
         assert 'value="featured"' in body
+        assert 'name="category_id" value=""' not in body
+        assert ">All<" not in body
+        assert "categoryId: 'featured'" in body
+        # Featured is the first category tab (before Postcard).
+        assert body.index(">Featured<") < body.index(">Postcard<")
         assert "★ Featured" in body
         assert "size-row-featured" in body
         # Featured product appears BEFORE the smaller non-featured product.
@@ -267,6 +272,28 @@ class TestFeaturedProducts:
         # Public templates page also shows the featured badge.
         tpl_body = client.get(reverse("impose:print_templates")).content.decode()
         assert "★ Featured" in tpl_body
+
+    def test_zero_featured_products_renders_featured_default_cleanly(
+        self, client, user
+    ):
+        cat = ProductCategory.objects.create(name="Flyer")
+        product, cp, stock = _make_product_with_option(
+            "Standard Flyer", final_w=612, final_h=792, category=cat
+        )
+        product.default_cutter_profile = cp
+        product.default_paper_stock = stock
+        product.is_featured = False
+        product.save()
+
+        client.force_login(user)
+        response = client.get(reverse("jobs:upload"))
+        assert response.status_code == 200
+        body = response.content.decode()
+        assert 'name="category_id" value="featured"' in body
+        assert 'name="category_id" value=""' not in body
+        assert "categoryId: 'featured'" in body
+        assert "No featured products yet." in body
+        assert ">Flyer<" in body
 
     def test_admin_can_toggle_and_bulk_feature_products(
         self, client, django_user_model

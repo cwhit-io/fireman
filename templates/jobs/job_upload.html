@@ -313,22 +313,14 @@
         <div class="mt-5">
           <p class="text-sm font-medium text-base-content mb-2">Category</p>
           <div class="category-grid" style="--cat-cols: {{ category_columns }};">
-            <label class="category-card choice-card relative flex min-w-0 flex-col items-center gap-1 rounded-lg border border-base-300 bg-base-100 px-1 py-2 text-center cursor-pointer hover:border-primary transition-colors">
-              <input type="radio" name="category_id" value="" class="sr-only"
-                     x-model="categoryId" {% if not selected_category %}checked{% endif %}>
-              {% include "jobs/_category_icon.html" with icon="all" %}
-              <span class="text-xs font-medium leading-tight">All</span>
-            </label>
-            {% if has_featured_products %}
             <label class="category-card choice-card relative flex min-w-0 flex-col items-center gap-1 rounded-lg border border-primary/40 bg-primary/10 px-1 py-2 text-center cursor-pointer hover:border-primary transition-colors">
               <input type="radio" name="category_id" value="featured" class="sr-only"
-                     x-model="categoryId" {% if selected_category == 'featured' %}checked{% endif %}>
+                     x-model="categoryId" {% if selected_category == 'featured' or not selected_category %}checked{% endif %}>
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <path fill-rule="evenodd" d="M10.788 3.21c.448-1.077 1.976-1.077 2.424 0l2.082 5.006 5.404.434c1.164.093 1.636 1.545.749 2.305l-4.117 3.527 1.257 5.273c.271 1.136-.964 2.033-1.96 1.425L12 18.354 7.373 21.18c-.996.608-2.231-.29-1.96-1.425l1.257-5.273-4.117-3.527c-.887-.76-.415-2.212.749-2.305l5.404-.434 2.082-5.005Z" clip-rule="evenodd"/>
               </svg>
               <span class="text-xs font-medium leading-tight">Featured</span>
             </label>
-            {% endif %}
             {% for cat in product_categories %}
             <label class="category-card choice-card relative flex min-w-0 flex-col items-center gap-1 rounded-lg border border-base-300 bg-base-100 px-1 py-2 text-center cursor-pointer hover:border-primary transition-colors">
               <input type="radio" name="category_id" value="{{ cat.pk }}" class="sr-only"
@@ -354,11 +346,11 @@
             <label class="size-row{% if item.product.is_featured %} size-row-featured{% endif %}"
                    data-category="{{ item.product.category_id|default:'' }}"
                    data-featured="{% if item.product.is_featured %}1{% else %}0{% endif %}"
-                   x-show="categoryId === '' || (categoryId === 'featured' && {{ item.product.is_featured|yesno:'true,false' }}) || categoryId === '{{ item.product.category_id|default:'' }}'">
+                   x-show="(categoryId === 'featured' && {{ item.product.is_featured|yesno:'true,false' }}) || (categoryId !== 'featured' && categoryId === '{{ item.product.category_id|default:'' }}')">
               <input type="radio" name="product_id" value="{{ item.product.pk }}" required
                      class="sr-only"
                      x-model="productId"
-                     :disabled="!(categoryId === '' || (categoryId === 'featured' && {{ item.product.is_featured|yesno:'true,false' }}) || categoryId === '{{ item.product.category_id|default:'' }}')"
+                     :disabled="!((categoryId === 'featured' && {{ item.product.is_featured|yesno:'true,false' }}) || (categoryId !== 'featured' && categoryId === '{{ item.product.category_id|default:'' }}'))"
                      {% if selected_product == item.product.pk|stringformat:'s' %}checked{% endif %}>
               <span class="tpl-shape" aria-hidden="true" title="Shape at actual proportions, with fold/crease lines when the product folds">
                 {% if item.product.shape_svg %}
@@ -395,6 +387,11 @@
             {% empty %}
             <p class="px-1 py-4 text-sm text-base-content/60">No products available.</p>
             {% endfor %}
+            {% if product_items and not has_featured_products %}
+            <p class="px-1 py-4 text-sm text-base-content/60" x-show="categoryId === 'featured'" x-cloak>
+              No featured products yet. Choose a category above to browse products.
+            </p>
+            {% endif %}
           </div>
           <p class="mt-2 text-xs text-error" x-show="sizeError" x-cloak x-text="sizeError"></p>
         </div>
@@ -528,7 +525,7 @@ function uploadForm() {
     previewPage: 1,
     isImage: false,
     pageSizeLabel: '',
-    categoryId: '{{ selected_category|default:""|escapejs }}',
+    categoryId: '{{ selected_category|default:"featured"|escapejs }}',
     productId: '{{ selected_product|default:""|escapejs }}',
     hasMultipleLayouts: false,
     sizeError: '',

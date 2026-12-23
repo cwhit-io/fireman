@@ -363,13 +363,14 @@ class JobUploadView(LoginRequiredMixin, View):
                 product_shape_svg(product, longest=22) if product is not None else ""
             )
         has_featured = any(item["product"].is_featured for item in items)
-        category_total = len(categories) + 1 + (1 if has_featured else 0)
+        category_total = len(categories) + 1
+        selected = str(category_id) if category_id else "featured"
         return {
             "product_items": items,
             "product_categories": categories,
             "has_featured_products": has_featured,
             "category_columns": max(1, (category_total + 1) // 2),
-            "selected_category": str(category_id) if category_id else "",
+            "selected_category": selected,
             "selected_product": str(selected_product or ""),
             "selected_option": str(selected_option or ""),
         }

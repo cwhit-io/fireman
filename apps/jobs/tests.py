@@ -155,7 +155,9 @@ class TestJobUploadView:
         body = response.content.decode()
         assert response.status_code == 200
         assert "<select" not in body
-        assert 'name="category_id" value="" class="sr-only"' in body
+        assert 'name="category_id" value="featured" class="sr-only"' in body
+        assert 'name="category_id" value=""' not in body
+        assert "categoryId: 'featured'" in body
         assert "--cat-cols:" in body
         assert 'name="product_id"' in body
         assert "Postcard" in body
