@@ -67,17 +67,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # System runtime dependencies:
-# - cups-client: lp, lpstat (IPP/CUPS job submission & queue checks)
-# - cups-bsd: lpr (LPD/CUPS job submission used by web views)
-# - cups-ipp-utils: ipptool diagnostics
 # - poppler-utils: pdftoppm (PDF thumbnail rasterization)
 # - qpdf: PDF structural checks, repair, and linearization via ember-engine
 # - libcairo2 + fontconfig + fonts-dejavu-core: cairosvg fallback + system fonts
 # - ca-certificates + curl: TLS roots and container healthcheck
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    cups-client \
-    cups-bsd \
-    cups-ipp-utils \
     poppler-utils \
     qpdf \
     libcairo2 \
