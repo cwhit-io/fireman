@@ -125,9 +125,11 @@
                    data-search="{{ product.name|lower }} {{ category_name|default:'Other'|lower }} {{ product.label }}"
                    x-show="show($el.dataset.cat, $el.dataset.search)">
 
-                <div class="tpl-shape" aria-hidden="true" title="Shape at actual proportions">
+                <div class="tpl-shape" aria-hidden="true" title="Shape at actual proportions, with fold/crease lines when the product folds">
                   {% if product.thumbnail %}
                     <img src="{{ product.thumbnail.url }}" alt="">
+                  {% elif product.shape_svg %}
+                    {{ product.shape_svg }}
                   {% else %}
                     <i style="width: {{ product.preview_box.0 }}px; height: {{ product.preview_box.1 }}px;"></i>
                   {% endif %}

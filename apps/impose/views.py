@@ -20,6 +20,7 @@ from .barcode import (
     resolve_barcode_placement,
 )
 from .models import Product
+from .product_shape import product_shape_svg
 
 # Icon shown for a product category, matched by keyword against the category
 # name (case-insensitive, first match wins). Anything unmatched gets "default".
@@ -46,14 +47,20 @@ def print_templates(request):
     """Public page listing published products grouped by category."""
     products_qs = (
         Product.objects.filter(is_published=True, is_active=True)
-        .select_related("category")
+        .select_related("category", "default_cutter_profile")
         .in_size_order("category__name")
     )
 
     # Build a list of (category_name, [products]) groups.
     # Products with no category are collected under None → displayed last as "Other".
+    products = list(products_qs)
+    max_area = max(
+        (float(p.final_width) * float(p.final_height) for p in products),
+        default=0,
+    )
     groups: dict[str | None, list] = {}
-    for product in products_qs:
+    for product in products:
+        product.shape_svg = product_shape_svg(product, max_area=max_area or None)
         key = product.category.name if product.category_id else None
         groups.setdefault(key, []).append(product)
 

@@ -111,18 +111,21 @@ def test_thumbnail_image_rendered_when_present(client):
     body = client.get(reverse("impose:print_templates")).content.decode()
 
     assert f'<img src="{product.thumbnail.url}"' in body
-    # No proportional-shape fallback for a product that has a thumbnail.
-    assert "width: 24px; height: 36px;" not in body
+    # No proportional-shape SVG for a product that has a thumbnail.
+    assert 'viewBox="0 0 288 432"' not in body
 
 
 @pytest.mark.django_db
-def test_shape_fallback_when_no_thumbnail(client):
+def test_shape_svg_when_no_thumbnail(client):
     make_product("Plain Product", 4, 6)  # 4x6 portrait → 24x36 preview box
 
     body = client.get(reverse("impose:print_templates")).content.decode()
 
     assert "Plain Product" in body
-    assert "width: 24px; height: 36px;" in body
+    # 4x6 in = 288x432 pt, rendered as an aspect-ratio SVG shape icon.
+    # A lone product shares the top of the compressed scale (40 px longest).
+    assert 'viewBox="0 0 288 432"' in body
+    assert 'width="27" height="40"' in body
 
 
 @pytest.mark.django_db
