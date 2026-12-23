@@ -119,8 +119,8 @@ RUN DJANGO_SETTINGS_MODULE=config.settings.prod \
 
 USER app
 
-# Verify required printing, PDF, Typst, and Rust engine tools are on PATH and healthy
-RUN command -v lp lpr lpstat pdftoppm qpdf typst ember-engine \
+# Verify required PDF, Typst, and Rust engine tools are on PATH and healthy
+RUN command -v pdftoppm qpdf typst ember-engine \
     && ember-engine health | python -c 'import json, sys; d = json.load(sys.stdin); print(json.dumps(d)); assert d["ok"] and d["tools"]["qpdf"]["available"] and d["tools"]["typst"]["available"], d'
 
 EXPOSE 8085
