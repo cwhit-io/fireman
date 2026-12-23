@@ -70,8 +70,10 @@ def product_shape_svg(product, *, longest=36, max_area=None, max_px=40):
     The shape keeps the product's real aspect ratio. Fold/crease lines come
     from the product's default cutter profile when it derives any; products
     without a profile or without creases get a plain aspect-ratio box.
-    When *max_area* is given, icons share a compressed scale against that
-    area so relative sizes are comparable across the catalog.
+    Folded/creased shapes are rotated 90° counterclockwise so their crease
+    lines render vertical. When *max_area* is given, icons share a compressed
+    scale against that area so relative sizes are comparable across the
+    catalog.
     """
     try:
         pw = float(product.final_width)
@@ -93,6 +95,16 @@ def product_shape_svg(product, *, longest=36, max_area=None, max_px=40):
             layout = None
         if layout is not None:
             lines = _cell_crease_lines(layout, pw, ph)
+
+    if lines:
+        # Rotate folded/creased shapes 90° counterclockwise so the crease
+        # lines render vertical; positions keep their exact proportions.
+        orig_pw = pw
+        pw, ph = ph, pw
+        lines = [
+            ("v", pos) if kind == "h" else ("h", orig_pw - pos)
+            for kind, pos in lines
+        ]
 
     box_w, box_h = _icon_box(pw, ph, longest=longest, max_area=max_area, max_px=max_px)
     stroke = max(pw, ph) * 0.035

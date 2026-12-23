@@ -45,6 +45,7 @@ class ProductQuerySet(models.QuerySet):
             *prefix,
             Least("final_width", "final_height"),
             Greatest("final_width", "final_height"),
+            "pk",
         )
 
 

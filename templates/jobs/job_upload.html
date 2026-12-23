@@ -269,7 +269,11 @@
             <label class="category-card choice-card relative flex min-w-0 flex-col items-center gap-1 rounded-lg border border-base-300 bg-base-100 px-1 py-2 text-center cursor-pointer hover:border-primary transition-colors">
               <input type="radio" name="category_id" value="{{ cat.pk }}" class="sr-only"
                      x-model="categoryId" {% if selected_category == cat.pk|stringformat:'s' %}checked{% endif %}>
-              {% include "jobs/_category_icon.html" with icon=cat.name|lower %}
+              {% if cat.shape_svg %}
+                {{ cat.shape_svg }}
+              {% else %}
+                {% include "jobs/_category_icon.html" with icon=cat.name|lower %}
+              {% endif %}
               <span class="text-xs font-medium leading-tight">{{ cat.name }}</span>
             </label>
             {% endfor %}
@@ -288,8 +292,12 @@
                      x-model="productId"
                      :disabled="categoryId !== '' && categoryId !== '{{ item.product.category_id|default:'' }}'"
                      {% if selected_product == item.product.pk|stringformat:'s' %}checked{% endif %}>
-              <span class="tpl-shape" aria-hidden="true" title="Shape at actual proportions">
-                <i style="width: {{ item.product.preview_box.0 }}px; height: {{ item.product.preview_box.1 }}px;"></i>
+              <span class="tpl-shape" aria-hidden="true" title="Shape at actual proportions, with fold/crease lines when the product folds">
+                {% if item.product.shape_svg %}
+                  {{ item.product.shape_svg }}
+                {% else %}
+                  <i style="width: {{ item.product.preview_box.0 }}px; height: {{ item.product.preview_box.1 }}px;"></i>
+                {% endif %}
               </span>
               <span class="min-w-0">
                 <span class="size-name block font-semibold leading-snug break-words">{{ item.product.name }}</span>

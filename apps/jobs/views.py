@@ -209,6 +209,7 @@ class JobUploadView(LoginRequiredMixin, View):
         from types import SimpleNamespace
 
         from apps.impose.options import default_option, derive_option_groups
+        from apps.impose.product_shape import product_shape_svg
 
         def _option_view(opt):
             return SimpleNamespace(
@@ -220,10 +221,14 @@ class JobUploadView(LoginRequiredMixin, View):
                 sheet_label=opt.sheet_label,
             )
 
-        products = Product.objects.filter(is_active=True).select_related("category")
+        products = (
+            Product.objects.filter(is_active=True)
+            .select_related("category", "default_cutter_profile")
+            .in_size_order()
+        )
         items = []
         category_ids: set[int] = set()
-        for product in products.order_by("name"):
+        for product in products:
             groups = [
                 SimpleNamespace(
                     cutter_profile=group.cutter_profile,
@@ -252,12 +257,31 @@ class JobUploadView(LoginRequiredMixin, View):
             )
             if product.category_id:
                 category_ids.add(product.category_id)
+        max_area = max(
+            (
+                float(item["product"].final_width)
+                * float(item["product"].final_height)
+                for item in items
+            ),
+            default=0,
+        )
+        representatives = {}
+        for item in items:
+            product = item["product"]
+            product.shape_svg = product_shape_svg(product, max_area=max_area or None)
+            if product.category_id and product.category_id not in representatives:
+                representatives[product.category_id] = product
         categories = list(
             ProductCategory.objects.filter(pk__in=category_ids).order_by("name")
         )
         categories.sort(
             key=lambda category: (category.name.lower() == "other", category.name)
         )
+        for category in categories:
+            product = representatives.get(category.pk)
+            category.shape_svg = (
+                product_shape_svg(product, longest=22) if product is not None else ""
+            )
         category_total = len(categories) + 1
         return {
             "product_items": items,

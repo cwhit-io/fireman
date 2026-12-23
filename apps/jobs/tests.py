@@ -165,8 +165,8 @@ class TestJobUploadView:
         assert "Half Page" in body
         assert "Sign" in body
         assert 'class="tpl-shape"' in body
-        # 5.5 × 8.5 in (396 × 612 pt) keeps its proportions inside a 36px box.
-        assert "width: 23px; height: 36px;" in body
+        # 5.5 × 8.5 in (396 × 612 pt) renders as an aspect-ratio SVG shape icon.
+        assert 'viewBox="0 0 396 612"' in body
         assert f'data-category="{postcards.pk}"' in body
         assert f'value="{half.pk}"' in body
         # The explicit default pair is marked as the default option.
