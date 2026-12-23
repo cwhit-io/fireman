@@ -19,6 +19,12 @@ def _make_template(
     columns=1,
     rows=1,
     bleed=0,
+    margin_top=0,
+    margin_right=0,
+    margin_bottom=0,
+    margin_left=0,
+    gutter_horizontal=0,
+    gutter_vertical=0,
     barcode_x=None,
     barcode_y=None,
     barcode_width=90.0,
@@ -47,6 +53,12 @@ def _make_template(
         cut_width=Decimal(str(cut_w)) if cut_w is not None else None,
         cut_height=Decimal(str(cut_h)) if cut_h is not None else None,
         bleed=Decimal(str(bleed)),
+        margin_top=Decimal(str(margin_top)),
+        margin_right=Decimal(str(margin_right)),
+        margin_bottom=Decimal(str(margin_bottom)),
+        margin_left=Decimal(str(margin_left)),
+        gutter_horizontal=Decimal(str(gutter_horizontal)),
+        gutter_vertical=Decimal(str(gutter_vertical)),
         columns=columns,
         rows=rows,
         barcode_x=Decimal(str(barcode_x)) if barcode_x is not None else None,
@@ -908,8 +920,14 @@ class TestBarcodeOverlay:
             name="Barcode test",
             sheet_w=936,
             sheet_h=1368,
+            cut_w=288,
+            cut_h=432,
             columns=2,
-            rows=4,
+            rows=2,
+            margin_top=36,
+            margin_right=36,
+            margin_bottom=36,
+            margin_left=36,
             barcode_x=18.0,
             barcode_y=18.0,
             barcode_width=90.0,
@@ -966,6 +984,134 @@ class TestBarcodeOverlay:
         assert b"Code 39" not in content
         assert b" re f" not in content
         assert "/Bc0" not in ((page.get("/Resources") or {}).get("/XObject") or {})
+
+    def test_auto_placement_inside_duplo_zone_keeps_quiet_zones_blank(self):
+        from pypdf import PdfReader
+
+        from apps.impose.barcode import (
+            BAR_HEIGHT_PT,
+            BARCODE_BLOCK_WIDTH_PT,
+            QUIET_ZONE_PT,
+            barcode_block_metrics,
+            default_barcode_block_position,
+        )
+        from apps.impose.services import impose_from_template
+
+        pdf = _make_pdf_with_mediabox(288.0, 432.0)
+        tmpl = _make_template(
+            name="Auto Duplo barcode test",
+            sheet_w=936,
+            sheet_h=1368,
+            cut_w=288,
+            cut_h=432,
+            columns=2,
+            rows=2,
+            margin_top=36,
+            margin_right=36,
+            margin_bottom=36,
+            margin_left=36,
+            print_barcode=True,
+            duplo_code="006",
+        )
+        out = io.BytesIO()
+        impose_from_template(tmpl, io.BytesIO(pdf), out)
+        content = (
+            PdfReader(io.BytesIO(out.getvalue())).pages[0].get_contents().get_data()
+        )
+        assert b"% Code 39 *0066*" in content
+        rects = [
+            tuple(float(v) for v in m)
+            for m in re.findall(
+                rb"([0-9.]+) ([0-9.]+) ([0-9.]+) ([0-9.]+) re f", content
+            )
+        ]
+        assert len(rects) == 30
+        block_x, block_y = default_barcode_block_position(936.0, 1368.0)
+        assert rects[0][0] == pytest.approx(block_x + QUIET_ZONE_PT, abs=1e-3)
+        assert rects[0][1] == pytest.approx(block_y, abs=1e-3)
+        assert rects[0][3] == pytest.approx(BAR_HEIGHT_PT, abs=1e-3)
+        last_right = rects[-1][0] + rects[-1][2]
+        assert last_right == pytest.approx(
+            block_x + BARCODE_BLOCK_WIDTH_PT - QUIET_ZONE_PT, abs=1e-3
+        )
+        metrics = barcode_block_metrics(block_x, block_y, 936.0, 1368.0)
+        assert metrics["in_duplo_zone"] is True
+        assert metrics["lead_edge_top_mm"] == pytest.approx(5.0, abs=0.01)
+        assert metrics["right_edge_right_mm"] == pytest.approx(25.0, abs=0.01)
+
+    def test_compliant_stored_override_is_used(self):
+        from pypdf import PdfReader
+
+        from apps.impose.barcode import (
+            QUIET_ZONE_PT,
+            barcode_block_position_for_edges,
+        )
+        from apps.impose.services import impose_from_template
+
+        block_x, block_y = barcode_block_position_for_edges(
+            936.0, 1368.0, right_edge_mm=27.0, lead_edge_mm=4.0
+        )
+        tmpl = _make_template(
+            name="Stored override barcode test",
+            sheet_w=936,
+            sheet_h=1368,
+            cut_w=288,
+            cut_h=432,
+            columns=2,
+            rows=2,
+            margin_top=36,
+            margin_right=36,
+            margin_bottom=36,
+            margin_left=36,
+            barcode_x=block_x,
+            barcode_y=block_y,
+            print_barcode=True,
+            duplo_code="006",
+        )
+        out = io.BytesIO()
+        impose_from_template(
+            tmpl, io.BytesIO(_make_pdf_with_mediabox(288.0, 432.0)), out
+        )
+        content = (
+            PdfReader(io.BytesIO(out.getvalue())).pages[0].get_contents().get_data()
+        )
+        assert b"% Code 39 *0066*" in content
+        expected_x = block_x + QUIET_ZONE_PT
+        assert f"{expected_x:.4f} {block_y:.4f}".encode() in content
+
+    def test_refuses_barcode_when_lead_waste_is_insufficient(self, caplog):
+        from pypdf import PdfReader
+
+        from apps.impose.services import impose_from_template
+
+        # 006-like layout: grid fills the sheet except 6.35 mm lead waste.
+        tmpl = _make_template(
+            name="Insufficient lead waste test",
+            sheet_w=864,
+            sheet_h=1296,
+            cut_w=792,
+            cut_h=612,
+            columns=1,
+            rows=2,
+            gutter_vertical=18,
+            margin_top=18,
+            margin_right=35.784,
+            margin_bottom=36,
+            margin_left=36.216,
+            print_barcode=True,
+            duplo_code="006",
+        )
+        out = io.BytesIO()
+        with caplog.at_level("WARNING"):
+            impose_from_template(
+                tmpl, io.BytesIO(_make_pdf_with_mediabox(288.0, 432.0)), out
+            )
+        content = (
+            PdfReader(io.BytesIO(out.getvalue())).pages[0].get_contents().get_data()
+        )
+        assert b"Code 39" not in content
+        assert b" re f" not in content
+        assert "insufficient clear lead waste" in caplog.text
 
 
 class TestCutMarks:
@@ -1031,6 +1177,29 @@ class TestCutMarks:
             f"but got {layout['cell_h']:.2f}"
         )
 
+    def test_cut_marks_are_clipped_out_of_barcode_block(self):
+        from apps.impose.services import _clip_segment_outside_rect
+
+        # Horizontal arm crossing a barcode block is split around the block.
+        assert _clip_segment_outside_rect(
+            0.0, 5.0, 100.0, 5.0, (20.0, 0.0, 30.0, 10.0)
+        ) == [
+            "0.000 5.000 m 20.000 5.000 l S",
+            "50.000 5.000 m 100.000 5.000 l S",
+        ]
+        # Vertical arm crossing a barcode block is split around the block.
+        assert _clip_segment_outside_rect(
+            5.0, 0.0, 5.0, 100.0, (0.0, 20.0, 10.0, 30.0)
+        ) == [
+            "5.000 0.000 m 5.000 20.000 l S",
+            "5.000 50.000 m 5.000 100.000 l S",
+        ]
+        # Segment completely inside the block is omitted.
+        assert (
+            _clip_segment_outside_rect(25.0, 5.0, 40.0, 5.0, (20.0, 0.0, 30.0, 10.0))
+            == []
+        )
+
 
 class TestFormXObjectOptimization:
     """Verify Form XObject sharing, /BBox clipping, and vector barcode stamps."""
@@ -1093,10 +1262,16 @@ class TestFormXObjectOptimization:
             name="Vector barcode test",
             sheet_w=936,
             sheet_h=1368,
+            cut_w=288,
+            cut_h=432,
             columns=2,
             rows=2,
-            barcode_x=18,
-            barcode_y=18,
+            margin_top=36,
+            margin_right=36,
+            margin_bottom=36,
+            margin_left=36,
+            barcode_x=None,
+            barcode_y=None,
             barcode_width=90,
             barcode_height=25.2,
             print_barcode=True,

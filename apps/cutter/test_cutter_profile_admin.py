@@ -334,6 +334,57 @@ def test_cutter_change_form_preview_uses_saved_cut_file_lines(
     assert f'<rect x="{left_x:.2f}" y="{row1_y:.2f}"' in html
 
 
+def test_cutter_change_form_preview_draws_duplo_zone_and_barcode(
+    client, django_user_model
+):
+    _login(client, django_user_model)
+    profile = _profile(name="Barcode Preview Profile")
+    response = client.get(
+        reverse("admin:cutter_cutterprofile_change", args=[profile.pk])
+    )
+    assert response.status_code == 200
+    html = response.content.decode()
+    assert 'class="duplo-barcode-zone"' in html
+    assert 'class="barcode-bar"' in html
+    assert 'data-barcode="*0033*"' in html
+    assert 'data-placement="auto"' in html
+    assert "Duplo barcode zone: 3–20 mm lead / 25–60 mm right" in html
+
+
+def test_cutter_change_form_preview_warns_refused_barcode_insufficient_lead(
+    client, django_user_model
+):
+    _login(client, django_user_model)
+    profile = CutterProfile.objects.create(
+        name="006 Half Page Bleed",
+        duplo_code="006",
+        sheet_width=Decimal("864.000"),
+        sheet_height=Decimal("1296.000"),
+        cut_width=Decimal("792.000"),
+        cut_height=Decimal("612.000"),
+        bleed=Decimal("0.000"),
+        margin_top=Decimal("18.000"),
+        margin_right=Decimal("35.784"),
+        margin_bottom=Decimal("36.000"),
+        margin_left=Decimal("36.216"),
+        gutter_horizontal=Decimal("0.000"),
+        gutter_vertical=Decimal("18.000"),
+        columns=1,
+        rows=2,
+        print_barcode=True,
+    )
+    response = client.get(
+        reverse("admin:cutter_cutterprofile_change", args=[profile.pk])
+    )
+    assert response.status_code == 200
+    html = response.content.decode()
+    assert 'class="duplo-barcode-zone"' in html
+    assert 'data-placement="refused"' in html
+    assert 'class="barcode-bar"' not in html
+    assert "insufficient clear lead waste" in html
+    assert "REFUSED" in html
+
+
 def test_layout_preview_loads_saved_cut_file_arrays_from_profile(
     client, django_user_model
 ):

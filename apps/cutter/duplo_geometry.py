@@ -22,7 +22,10 @@ from dataclasses import dataclass
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from typing import Any
 
-from apps.impose.barcode import BARCODE_BLOCK_HEIGHT_PT, BARCODE_BLOCK_WIDTH_PT
+from apps.impose.barcode import (
+    barcode_block_metrics,
+    resolve_geometry_barcode_placement,
+)
 
 POINTS_PER_INCH = 72.0
 MM_PER_INCH = 25.4
@@ -1412,7 +1415,8 @@ def validate_duplo_profile(
         if barcode_matches:
             barcode_detail = (
                 f"Stamped barcode {stamped_barcode_value!r} matches task "
-                f"number {task_number}."
+                f"number {task_number} (Code 39 3-digit + mod-43 check; set "
+                "DC-646 BC reader to 3 Digits with check digit enabled)."
             )
         else:
             barcode_detail = (
@@ -1422,7 +1426,8 @@ def validate_duplo_profile(
     else:
         barcode_detail = (
             f"Stamped barcode value {barcode_value!r} matches task "
-            f"number {task_number}."
+            f"number {task_number} (Code 39 3-digit + mod-43 check; set "
+            "DC-646 BC reader to 3 Digits with check digit enabled)."
             if barcode_matches
             else "No valid barcode value matches a Duplo task number."
         )
@@ -1450,43 +1455,61 @@ def validate_duplo_profile(
                 "info",
             )
         )
-    elif barcode_x is None or barcode_y is None:
-        detail = (
-            "Barcode overlay is enabled but barcode_x/barcode_y are not set; "
-            "imposition will not stamp a barcode."
-        )
-        checks.append(DuploCheck("Barcode placement", False, detail, "warning"))
-        warnings.append(detail)
     else:
-        bx = float(barcode_x)
-        by = float(barcode_y)
-        # Imposition always draws the fixed Code 39 block (36.1 × 6 mm
-        # including 3 mm quiet zones each side), regardless of legacy stored
-        # barcode_width/barcode_height values.
-        bw = BARCODE_BLOCK_WIDTH_PT
-        bh = BARCODE_BLOCK_HEIGHT_PT
-        inside = (
-            bx >= 0
-            and by >= 0
-            and bx + bw <= float(geometry.sheet_width) + 1e-6
-            and by + bh <= float(geometry.sheet_height) + 1e-6
+        # Imposition draws the fixed Code 39 block (36.1 × 6 mm including
+        # 3 mm quiet zones each side) and enforces the Duplo zone: bars must
+        # be 3–20 mm from the lead/top edge and 25–60 mm from the right edge,
+        # clear of cell trim/artwork. Stored barcode_x/y are optional
+        # overrides; otherwise the canonical auto placement is used. If the
+        # layout cannot fit a compliant block, flag it clearly (warning, never
+        # silently stamp over artwork; .Jm646 export is unaffected).
+        placement = resolve_geometry_barcode_placement(
+            geometry,
+            stored_x=barcode_x,
+            stored_y=barcode_y,
         )
-        detail = (
-            f'Barcode block at ({bx / POINTS_PER_INCH:g}", '
-            f'{by / POINTS_PER_INCH:g}") '
-            f'{bw / POINTS_PER_INCH:g}"×{bh / POINTS_PER_INCH:g}" '
-            "(36.1 × 6 mm incl. 3 mm quiet zones)."
-        )
-        checks.append(
-            DuploCheck(
-                "Barcode placement",
-                inside,
-                detail if inside else f"{detail} Barcode box is outside the sheet.",
-                "error" if not inside else "info",
+        if placement.available:
+            metrics = barcode_block_metrics(
+                float(placement.block_x),
+                float(placement.block_y),
+                geometry.sheet_width,
+                geometry.sheet_height,
             )
-        )
-        if not inside:
-            errors.append("Barcode placement box is outside the sheet.")
+            if placement.source == "stored":
+                source_text = "stored override"
+            else:
+                source_text = "auto-placed"
+            detail = (
+                f"Barcode {source_text} at block ({placement.block_x / POINTS_PER_INCH:g} in, "
+                f"{placement.block_y / POINTS_PER_INCH:g} in); bars "
+                f"{metrics['lead_edge_top_mm']:.1f}–"
+                f"{metrics['lead_edge_bottom_mm']:.1f} mm from lead, "
+                f"{metrics['right_edge_right_mm']:.1f}–"
+                f"{metrics['right_edge_left_mm']:.1f} mm from right "
+                "(Duplo zone 3–20 / 25–60 mm; block 36.1 × 6 mm incl. 3 mm "
+                "quiet zones)."
+            )
+            if placement.warnings:
+                detail += " " + " ".join(placement.warnings)
+                for warning in placement.warnings:
+                    if warning not in warnings:
+                        warnings.append(warning)
+            checks.append(
+                DuploCheck(
+                    "Barcode placement",
+                    True,
+                    detail,
+                    "warning" if placement.warnings else "info",
+                )
+            )
+        else:
+            detail = (
+                "Barcode placement refused: "
+                + " ".join(placement.reasons)
+                + " Imposition will not stamp a non-compliant barcode."
+            )
+            checks.append(DuploCheck("Barcode placement", False, detail, "warning"))
+            warnings.append(detail)
 
     return DuploValidation(
         errors=tuple(errors),

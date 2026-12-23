@@ -176,8 +176,15 @@ def test_upload_impose_barcode_and_jm646_parity_for_options_26_28(
     assert code == profile.duplo_code
     assert profile_barcode_value(profile) == code
     encoded = encode_job_number(code)
-    assert f"% Code 39 {encoded}".encode() in content
-    assert content.count(b" re f") == 30
+    if code == "049":
+        # 049 centers 2×2 6×9 cells with only 6.35 mm clear lead waste
+        # (insufficient for the 3 mm lead zone + 6 mm bar height), so the
+        # Duplo-compliant placement is refused instead of stamped over art.
+        assert b"Code 39" not in content
+        assert content.count(b" re f") == 0
+    else:
+        assert f"% Code 39 {encoded}".encode() in content
+        assert content.count(b" re f") == 30
     assert b"57.600 0 0 18.000 14.184 14.184 cm" not in content
 
     # Generated .Jm646 values match the CutterProfile used for imposition.

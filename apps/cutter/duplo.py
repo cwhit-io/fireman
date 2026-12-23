@@ -2177,8 +2177,10 @@ def duplo_job_to_profile_fields(job: DuploJob) -> dict[str, Any]:
         "profile bleed is preserved)."
     )
     warnings.append(
-        "Barcode placement is not encoded in .Jm646; set barcode_x/barcode_y on "
-        "the CutterProfile for imposition."
+        "Barcode placement is not encoded in .Jm646; imposition enforces the "
+        "Duplo zone (bars 3–20 mm from lead/top, 25–60 mm from right) and "
+        "auto-places unless a compliant barcode_x/barcode_y override is set. "
+        "Set the DC-646 BC reader to 3 Digits with check digit enabled."
     )
     fields["warnings"] = warnings
     return fields

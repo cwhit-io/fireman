@@ -20,8 +20,9 @@ class CutterProfile(models.Model):
         blank=True,
         help_text=(
             "Duplo DC-646 task number / barcode value, 1–250. Imposition "
-            "prints it as a 3-digit Code 39 job number with a modulo-43 check "
-            "digit."
+            "encodes it as 3-digit Code 39 *NNNc* (start/stop, 3 data digits, "
+            "modulo-43 check digit). Set the DC-646 BC reader to 3 Digits with "
+            "check digit enabled."
         ),
     )
     active = models.BooleanField(default=True)
@@ -93,9 +94,11 @@ class CutterProfile(models.Model):
         null=True,
         blank=True,
         help_text=(
-            "Barcode block left edge from the sheet left, in points. This is "
-            "the lower-left of the full block including the 3 mm left quiet "
-            "zone; the bars start 3 mm to the right."
+            "Optional stored override: barcode block left edge from the sheet "
+            "left, in points (lower-left of the 36.1 × 6 mm block including "
+            "the 3 mm quiet zones). Used only when the bars land inside the "
+            "Duplo zone (3–20 mm from lead/top, 25–60 mm from right) and the "
+            "block is clear of artwork; otherwise Ember auto-places or refuses."
         ),
     )
     barcode_y = models.DecimalField(
@@ -104,9 +107,11 @@ class CutterProfile(models.Model):
         null=True,
         blank=True,
         help_text=(
-            "Barcode block bottom edge from the sheet bottom, in points. This "
-            "is the lower-left of the full block including the 3 mm quiet "
-            "zones; the bars rise 6 mm from this Y."
+            "Optional stored override: barcode block bottom edge from the "
+            "sheet bottom, in points (lower-left of the full block including "
+            "quiet zones; bars rise 6 mm). Used only when the bars land inside "
+            "the Duplo zone and the block is clear of artwork; otherwise Ember "
+            "auto-places or refuses."
         ),
     )
     barcode_width = models.DecimalField(
@@ -132,8 +137,10 @@ class CutterProfile(models.Model):
     print_barcode = models.BooleanField(
         default=True,
         help_text=(
-            "Stamp the fixed Code 39 barcode block during imposition when "
-            "barcode_x and barcode_y are set."
+            "Stamp the fixed Ember Code 39 block during imposition when the "
+            "job number is valid (1–250). Placement is auto-computed in the "
+            "Duplo DC-646 zone unless a compliant stored override is set; it "
+            "is refused if the layout lacks clear lead waste or artwork space."
         ),
     )
 

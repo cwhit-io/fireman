@@ -103,7 +103,11 @@ def build_preview_payload(values, *, lines=None) -> dict:
         if values.get("barcode_value") not in (None, "")
         else values.get("duplo_code")
     )
-    has_barcode = print_barcode and barcode_x is not None and barcode_y is not None
+    has_barcode_config = print_barcode and (
+        barcode_x is not None
+        or barcode_y is not None
+        or bool(str(barcode_value or "").strip())
+    )
 
     metrics = {
         "cut": _dims_label(cut_w, cut_h),
@@ -211,8 +215,13 @@ def build_preview_payload(values, *, lines=None) -> dict:
         "grid_offset_x": _text(offset_x),
         "grid_offset_y": _text(offset_y),
         "lines": list(lines or []),
-        "barcode_x": _text(barcode_x) if has_barcode else "",
-        "barcode_y": _text(barcode_y) if has_barcode else "",
+        "print_barcode": "1" if print_barcode else "0",
+        "barcode_x": (
+            _text(barcode_x) if has_barcode_config and barcode_x is not None else ""
+        ),
+        "barcode_y": (
+            _text(barcode_y) if has_barcode_config and barcode_y is not None else ""
+        ),
         "barcode_value": str(barcode_value or ""),
         "duplo_code": str(values.get("duplo_code") or ""),
     }

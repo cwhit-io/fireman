@@ -10,8 +10,14 @@ from reportlab.pdfgen import canvas as rl_canvas
 from .barcode import (
     BARCODE_BLOCK_HEIGHT_PT,
     BARCODE_BLOCK_WIDTH_PT,
+    DUPLO_LEAD_ZONE_MAX_MM,
+    DUPLO_LEAD_ZONE_MIN_MM,
+    DUPLO_RIGHT_ZONE_MAX_MM,
+    DUPLO_RIGHT_ZONE_MIN_MM,
     barcode_bar_rects,
+    default_barcode_block_position,
     encode_job_number,
+    resolve_barcode_placement,
 )
 from .models import Product
 
@@ -399,95 +405,123 @@ def _build_preview_svg(data: dict, warnings_out: list[str] | None = None) -> str
         if legend_kind not in drawn_kinds:
             drawn_kinds.append(legend_kind)
 
-    # Draw the real Code 39 barcode block at its fixed physical spec:
-    # 36.1 × 6 mm including 3 mm quiet zones each side. barcode_x/barcode_y
-    # are the lower-left corner of the full block (PDF convention, from the
-    # bottom-left of the sheet). Stale barcode_width/barcode_height values
-    # are intentionally ignored.
-    barcode_x = _opt_f("barcode_x")
-    barcode_y = _opt_f("barcode_y")
-    has_barcode = barcode_x is not None and barcode_y is not None
-    barcode_w_in = BARCODE_BLOCK_WIDTH_PT / 72.0
-    barcode_h_in = BARCODE_BLOCK_HEIGHT_PT / 72.0
+    # Draw the Duplo DC-646 barcode zone (bars must be 3–20 mm from the
+    # lead/top edge and 25–60 mm from the right edge) and the real Code 39
+    # block/quiet-zone outline using the shared placement resolver.
     barcode_warnings: list[str] = []
-    barcode_overlaps_trim = False
-    barcode_off_sheet = False
-    encoded_barcode: str | None = None
+    zone_x = (sheet_w - DUPLO_RIGHT_ZONE_MAX_MM / 25.4) * scale
+    zone_y = (DUPLO_LEAD_ZONE_MIN_MM / 25.4) * scale
+    zone_w = (DUPLO_RIGHT_ZONE_MAX_MM - DUPLO_RIGHT_ZONE_MIN_MM) / 25.4 * scale
+    zone_h = (DUPLO_LEAD_ZONE_MAX_MM - DUPLO_LEAD_ZONE_MIN_MM) / 25.4 * scale
+    lines.append(
+        f'<rect class="duplo-barcode-zone" x="{zone_x:.2f}" y="{zone_y:.2f}" '
+        f'width="{zone_w:.2f}" height="{zone_h:.2f}" fill="none" '
+        'stroke="#0284c7" stroke-width="0.7" stroke-dasharray="3,2"/>'
+    )
+    lines.append(
+        f'<text x="{zone_x:.1f}" y="{zone_y + zone_h + 8:.1f}" '
+        'font-size="7" fill="#0284c7">Duplo barcode zone: '
+        "3–20 mm lead / 25–60 mm right</text>"
+    )
 
-    if has_barcode:
-        bc_left = barcode_x
-        bc_right = barcode_x + barcode_w_in
-        bc_top = sheet_h - barcode_y - barcode_h_in  # from top of sheet
-        bc_bottom = sheet_h - barcode_y  # from top of sheet
-        if (
-            bc_left < -1e-6
-            or bc_top < -1e-6
-            or bc_right > sheet_w + 1e-6
-            or bc_bottom > sheet_h + 1e-6
-        ):
-            barcode_off_sheet = True
-            barcode_warnings.append(
-                "Barcode block extends off the sheet; the barcode may be "
-                "clipped when printed."
-            )
-        # barcode_y is from the bottom of the sheet (PDF convention); compare
-        # against each cell's trim area in top-down SVG/grid coordinates.
-        for r in range(rows):
-            for c in range(cols):
-                cx = offset_x + c * (cell_w + gutter_h)
-                cy = offset_y + r * (cell_h + gutter_v)
-                trim_left = cx + bleed
-                trim_right = cx + cell_w - bleed
-                trim_top = cy + bleed
-                trim_bottom = cy + cell_h - bleed
-                if (
-                    bc_right > trim_left
-                    and bc_left < trim_right
-                    and bc_bottom > trim_top
-                    and bc_top < trim_bottom
-                ):
-                    barcode_overlaps_trim = True
-                    break
-            if barcode_overlaps_trim:
-                break
-        if barcode_overlaps_trim:
-            barcode_warnings.append(
-                "Barcode overlaps the trim area. Artwork may be obscured. "
-                "You can still save — uncheck Print barcode if this is "
-                "intentional."
-            )
+    raw_print = data.get("print_barcode")
+    if raw_print is None:
+        print_barcode = True
+    elif isinstance(raw_print, bool):
+        print_barcode = raw_print
+    else:
+        print_barcode = str(raw_print).strip().lower() not in {
+            "",
+            "0",
+            "false",
+            "off",
+            "no",
+        }
 
-        barcode_value = data.get("barcode_value") or data.get("duplo_code") or ""
+    barcode_value = data.get("barcode_value") or data.get("duplo_code") or ""
+    stored_x_in = _opt_f("barcode_x")
+    stored_y_in = _opt_f("barcode_y")
+    barcode_configured = bool(str(barcode_value).strip()) or (
+        stored_x_in is not None or stored_y_in is not None
+    )
+    if print_barcode and barcode_configured:
+        artwork_rects: list[tuple[float, float, float, float]] = []
+        for row in range(rows):
+            for col in range(cols):
+                left_in = offset_x + col * (cell_w + gutter_h)
+                top_in = offset_y + row * (cell_h + gutter_v)
+                artwork_rects.append(
+                    (
+                        left_in * 72.0,
+                        (sheet_h - top_in - cell_h) * 72.0,
+                        cell_w * 72.0,
+                        cell_h * 72.0,
+                    )
+                )
+        stored_x_pt = stored_x_in * 72.0 if stored_x_in is not None else None
+        stored_y_pt = stored_y_in * 72.0 if stored_y_in is not None else None
+        placement = resolve_barcode_placement(
+            sheet_w * 72.0,
+            sheet_h * 72.0,
+            artwork_rects=artwork_rects,
+            stored_x=stored_x_pt,
+            stored_y=stored_y_pt,
+        )
+        for warning in placement.warnings:
+            if warning not in barcode_warnings:
+                barcode_warnings.append(warning)
+        for reason in placement.reasons:
+            if reason not in barcode_warnings:
+                barcode_warnings.append(reason)
+
         encoded_barcode = encode_job_number(barcode_value)
         if encoded_barcode is None:
-            barcode_warnings.append(
+            invalid_warning = (
                 f"Barcode value {barcode_value!r} is not a valid job number "
                 "(1–250); no barcode will be stamped."
             )
+            if invalid_warning not in barcode_warnings:
+                barcode_warnings.append(invalid_warning)
 
-        bx = barcode_x * scale
-        # SVG Y axis is top-down; barcode_y is from bottom of sheet
-        by = (sheet_h - barcode_y - barcode_h_in) * scale
-        bw = barcode_w_in * scale
-        bh = barcode_h_in * scale
-        warn_color = (
-            "#dc2626" if (barcode_overlaps_trim or barcode_off_sheet) else "#f97316"
-        )
+        if placement.available and encoded_barcode is not None:
+            block_x_pt = float(placement.block_x)
+            block_y_pt = float(placement.block_y)
+            source = placement.source
+            color = "#f97316"
+            status_label = f"Code 39 {escape(encoded_barcode)}" + (
+                " (auto)" if source == "auto" else ""
+            )
+            draw_bars = True
+        else:
+            if stored_x_pt is not None and stored_y_pt is not None:
+                block_x_pt, block_y_pt = stored_x_pt, stored_y_pt
+            else:
+                block_x_pt, block_y_pt = default_barcode_block_position(
+                    sheet_w * 72.0, sheet_h * 72.0
+                )
+            source = "refused"
+            color = "#dc2626"
+            status_label = "Barcode refused"
+            draw_bars = False
+
+        bx = block_x_pt / 72.0 * scale
+        by = (sheet_h * 72.0 - (block_y_pt + BARCODE_BLOCK_HEIGHT_PT)) / 72.0 * scale
+        bw = BARCODE_BLOCK_WIDTH_PT / 72.0 * scale
+        bh = BARCODE_BLOCK_HEIGHT_PT / 72.0 * scale
         lines.append(
-            f'<g class="barcode" data-barcode="{escape(encoded_barcode or "")}">'
+            f'<g class="barcode" data-barcode="{escape(encoded_barcode or "")}" '
+            f'data-placement="{source}">'
         )
         lines.append(
             f'<rect class="barcode-block" x="{bx:.2f}" y="{by:.2f}" '
             f'width="{bw:.2f}" height="{bh:.2f}" fill="#fff7ed" '
-            f'fill-opacity="0.6" stroke="{warn_color}" stroke-width="0.8" '
+            f'fill-opacity="0.6" stroke="{color}" stroke-width="0.8" '
             'stroke-dasharray="2,2"/>'
         )
-        if encoded_barcode is not None:
-            for bar in barcode_bar_rects(
-                barcode_value, barcode_x * 72.0, barcode_y * 72.0
-            ):
+        if draw_bars:
+            for bar in barcode_bar_rects(barcode_value, block_x_pt, block_y_pt):
                 bar_x = bar.x / 72.0 * scale
-                bar_y = (sheet_h - (bar.y + bar.height) / 72.0) * scale
+                bar_y = (sheet_h * 72.0 - (bar.y + bar.height)) / 72.0 * scale
                 bar_w = bar.width / 72.0 * scale
                 bar_h = bar.height / 72.0 * scale
                 lines.append(
@@ -495,11 +529,11 @@ def _build_preview_svg(data: dict, warnings_out: list[str] | None = None) -> str
                     f'y="{bar_y:.2f}" width="{bar_w:.2f}" height="{bar_h:.2f}" '
                     'fill="#111827"/>'
                 )
-            lines.append(
-                f'<text x="{bx + bw / 2:.1f}" y="{by - 3:.1f}" '
-                f'text-anchor="middle" font-size="8" fill="{warn_color}">'
-                f"Code 39 {escape(encoded_barcode)}</text>"
-            )
+        lines.append(
+            f'<text x="{bx + bw / 2:.1f}" y="{by - 3:.1f}" '
+            f'text-anchor="middle" font-size="8" fill="{color}">'
+            f"{status_label}</text>"
+        )
         lines.append("</g>")
 
     if warnings_out is not None:

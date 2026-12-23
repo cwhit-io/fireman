@@ -17,6 +17,7 @@ from apps.cutter.duplo_geometry import (
     profile_task_number,
     validate_duplo_profile,
 )
+from apps.impose.barcode import barcode_block_position_for_edges
 
 
 def _profile(**overrides):
@@ -237,7 +238,9 @@ def test_custom_slit_override_different_from_grid_warns_but_is_allowed():
 
 
 def test_validation_checks_document_grid_task_barcode_and_lines():
-    validation = validate_duplo_profile(_profile())
+    validation = validate_duplo_profile(
+        _sample_margin_profile(barcode_x=None, barcode_y=None)
+    )
     assert validation.ok is True
     by_name = {check.name: check for check in validation.checks}
     for name in (
@@ -260,6 +263,7 @@ def test_validation_checks_document_grid_task_barcode_and_lines():
         "4 transverse cut line"
     )
     assert by_name["Crease lines"].detail.startswith("2 midpoint crease")
+    assert "auto-placed" in by_name["Barcode placement"].detail
 
 
 def test_validation_rejects_grid_overflow():
@@ -304,7 +308,9 @@ def test_validation_accepts_zero_padded_task_code_and_checks_barcode_mismatch():
     assert any("does not match" in error for error in mismatch.errors)
 
 
-def test_validation_flags_barcode_placement_missing_and_outside_sheet():
+def test_validation_auto_places_missing_and_flags_insufficient_lead():
+    # Default 049-like layout centers the grid with only 6.35 mm lead
+    # clearance, so the Duplo zone cannot fit a 6 mm bar without artwork.
     missing = validate_duplo_profile(
         _profile(barcode_x=None, barcode_y=None, print_barcode=True)
     )
@@ -312,15 +318,59 @@ def test_validation_flags_barcode_placement_missing_and_outside_sheet():
     by_name = {check.name: check for check in missing.checks}
     assert by_name["Barcode placement"].ok is False
     assert by_name["Barcode placement"].severity == "warning"
-    assert any("barcode_x/barcode_y" in w for w in missing.warnings)
+    assert any("insufficient clear lead waste" in w for w in missing.warnings)
 
-    outside = validate_duplo_profile(
-        _profile(barcode_x=Decimal("930.000"), barcode_y=Decimal("10.000"))
+    # With enough clear lead waste, NULL coordinates auto-place compliantly.
+    auto = validate_duplo_profile(
+        _sample_margin_profile(barcode_x=None, barcode_y=None)
     )
-    assert outside.ok is False
+    assert auto.ok is True
+    by_name = {check.name: check for check in auto.checks}
+    assert by_name["Barcode placement"].ok is True
+    assert by_name["Barcode placement"].severity == "info"
+    assert "auto-placed" in by_name["Barcode placement"].detail
+
+
+def test_validation_uses_compliant_stored_override_and_flags_legacy_override():
+    sheet_w, sheet_h = 936.0, 1368.0
+    block_x, block_y = barcode_block_position_for_edges(
+        sheet_w, sheet_h, right_edge_mm=27.0, lead_edge_mm=3.5
+    )
+    stored = validate_duplo_profile(
+        _sample_margin_profile(
+            barcode_x=Decimal(f"{block_x:.3f}"),
+            barcode_y=Decimal(f"{block_y:.3f}"),
+        )
+    )
+    assert stored.ok is True
+    by_name = {check.name: check for check in stored.checks}
+    assert by_name["Barcode placement"].ok is True
+    assert "stored override" in by_name["Barcode placement"].detail
+    assert "from lead" in by_name["Barcode placement"].detail
+    assert "from right" in by_name["Barcode placement"].detail
+
+    legacy = validate_duplo_profile(_sample_margin_profile())
+    by_name = {check.name: check for check in legacy.checks}
+    assert by_name["Barcode placement"].ok is True
+    assert by_name["Barcode placement"].severity == "warning"
+    assert any("Stored barcode position is not usable" in w for w in legacy.warnings)
+
+
+def test_validation_flags_off_sheet_or_off_zone_stored_position():
+    outside = validate_duplo_profile(
+        _sample_margin_profile(
+            barcode_x=Decimal("930.000"),
+            barcode_y=Decimal("10.000"),
+        )
+    )
+    assert outside.ok is True
     by_name = {check.name: check for check in outside.checks}
-    assert by_name["Barcode placement"].ok is False
-    assert any("outside the sheet" in e for e in outside.errors)
+    assert by_name["Barcode placement"].ok is True
+    assert by_name["Barcode placement"].severity == "warning"
+    joined = " ".join(outside.warnings)
+    assert "Stored barcode position is not usable" in joined
+    assert "extends off-sheet" in joined
+    assert "outside the Duplo zone" in joined
 
 
 def test_invalid_structured_line_override_rejected():

@@ -20,6 +20,68 @@ from .services import run_preflight_for_job
 from .tasks import process_job_task
 
 
+@pytest.mark.django_db
+def test_prints_barcode_reflects_duplo_zone_placement():
+    from decimal import Decimal
+
+    good = CutterProfile.objects.create(
+        name="Good Barcode Layout",
+        duplo_code="006",
+        sheet_width=Decimal("936"),
+        sheet_height=Decimal("1368"),
+        cut_width=Decimal("288"),
+        cut_height=Decimal("432"),
+        bleed=Decimal("0"),
+        margin_top=Decimal("36"),
+        margin_right=Decimal("36"),
+        margin_bottom=Decimal("36"),
+        margin_left=Decimal("36"),
+        columns=2,
+        rows=2,
+        print_barcode=True,
+    )
+    bad = CutterProfile.objects.create(
+        name="No Lead Waste Layout",
+        duplo_code="006",
+        sheet_width=Decimal("936"),
+        sheet_height=Decimal("1368"),
+        cut_width=Decimal("432"),
+        cut_height=Decimal("648"),
+        bleed=Decimal("9"),
+        columns=2,
+        rows=2,
+        print_barcode=True,
+    )
+    disabled = CutterProfile.objects.create(
+        name="Disabled Barcode Layout",
+        duplo_code="006",
+        sheet_width=Decimal("936"),
+        sheet_height=Decimal("1368"),
+        cut_width=Decimal("288"),
+        cut_height=Decimal("432"),
+        bleed=Decimal("0"),
+        margin_top=Decimal("36"),
+        margin_right=Decimal("36"),
+        margin_bottom=Decimal("36"),
+        margin_left=Decimal("36"),
+        columns=2,
+        rows=2,
+        print_barcode=False,
+    )
+    good_job = PrintJob.objects.create(
+        name="good.pdf", cutter_profile=good, uses_product_option=True
+    )
+    bad_job = PrintJob.objects.create(
+        name="bad.pdf", cutter_profile=bad, uses_product_option=True
+    )
+    disabled_job = PrintJob.objects.create(
+        name="disabled.pdf", cutter_profile=disabled, uses_product_option=True
+    )
+    assert good_job.prints_barcode is True
+    assert bad_job.prints_barcode is False
+    assert disabled_job.prints_barcode is False
+
+
 def pdf(w):
     out = BytesIO()
     w.write(out)
