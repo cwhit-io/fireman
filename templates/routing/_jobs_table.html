@@ -116,7 +116,7 @@
               {% endif %}
 
               {# Overflow menu — fixed-positioned so overflow-x-auto never clips it #}
-              <div class="relative">
+              <div class="relative" data-job-menu>
                 <button type="button"
                         @click.stop="toggleMenu('{{ job.id }}', $el)"
                         class="btn btn-sm w-10 bg-base-200 hover:bg-base-300 border-base-300"
@@ -124,6 +124,7 @@
                         aria-haspopup="menu">⋯</button>
                 <div x-show="openMenuJobId === '{{ job.id }}'"
                      x-transition
+                     data-job-menu
                      @click.stop
                      :style="'top: ' + menuPos.top + 'px; right: ' + menuPos.right + 'px;'"
                      style="display: none;"

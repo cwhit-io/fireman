@@ -5,7 +5,7 @@
 <div class="max-w-7xl mx-auto px-4 py-8"
      x-data="fieryConsole()"
      @keydown.escape.window="openMenuJobId = null; editingJob = null; deleteJob = null; closeMatchTray()"
-     @click="openMenuJobId = null">
+     @resize.window="openMenuJobId = null">
 
   {# Toast notification #}
   <div x-show="toast" x-transition class="toast toast-end z-50" style="display: none;">
@@ -326,6 +326,18 @@
 
       init() {
         this.loadTraysFromDom();
+        document.addEventListener('click', (evt) => {
+          if (!this.openMenuJobId) return;
+          const target = evt.target;
+          if (target && target.closest && target.closest('[data-job-menu]')) return;
+          this.openMenuJobId = null;
+        }, true);
+        document.addEventListener('scroll', (evt) => {
+          if (!this.openMenuJobId) return;
+          const target = evt.target;
+          if (target && target.closest && target.closest('[data-job-menu]')) return;
+          this.openMenuJobId = null;
+        }, true);
         document.body.addEventListener('htmx:afterSwap', (evt) => {
           if (evt.detail && evt.detail.target && evt.detail.target.id === 'jobs-region') {
             this.loadTraysFromDom();

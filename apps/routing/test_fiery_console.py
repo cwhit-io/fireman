@@ -689,3 +689,56 @@ class TestMatchPaperTrayView:
         assert "⚠️ Match" in html
         assert "openMatchTray(" in html
         assert "/match-tray/" in html
+
+    def test_send_to_printer_redirects_staff_to_console_and_clears_cache(
+        self, client, django_user_model, tmp_path, monkeypatch
+    ):
+        from django.core.files.base import ContentFile
+
+        from apps.jobs.models import PrintJob
+
+        staff = django_user_model.objects.create_user(
+            username="staff_resend_test", password="pw", is_staff=True
+        )
+        regular = django_user_model.objects.create_user(
+            username="regular_resend_test", password="pw", is_staff=False
+        )
+        spec_dict = {
+            "geometry": {
+                "sheet_width_pt": 612.0,
+                "sheet_height_pt": 792.0,
+                "cut_width": 612.0,
+                "cut_height": 792.0,
+            },
+            "print": {"source": "paper_stock", "has_target": True, "copies": 1},
+            "media": {"pcmid": "55386"},
+        }
+        job = PrintJob.objects.create(
+            owner=regular,
+            name="Flyer.pdf",
+            status=PrintJob.Status.SENT,
+            job_spec=spec_dict,
+        )
+        job.imposed_file.save("imposed.pdf", ContentFile(b"%PDF-1.4\n%%EOF\n"))
+
+        monkeypatch.setattr(
+            "apps.routing.services.send_to_fiery",
+            lambda *a, **kw: {"fiery_job_id": "A00244361.NEW.1"},
+        )
+        monkeypatch.setattr(
+            "apps.routing.fiery_readback.fiery_api_configured", lambda: False
+        )
+
+        # Staff user -> redirected to Fiery Console and console cache cleared.
+        cache.set(fc.CONSOLE_JOBS_CACHE_KEY, {"rows": [], "available": True}, 60)
+        client.force_login(staff)
+        resp_staff = client.post(reverse("jobs:resend", kwargs={"pk": job.pk}))
+        assert resp_staff.status_code == 302
+        assert resp_staff["Location"] == reverse("routing:fiery_console")
+        assert cache.get(fc.CONSOLE_JOBS_CACHE_KEY) is None
+
+        # Non-staff user -> stays on job detail (console is staff-only).
+        client.force_login(regular)
+        resp_user = client.post(reverse("jobs:resend", kwargs={"pk": job.pk}))
+        assert resp_user.status_code == 302
+        assert resp_user["Location"] == reverse("jobs:detail", kwargs={"pk": job.pk})
