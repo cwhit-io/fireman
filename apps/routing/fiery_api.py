@@ -1112,36 +1112,40 @@ class FieryClient:
         )
         return payload if isinstance(payload, dict) else {"data": payload}
 
-    def set_job_queue(self, job_id: str, queue: str, action: str | None = None) -> dict[str, Any]:
+    def set_job_queue(
+        self, job_id: str, queue: str, action: str | None = None
+    ) -> dict[str, Any]:
         """Trigger a job action via ``PUT /live/api/v5/jobs/{id}/{action}``.
 
         Uses the Fiery's dedicated action endpoints rather than attribute
-        updates. Available actions include: print, hold, rip, restart,
-        print_and_hold, print_and_delete, cancel, duplicate, rerip.
+        updates. Verified against Fiery-C4070 (AgaliVersion 5.2.72.00):
+        - ``print`` / ``reprint`` / ``restart`` -> ``/print`` (Fiery v5 has no
+          ``/restart`` endpoint; ``/print`` both prints and reprints jobs)
+        - ``hold`` -> ``/hold``
+        - ``rip`` / ``process`` -> ``/rip`` (process and hold)
+        - ``print_and_hold`` -> ``/print_and_hold``
+        - ``cancel`` -> ``/cancel``
 
-        Maps common queue names to action endpoints:
-        - ``print`` → /print (release and print)
-        - ``hold`` → /hold (return to hold)
-        - ``rip`` → /rip (process without printing)
-        - ``proof`` → /print_and_hold (print then return to hold)
-        - ``restart`` → /restart (reprint a printed job)
+        Fiery returns HTTP 200 with ``data.item.method: true|false``; an
+        explicit ``false`` raises :class:`FieryApiError` instead of silently
+        succeeding.
         """
         clean_id = validate_job_id(job_id)
         q = str(queue).strip().lower()
         if not q:
             raise FieryValidationError("queue must be a non-empty string.")
 
-        # Map queue names to Fiery action endpoints
         action_map = {
             "print": "print",
+            "reprint": "print",
+            "restart": "print",
+            "direct": "print",
             "hold": "hold",
             "rip": "rip",
             "process": "rip",
             "process_hold": "rip",
+            "print_and_hold": "print_and_hold",
             "proof": "print_and_hold",
-            "restart": "restart",
-            "reprint": "restart",
-            "direct": "print",
             "cancel": "cancel",
             "duplicate": "duplicate",
         }
@@ -1150,8 +1154,23 @@ class FieryClient:
         payload = self._request(
             "PUT",
             f"/live/api/v5/jobs/{clean_id}/{endpoint_action}",
+            allow_empty_json=True,
         )
-        return payload if isinstance(payload, dict) else {"data": payload}
+        if isinstance(payload, dict):
+            data = payload.get("data")
+            if isinstance(data, dict):
+                item = data.get("item")
+                if isinstance(item, dict) and item.get("method") is False:
+                    raise FieryApiError(
+                        f"Fiery rejected '{endpoint_action}' for job {clean_id}."
+                    )
+                if data.get("error"):
+                    raise FieryApiError(
+                        f"Fiery '{endpoint_action}' failed for job {clean_id}: "
+                        f"{_sanitize_text(str(data['error']), self._secrets)}"
+                    )
+            return payload
+        return {"data": payload}
 
     def delete_job(self, job_id: str) -> bool:
         """Delete a single job by exact ID via ``DELETE /live/api/v5/jobs/{id}``."""

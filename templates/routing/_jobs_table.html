@@ -1,6 +1,6 @@
 <div id="jobs-region"
      hx-get="{% url 'routing:fiery_console_jobs' %}?page={{ page_obj.number }}{% if search_query %}&q={{ search_query|urlencode }}{% endif %}"
-     hx-trigger="every 15s"
+     hx-trigger="every 20s, refreshConsole from:body"
      hx-swap="outerHTML">
 
   {% if jobs %}
@@ -9,11 +9,11 @@
       <thead class="bg-base-200">
         <tr>
           <th class="text-left text-xs font-medium text-base-content/60 uppercase w-[250px]">Title</th>
-          <th class="text-left text-xs font-medium text-base-content/60 uppercase w-[80px]">State</th>
+          <th class="text-left text-xs font-medium text-base-content/60 uppercase w-[100px]">State</th>
           <th class="text-left text-xs font-medium text-base-content/60 uppercase w-[60px]">Pages</th>
-          <th class="text-left text-xs font-medium text-base-content/60 uppercase w-[100px]">Copies</th>
+          <th class="text-left text-xs font-medium text-base-content/60 uppercase w-[80px]">Copies</th>
           <th class="text-left text-xs font-medium text-base-content/60 uppercase w-[140px]">Media</th>
-          <th class="text-left text-xs font-medium text-base-content/60 uppercase w-[80px]">Duplex</th>
+          <th class="text-left text-xs font-medium text-base-content/60 uppercase w-[100px]">Duplex</th>
           <th class="text-right text-xs font-medium text-base-content/60 uppercase w-[152px]">Actions</th>
         </tr>
       </thead>
@@ -25,29 +25,28 @@
             <span class="text-xs text-base-content/50">{{ job.created }}</span>
           </td>
           <td class="px-3 py-3">
-            <span class="badge badge-sm {% if job.simplified_state == 'printed' %}badge-success{% elif job.simplified_state == 'processed' %}badge-info{% else %}badge-warning{% endif %}">
-              {{ job.simplified_state|title }}
+            <span class="badge badge-sm
+              {% if job.simplified_state == 'printing' %}badge-success
+              {% elif job.simplified_state == 'waiting' or job.simplified_state == 'ripping' %}badge-info
+              {% elif job.simplified_state == 'printed' %}badge-success badge-soft
+              {% elif job.simplified_state == 'processed' %}badge-info
+              {% elif job.simplified_state == 'errored' %}badge-error
+              {% elif job.simplified_state == 'canceled' or job.simplified_state == 'master' %}badge-ghost
+              {% else %}badge-warning{% endif %}"
+              title="{{ job.raw_status }}">
+              {{ job.state_label }}
             </span>
           </td>
           <td class="px-3 py-3 text-sm tabular-nums">{{ job.pages|default:"—" }}</td>
           <td class="px-3 py-3">
+            {% if job.simplified_state != 'master' %}
             <input type="number" name="copies" min="1" value="{{ job.copies|default:1 }}"
                    class="input input-bordered input-xs w-16 text-center"
                    aria-label="Copies for {{ job.title }}"
-                   @change="
-                     fetch('{% url 'routing:fiery_job_update' job.id %}', {
-                       method: 'POST',
-                       headers: {
-                         'X-CSRFToken': '{{ csrf_token }}',
-                         'X-Requested-With': 'XMLHttpRequest',
-                         'Content-Type': 'application/x-www-form-urlencoded',
-                       },
-                       body: 'copies=' + $event.target.value,
-                     })
-                     .then(r => r.json())
-                     .then(d => { d.ok ? showToast('Copies saved.', 'success') : showToast(d.error || 'Save failed.', 'error'); })
-                     .catch(() => showToast('Save failed.', 'error'));
-                   ">
+                   @change="updateCopies($el, '{% url 'routing:fiery_job_update' job.id %}', '{{ csrf_token }}')">
+            {% else %}
+            <span class="text-base-content/40 text-xs">—</span>
+            {% endif %}
           </td>
           <td class="px-3 py-3 text-xs {% if job.paper_status == 'missing' %}bg-error/10{% elif job.paper_status != 'unknown' and job.paper_status != 'missing' %}bg-success/5{% endif %}">
             {% if job.media_size or job.media_type %}
@@ -58,86 +57,95 @@
               <span class="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-green-700 text-white text-[10px] font-bold leading-none shrink-0"
                     title="Paper loaded in {{ job.paper_status }}">{{ job.paper_status }}</span>
               {% endif %}
-              <span class="truncate">{{ job.media_size }}{% if job.media_type %} · {{ job.media_type }}{% endif %}</span>
+              <span class="truncate" title="{{ job.media_size }}{% if job.media_type %} · {{ job.media_type }}{% endif %}">{{ job.media_size }}{% if job.media_type %} · {{ job.media_type }}{% endif %}</span>
             </div>
             {% else %}
             <span class="text-base-content/40">—</span>
             {% endif %}
           </td>
-          <td class="px-3 py-3 text-xs">{{ job.duplex|default:"—" }}</td>
+          <td class="px-3 py-3 text-xs truncate">{{ job.duplex|default:"—" }}</td>
           <td class="px-3 py-3">
             <div class="flex items-center justify-end gap-1">
 
               {# Main action button — chosen by job state #}
-              {% if job.simplified_state == 'printed' %}
-              <form method="post" action="{% url 'routing:fiery_job_action' job.id %}" class="inline">
+              {% if job.is_active %}
+              <form method="post"
+                    action="{% url 'routing:fiery_job_action' job.id %}"
+                    @submit.prevent="submitForm($el)"
+                    class="inline">
                 {% csrf_token %}
-                <input type="hidden" name="action" value="restart">
+                <input type="hidden" name="action" value="cancel">
+                <button type="submit" class="btn btn-sm btn-error w-20">Cancel</button>
+              </form>
+              {% elif job.simplified_state == 'printed' %}
+              <form method="post"
+                    action="{% url 'routing:fiery_job_action' job.id %}"
+                    @submit.prevent="submitForm($el)"
+                    class="inline">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="reprint">
                 <button type="submit" class="btn btn-sm btn-warning w-20">Reprint</button>
               </form>
-              {% elif job.simplified_state == 'processed' %}
-              <form method="post" action="{% url 'routing:fiery_job_action' job.id %}" class="inline">
+              {% elif job.simplified_state == 'master' %}
+              <span class="text-xs text-base-content/40 w-20 text-center">Master</span>
+              {% else %}
+              <form method="post"
+                    action="{% url 'routing:fiery_job_action' job.id %}"
+                    @submit.prevent="submitForm($el)"
+                    class="inline">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="print">
                 <button type="submit" class="btn btn-sm btn-success w-20">Print</button>
               </form>
-              {% else %}
-              <form method="post" action="{% url 'routing:fiery_job_action' job.id %}" class="inline">
-                {% csrf_token %}
-                <input type="hidden" name="action" value="rip">
-                <button type="submit" class="btn btn-sm btn-info w-20">Process</button>
-              </form>
               {% endif %}
 
-              {# Overflow menu #}
-              <div x-data="{ open: false }" class="relative">
-                <button @click="open = !open" class="btn btn-sm w-10 bg-base-200 hover:bg-base-300 border-base-300" title="More actions">⋯</button>
-                <div x-show="open" x-transition @click.away="open = false"
-                     class="absolute right-0 top-full mt-1 menu bg-base-100 rounded-box shadow-lg border border-base-300 z-20 w-44 p-1">
-                  <ul class="text-sm">
-                    {% if job.simplified_state == 'printed' %}
-                    <li>
-                      <form method="post" action="{% url 'routing:fiery_job_action' job.id %}">
-                        {% csrf_token %}
-                        <input type="hidden" name="action" value="print">
-                        <button type="submit" class="w-full text-left px-3 py-2 rounded hover:bg-base-200">Print</button>
-                      </form>
-                    </li>
+              {# Overflow menu — fixed-positioned so overflow-x-auto never clips it #}
+              <div class="relative">
+                <button type="button"
+                        @click.stop="toggleMenu('{{ job.id }}', $el)"
+                        class="btn btn-sm w-10 bg-base-200 hover:bg-base-300 border-base-300"
+                        title="More actions"
+                        aria-haspopup="menu">⋯</button>
+                <div x-show="openMenuJobId === '{{ job.id }}'"
+                     x-transition
+                     @click.stop
+                     :style="'top: ' + menuPos.top + 'px; right: ' + menuPos.right + 'px;'"
+                     style="display: none;"
+                     class="fixed bg-base-100 rounded-box shadow-lg border border-base-300 z-40 w-44 py-1 text-sm text-left">
+                  {% if job.simplified_state != 'master' %}
+                    {% if not job.is_active %}
+                    <form method="post"
+                          action="{% url 'routing:fiery_job_action' job.id %}"
+                          @submit.prevent="submitForm($el)">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="print_and_hold">
+                      <button type="submit" class="block w-full text-left px-3 py-2 hover:bg-base-200 cursor-pointer">Print &amp; Hold</button>
+                    </form>
                     {% endif %}
-                    {% if job.simplified_state == 'spooled' %}
-                    <li>
-                      <form method="post" action="{% url 'routing:fiery_job_action' job.id %}">
-                        {% csrf_token %}
-                        <input type="hidden" name="action" value="print">
-                        <button type="submit" class="w-full text-left px-3 py-2 rounded hover:bg-base-200">Print</button>
-                      </form>
-                    </li>
+                    {% if job.simplified_state != 'processed' and not job.is_active %}
+                    <form method="post"
+                          action="{% url 'routing:fiery_job_action' job.id %}"
+                          @submit.prevent="submitForm($el)">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="rip">
+                      <button type="submit" class="block w-full text-left px-3 py-2 hover:bg-base-200 cursor-pointer">Process &amp; Hold</button>
+                    </form>
                     {% endif %}
-                    <li>
-                      <form method="post" action="{% url 'routing:fiery_job_action' job.id %}">
-                        {% csrf_token %}
-                        <input type="hidden" name="action" value="proof">
-                        <button type="submit" class="w-full text-left px-3 py-2 rounded hover:bg-base-200">Proof Print</button>
-                      </form>
-                    </li>
-                    <li>
-                      <form method="post" action="{% url 'routing:fiery_job_action' job.id %}">
-                        {% csrf_token %}
-                        <input type="hidden" name="action" value="hold">
-                        <button type="submit" class="w-full text-left px-3 py-2 rounded hover:bg-base-200">Hold</button>
-                      </form>
-                    </li>
-                    <li class="border-t border-base-300 mt-1 pt-1">
-                      <button type="button"
-                        @click="open = false; editingJob = '{{ job.id }}'; editUrl = '{% url 'routing:fiery_job_update' job.id %}'"
-                        class="w-full text-left px-3 py-2 rounded hover:bg-base-200">✏️ Edit Attributes</button>
-                    </li>
-                    <li>
-                      <button type="button"
-                        @click="open = false; deleteJob = '{{ job.id }}'; deleteUrl = '{% url 'routing:fiery_job_delete' job.id %}'"
-                        class="w-full text-left px-3 py-2 rounded hover:bg-error/10 text-error">🗑 Delete</button>
-                    </li>
-                  </ul>
+                    <form method="post"
+                          action="{% url 'routing:fiery_job_action' job.id %}"
+                          @submit.prevent="submitForm($el)">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="hold">
+                      <button type="submit" class="block w-full text-left px-3 py-2 hover:bg-base-200 cursor-pointer">Hold</button>
+                    </form>
+                    <div class="border-t border-base-300 my-1"></div>
+                    <button type="button"
+                            @click="openEdit({ id: '{{ job.id|escapejs }}', title: '{{ job.title|escapejs }}', copies: '{{ job.copies|default:''|escapejs }}', pcmid: '{{ job.pcmid|escapejs }}', duplex: '{{ job.duplex_key|escapejs }}' }, '{% url 'routing:fiery_job_update' job.id %}')"
+                            class="block w-full text-left px-3 py-2 hover:bg-base-200 cursor-pointer">✏️ Edit Attributes</button>
+                  {% endif %}
+                  <button type="button"
+                          @click="openDelete({ id: '{{ job.id|escapejs }}', title: '{{ job.title|escapejs }}' }, '{% url 'routing:fiery_job_delete' job.id %}')"
+                          class="block w-full text-left px-3 py-2 hover:bg-error/10 text-error cursor-pointer">🗑 Delete</button>
                 </div>
               </div>
 

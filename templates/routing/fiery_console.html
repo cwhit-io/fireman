@@ -2,11 +2,14 @@
 {% load static %}
 {% block title %}Fiery Console{% endblock %}
 {% block content %}
-<div class="max-w-7xl mx-auto px-4 py-8" x-data="{ editingJob: null, editUrl: '', deleteJob: null, deleteUrl: '', toast: null, showToast(msg, type) { this.toast = { msg, type }; setTimeout(() => { this.toast = null; }, 3000); } }">
+<div class="max-w-7xl mx-auto px-4 py-8"
+     x-data="fieryConsole()"
+     @keydown.escape.window="openMenuJobId = null; editingJob = null; deleteJob = null"
+     @click="openMenuJobId = null">
 
   {# Toast notification #}
-  <div x-show="toast" x-transition class="toast toast-end z-50">
-    <div class="alert" :class="toast && toast.type === 'error' ? 'alert-error' : 'alert-success'">
+  <div x-show="toast" x-transition class="toast toast-end z-50" style="display: none;">
+    <div class="alert shadow-lg" :class="toast && toast.type === 'error' ? 'alert-error' : 'alert-success'">
       <span x-text="toast ? toast.msg : ''"></span>
     </div>
   </div>
@@ -27,20 +30,9 @@
       {% else %}
       <span class="badge badge-ghost">Fiery not configured</span>
       {% endif %}
-      <span class="badge badge-outline"> Experimental </span>
+      <span class="badge badge-outline">Experimental</span>
     </div>
   </div>
-
-  {# Messages #}
-  {% if messages %}
-  <div class="space-y-2 mb-6">
-    {% for message in messages %}
-      <div class="alert {% if message.tags == 'error' %}alert-error{% elif message.tags == 'warning' %}alert-warning{% else %}alert-success{% endif %} shadow-sm">
-        <span>{{ message }}</span>
-      </div>
-    {% endfor %}
-  </div>
-  {% endif %}
 
   {# Printer trays — SVG diagram with paper overlays #}
   {% if trays_available and trays %}
@@ -94,9 +86,10 @@
   <div class="modal" :class="deleteJob ? 'modal-open' : ''" role="dialog" aria-modal="true">
     <div class="modal-box max-w-sm">
       <h3 class="font-bold text-lg">Delete job from Fiery?</h3>
-      <p class="py-4 text-base-content/70">This will permanently remove the job from the Fiery. This cannot be undone.</p>
+      <p class="pt-2 text-sm font-medium truncate" x-text="deleteJob ? deleteJob.title : ''"></p>
+      <p class="py-3 text-base-content/70 text-sm">This will permanently remove the job from the Fiery. This cannot be undone.</p>
       <div class="modal-action">
-        <form method="post" :action="deleteUrl" x-ref="deleteForm">
+        <form method="post" :action="deleteUrl" @submit.prevent="submitForm($el, { closeModal: 'delete' })">
           {% csrf_token %}
           <button type="submit" class="btn btn-error">Delete</button>
         </form>
@@ -109,20 +102,23 @@
   {# Edit attributes modal #}
   <div class="modal" :class="editingJob ? 'modal-open' : ''" role="dialog" aria-modal="true">
     <div class="modal-box">
-      <h3 class="font-bold text-lg mb-4">Edit Job Attributes</h3>
-      <form method="post" :action="editUrl">
+      <h3 class="font-bold text-lg">Edit Job Attributes</h3>
+      <p class="text-sm text-base-content/60 truncate mb-4" x-text="editingJob ? editingJob.title : ''"></p>
+      <form method="post" :action="editUrl" @submit.prevent="submitForm($el, { closeModal: 'edit' })">
         {% csrf_token %}
         <div class="form-control w-full mb-3">
           <label class="label"><span class="label-text">Copies</span></label>
-          <input type="number" name="copies" min="1" class="input input-bordered w-full" placeholder="Leave blank to keep current">
+          <input type="number" name="copies" min="1" x-model="editForm.copies"
+                 class="input input-bordered w-full" placeholder="Leave blank to keep current">
         </div>
         <div class="form-control w-full mb-3">
           <label class="label"><span class="label-text">Paper Catalog ID (pcmid)</span></label>
-          <input type="text" name="pcmid" class="input input-bordered w-full" placeholder="Leave blank to keep current">
+          <input type="text" name="pcmid" x-model="editForm.pcmid"
+                 class="input input-bordered w-full" placeholder="Leave blank to keep current">
         </div>
         <div class="form-control w-full mb-3">
           <label class="label"><span class="label-text">Duplex</span></label>
-          <select name="duplex" class="select select-bordered w-full">
+          <select name="duplex" x-model="editForm.duplex" class="select select-bordered w-full">
             <option value="">Keep current</option>
             <option value="simplex">Simplex (1-sided)</option>
             <option value="duplex_long">Duplex (long edge)</option>
@@ -138,7 +134,7 @@
     <div class="modal-backdrop bg-black/40" @click="editingJob = null"></div>
   </div>
 
-  {# Status strip — HTMX polls every 5s #}
+  {# Status strip — HTMX polls every 10s and on console actions #}
   {% include "routing/_status_strip.html" %}
 
   {# Jobs card #}
@@ -148,6 +144,10 @@
         Fiery Jobs ({{ page_obj.paginator.count }})
       </span>
       <div class="flex items-center gap-2">
+        <button type="button"
+                @click="refreshNow()"
+                class="btn btn-sm btn-ghost"
+                title="Refresh jobs and status">↻ Refresh</button>
         <form method="get" action="{% url 'routing:fiery_console' %}" class="join" role="search">
           <input type="search" name="q" value="{{ search_query }}"
                  placeholder="Search title, user, ID…"
@@ -161,8 +161,167 @@
       </div>
     </div>
 
-    {# Jobs table — HTMX polls every 15s #}
+    {# Jobs table — HTMX polls every 20s and on console actions #}
     {% include "routing/_jobs_table.html" %}
   </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  document.addEventListener('alpine:init', () => {
+    Alpine.data('fieryConsole', () => ({
+      editingJob: null,
+      editUrl: '',
+      editForm: { copies: '', pcmid: '', duplex: '' },
+      deleteJob: null,
+      deleteUrl: '',
+      openMenuJobId: null,
+      menuPos: { top: 0, right: 0 },
+      toast: null,
+      toastTimer: null,
+      _followUpTimer: null,
+
+      init() {
+        document.body.addEventListener('htmx:beforeRequest', (evt) => {
+          const target = evt.detail && evt.detail.elt;
+          if (!target || target.id !== 'jobs-region') return;
+          // Allow explicit refreshConsole triggers; pause background timer while user interacts.
+          const triggerEvent = evt.detail.requestConfig && evt.detail.requestConfig.triggeringEvent;
+          if (triggerEvent && triggerEvent.type === 'refreshConsole') return;
+          if (
+            document.hidden ||
+            this.openMenuJobId ||
+            this.editingJob ||
+            this.deleteJob ||
+            (document.activeElement && document.activeElement.closest('#jobs-region input'))
+          ) {
+            evt.preventDefault();
+          }
+        });
+      },
+
+      showToast(msg, type = 'success') {
+        if (this.toastTimer) clearTimeout(this.toastTimer);
+        this.toast = { msg, type };
+        this.toastTimer = setTimeout(() => { this.toast = null; }, 4000);
+      },
+
+      refreshNow(withFollowUp = false) {
+        if (window.htmx) {
+          window.htmx.trigger(document.body, 'refreshConsole');
+          if (withFollowUp) {
+            if (this._followUpTimer) clearTimeout(this._followUpTimer);
+            this._followUpTimer = setTimeout(() => {
+              if (!this.openMenuJobId && !this.editingJob && !this.deleteJob) {
+                window.htmx.trigger(document.body, 'refreshConsole');
+              }
+            }, 2000);
+          }
+        }
+      },
+
+      toggleMenu(jobId, btnEl) {
+        if (this.openMenuJobId === jobId) {
+          this.openMenuJobId = null;
+          return;
+        }
+        const rect = btnEl.getBoundingClientRect();
+        const menuHeightEstimate = 240;
+        const spaceBelow = window.innerHeight - rect.bottom;
+        const top = spaceBelow < menuHeightEstimate
+          ? Math.max(8, rect.top - menuHeightEstimate)
+          : rect.bottom + 4;
+        const right = Math.max(8, window.innerWidth - rect.right);
+        this.menuPos = { top, right };
+        this.openMenuJobId = jobId;
+      },
+
+      openEdit(job, url) {
+        this.openMenuJobId = null;
+        this.editingJob = job;
+        this.editUrl = url;
+        this.editForm = {
+          copies: job.copies || '',
+          pcmid: job.pcmid || '',
+          duplex: job.duplex || '',
+        };
+      },
+
+      openDelete(job, url) {
+        this.openMenuJobId = null;
+        this.deleteJob = job;
+        this.deleteUrl = url;
+      },
+
+      async submitForm(form, opts = {}) {
+        const buttons = Array.from(form.querySelectorAll('button[type="submit"]'));
+        buttons.forEach((b) => { b.disabled = true; });
+        try {
+          const resp = await fetch(form.action, {
+            method: 'POST',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            body: new FormData(form),
+          });
+          let data = null;
+          try {
+            data = await resp.json();
+          } catch (_) {
+            data = null;
+          }
+          if (resp.ok && data && data.ok) {
+            this.showToast(data.message || 'Done.', 'success');
+            if (opts.closeModal === 'edit') this.editingJob = null;
+            if (opts.closeModal === 'delete') this.deleteJob = null;
+            this.openMenuJobId = null;
+            this.refreshNow(true);
+          } else {
+            const err = (data && data.error) || `Request failed (HTTP ${resp.status}).`;
+            this.showToast(err, 'error');
+          }
+        } catch (_) {
+          this.showToast('Network error talking to Ember.', 'error');
+        } finally {
+          buttons.forEach((b) => { b.disabled = false; });
+        }
+      },
+
+      async updateCopies(input, url, csrfToken) {
+        const val = parseInt(input.value, 10);
+        if (!Number.isFinite(val) || val < 1) {
+          this.showToast('Copies must be at least 1.', 'error');
+          return;
+        }
+        input.disabled = true;
+        try {
+          const resp = await fetch(url, {
+            method: 'POST',
+            headers: {
+              'X-CSRFToken': csrfToken,
+              'X-Requested-With': 'XMLHttpRequest',
+              'Content-Type': 'application/x-www-form-urlencoded',
+            },
+            body: 'copies=' + encodeURIComponent(String(val)),
+          });
+          let data = null;
+          try {
+            data = await resp.json();
+          } catch (_) {
+            data = null;
+          }
+          if (resp.ok && data && data.ok) {
+            this.showToast('Copies saved.', 'success');
+            this.refreshNow(false);
+          } else {
+            this.showToast((data && data.error) || 'Save failed.', 'error');
+          }
+        } catch (_) {
+          this.showToast('Save failed.', 'error');
+        } finally {
+          input.disabled = false;
+        }
+      },
+    }));
+  });
+</script>
 {% endblock %}

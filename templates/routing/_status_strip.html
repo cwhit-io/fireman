@@ -1,10 +1,10 @@
-{% if fiery_available %}
-<div class="flex items-center gap-x-4 px-4 py-1.5 mb-4 rounded-lg bg-base-200/60 border border-base-300/50 text-xs"
+<div class="flex flex-wrap items-center gap-x-4 gap-2 px-4 py-2 mb-4 rounded-lg bg-base-200/60 border border-base-300/50 text-xs"
      id="status-strip"
      hx-get="{% url 'routing:fiery_console_status' %}"
-     hx-trigger="every 5s"
+     hx-trigger="every 10s, refreshConsole from:body"
      hx-swap="outerHTML">
 
+  {% if fiery_available %}
   {# Printer state #}
   <div class="flex items-center gap-1.5">
     <span class="relative flex h-2 w-2">
@@ -22,9 +22,6 @@
     <span class="font-semibold {% if printer_status.printer_state == 'Paper needed' %}text-error{% endif %}">{{ printer_status.printer_state }}</span>
   </div>
 
-  {# Divider #}
-  <span class="text-base-content/20">│</span>
-
   {# Active job — shown when something is printing/processing/waiting #}
   {% if printer_status.active_job %}
   <span class="text-base-content/20">│</span>
@@ -35,7 +32,10 @@
     {% if printer_status.active_job.paper_status == 'missing' %}
     <span class="text-error shrink-0" title="Paper not loaded">⚠️</span>
     {% endif %}
-    <form method="post" action="{% url 'routing:fiery_job_action' printer_status.active_job.id %}" class="shrink-0">
+    <form method="post"
+          action="{% url 'routing:fiery_job_action' printer_status.active_job.id %}"
+          @submit.prevent="submitForm($el)"
+          class="shrink-0">
       {% csrf_token %}
       <input type="hidden" name="action" value="cancel">
       <button type="submit" class="btn btn-xs btn-error btn-outline" title="Cancel this job">✕ Cancel</button>
@@ -44,6 +44,7 @@
   {% endif %}
 
   {# Queue size #}
+  <span class="text-base-content/20">│</span>
   <div class="flex items-center gap-1">
     <span class="text-base-content/50">Queue</span>
     <span class="font-semibold tabular-nums">{{ printer_status.queue_size }}</span>
@@ -67,7 +68,7 @@
   <span class="text-base-content/20">│</span>
   <div class="flex items-center gap-1.5">
     {% if printer_status.paper_blocked %}
-    <span class="text-error font-medium">{{ printer_status.paper_blocked }} job{% if printer_status.paper_blocked != 1 %}s{% endif %} need{% if printer_status.paper_blocked == 1 %}s{% endif %} paper</span>
+    <span class="text-error font-medium">{{ printer_status.paper_blocked }} active job{% if printer_status.paper_blocked != 1 %}s{% endif %} need{% if printer_status.paper_blocked == 1 %}s{% endif %} paper</span>
     {% endif %}
     {% for toner in printer_status.low_toners %}
     <span class="text-error font-medium">Low {{ toner.short }}</span>
@@ -78,11 +79,19 @@
   </div>
   {% endif %}
 
-  {# Last-updated counter — resets each time HTMX swaps this strip #}
+  {% else %}
+  <div class="flex items-center gap-1.5 text-warning">
+    <span class="relative inline-flex rounded-full h-2 w-2 bg-warning"></span>
+    <span class="font-semibold">
+      {% if fiery_configured %}Fiery unreachable — retrying…{% else %}Fiery not configured{% endif %}
+    </span>
+  </div>
+  {% endif %}
+
+  {# Last-updated counter — cleaned up cleanly on HTMX swap #}
   <div class="ml-auto text-base-content/30"
-       x-data="{ seconds: 0 }" x-init="setInterval(() => seconds++, 1000)">
+       x-data="{ seconds: 0, _t: null, init() { this._t = setInterval(() => this.seconds++, 1000); }, destroy() { if (this._t) clearInterval(this._t); } }">
     <span x-text="seconds + 's ago'">0s ago</span>
   </div>
 
 </div>
-{% endif %}
