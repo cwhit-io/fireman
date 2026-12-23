@@ -196,9 +196,9 @@ MEDIA_MOUNT_POINT = Path(_media_mount) if _media_mount else MEDIA_ROOT
 FIERY_PRINT_USER = env("FIERY_PRINT_USER", default="Ember")
 
 # Fiery routing transport feature flag:
-#   "cups" (default) — existing CUPS lpr/lp path
-#   "api"            — Fiery REST API v5 Hold-only path
-FIERY_TRANSPORT = env("FIERY_TRANSPORT", default="cups").strip().lower() or "cups"
+#   "api" (default)  — Fiery REST API v5 Hold-only path
+#   "cups"           — legacy CUPS lpr/lp fallback path
+FIERY_TRANSPORT = env("FIERY_TRANSPORT", default="api").strip().lower() or "api"
 if FIERY_TRANSPORT not in {"cups", "api"}:
     raise ImproperlyConfigured(
         f"Invalid FIERY_TRANSPORT={FIERY_TRANSPORT!r}; expected 'cups' or 'api'."

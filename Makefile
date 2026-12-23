@@ -205,7 +205,7 @@ reset: clean setup ## Full teardown and rebuild (clean + setup)
 
 # ─── Docker ────────────────────────────────────────────────────────────────────
 
-docker-build: ## Build Docker images (app, cups, mcp)
+docker-build: ## Build Docker images (app, mcp)
 	docker compose build
 
 docker-up: ## Start production Docker stack (detached)
@@ -225,9 +225,6 @@ docker-shell: ## Open a shell in the web container
 
 docker-manage: ## Run a manage.py command in the web container (usage: make docker-manage cmd="migrate")
 	docker compose exec web python manage.py $(cmd)
-
-docker-test-cups: ## Verify web container can reach the CUPS sidecar queue
-	docker compose exec web lpstat -p fiery_hold
 
 # ─── Assets ────────────────────────────────────────────────────────────────────
 

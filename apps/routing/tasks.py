@@ -18,8 +18,9 @@ def reconcile_printer_status_task() -> dict:
 def send_job_task(job_id: str, duplex_override: str | None = None) -> dict | None:
     """Send the imposed PDF for a job to the Fiery using its resolved JobSpec.
 
-    Dispatches via CUPS (default ``FIERY_TRANSPORT="cups"``) or Fiery REST API v5
-    Hold-only mode (``FIERY_TRANSPORT="api"``).
+    Dispatches via Fiery REST API v5 Hold-only mode (default
+    ``FIERY_TRANSPORT="api"``) or legacy CUPS fallback
+    (``FIERY_TRANSPORT="cups"``).
 
     *duplex_override* (simplex / duplex_long / duplex_short) overrides the
     profile's duplex for this send only.

@@ -10,7 +10,6 @@ x-app-env: &app-env
   DEBUG: ${DEBUG:-False}
   DATABASE_URL: postgres://${POSTGRES_USER:-fireman}:${POSTGRES_PASSWORD:-fireman}@db:5432/${POSTGRES_DB:-fireman}
   REDIS_URL: redis://redis:6379/0
-  CUPS_SERVER: ${CUPS_SERVER:-cups:631}
   MEDIA_ROOT: ${MEDIA_ROOT:-/mnt/ember-media/media}
   MEDIA_MOUNT_POINT: ${MEDIA_MOUNT_POINT:-/mnt/ember-media}
   PRINTER_ASSETS_DIR: /app/runtime/printer-assets
@@ -56,21 +55,6 @@ services:
       timeout: 3s
       retries: 5
 
-  cups:
-    image: ${CUPS_IMAGE:-ghcr.io/cwhit-io/fireman-cups:latest}
-    build:
-      context: ./docker/cups
-      dockerfile: Dockerfile
-      additional_contexts:
-        ppd: ./assets/printer/ppd
-    restart: unless-stopped
-    environment:
-      FIERY_IP: ${FIERY_IP:-10.10.96.103}
-      CUPS_QUEUE_NAME: ${CUPS_QUEUE_NAME:-fiery_hold}
-      FIERY_LPD_URI: ${FIERY_LPD_URI:-}
-    volumes:
-      - cups_spool:/var/spool/cups
-
   web:
     image: ${APP_IMAGE:-ghcr.io/cwhit-io/fireman:latest}
     build: *app-build
@@ -88,8 +72,6 @@ services:
       db:
         condition: service_healthy
       redis:
-        condition: service_healthy
-      cups:
         condition: service_healthy
 
   worker:
@@ -126,8 +108,6 @@ services:
       db:
         condition: service_healthy
       redis:
-        condition: service_healthy
-      cups:
         condition: service_healthy
 
   beat:
@@ -209,7 +189,6 @@ services:
 volumes:
   postgres_data:
   celery_beat_state:
-  cups_spool:
   mcp_data:
   caddy_data:
   caddy_config:

@@ -483,8 +483,8 @@ class TestMapPresetToFieryAttributes:
 
 
 class TestTransportFeatureFlagAndHealth:
-    def test_default_transport_is_cups(self, settings):
-        assert get_fiery_transport() == "cups"
+    def test_default_transport_is_api(self, settings):
+        assert get_fiery_transport() == "api"
 
     def test_cups_transport_keeps_lp_and_lpr_paths_untouched(self, settings, tmp_path):
         settings.FIERY_TRANSPORT = "cups"

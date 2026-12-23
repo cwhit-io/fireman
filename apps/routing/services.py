@@ -305,11 +305,11 @@ def send_to_fiery_ipp(
 
 
 def get_fiery_transport() -> str:
-    """Return the active Fiery routing transport ('cups' or 'api')."""
+    """Return the active Fiery routing transport ('api' or legacy 'cups')."""
     from django.conf import settings
 
     transport = (
-        str(getattr(settings, "FIERY_TRANSPORT", "cups") or "cups").strip().lower()
+        str(getattr(settings, "FIERY_TRANSPORT", "api") or "api").strip().lower()
     )
     if transport not in {"cups", "api"}:
         raise ValueError(
