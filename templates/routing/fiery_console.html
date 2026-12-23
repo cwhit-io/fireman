@@ -255,10 +255,15 @@
       },
 
       async submitForm(form, opts = {}) {
+        const url = form.getAttribute('action');
+        if (!url) {
+          this.showToast('Missing action URL.', 'error');
+          return;
+        }
         const buttons = Array.from(form.querySelectorAll('button[type="submit"]'));
         buttons.forEach((b) => { b.disabled = true; });
         try {
-          const resp = await fetch(form.action, {
+          const resp = await fetch(url, {
             method: 'POST',
             headers: { 'X-Requested-With': 'XMLHttpRequest' },
             body: new FormData(form),
