@@ -829,13 +829,17 @@ def get_fiery_trays_cached(
 def _stock_names_by_pcmid() -> dict[str, str]:
     from apps.estimates.models import PaperStock
 
-    return {
-        str(pcmid).strip(): name
-        for pcmid, name in PaperStock.objects.exclude(fiery_pcmid="").values_list(
-            "fiery_pcmid", "name"
-        )
-        if str(pcmid or "").strip()
-    }
+    mapping: dict[str, str] = {}
+    rows = (
+        PaperStock.objects.exclude(fiery_pcmid="")
+        .order_by("-active", "id")
+        .values_list("fiery_pcmid", "name")
+    )
+    for pcmid, name in rows:
+        key = str(pcmid or "").strip()
+        if key and key not in mapping:
+            mapping[key] = name
+    return mapping
 
 
 def _dims_close(
