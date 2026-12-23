@@ -1097,6 +1097,13 @@ class FieryClient:
         if not cleaned and not pcmid_value and not preset_value:
             raise FieryValidationError("attributes must be a non-empty dictionary.")
 
+        # Verified live on Fiery-C4070: PUT /jobs/{id}?pcmid=... with an empty
+        # {"attributes": {}} silently returns {"attributes": False, "pcmid": False}.
+        # Always include a harmless InputSlot=AutoSelect attribute when only pcmid
+        # is being updated so Fiery applies the paper catalog entry reliably.
+        if pcmid_value and not cleaned:
+            cleaned["InputSlot"] = "AutoSelect"
+
         kwargs: dict[str, Any] = {"json": {"attributes": cleaned}}
         params: dict[str, str] = {}
         if pcmid_value:
@@ -1110,7 +1117,20 @@ class FieryClient:
             f"/live/api/v5/jobs/{clean_id}",
             **kwargs,
         )
-        return payload if isinstance(payload, dict) else {"data": payload}
+        if isinstance(payload, dict):
+            data = payload.get("data")
+            item = data.get("item") if isinstance(data, dict) else None
+            if isinstance(item, dict):
+                if pcmid_value and item.get("pcmid") is False:
+                    raise FieryApiError(
+                        f"Fiery rejected paper catalog (pcmid={pcmid_value}) update for job {clean_id}."
+                    )
+                if cleaned and item.get("attributes") is False:
+                    raise FieryApiError(
+                        f"Fiery rejected attribute update for job {clean_id}."
+                    )
+            return payload
+        return {"data": payload}
 
     def set_job_queue(
         self, job_id: str, queue: str, action: str | None = None

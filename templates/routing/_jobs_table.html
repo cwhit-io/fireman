@@ -3,6 +3,8 @@
      hx-trigger="every 20s, refreshConsole from:body"
      hx-swap="outerHTML">
 
+  {{ trays_json|json_script:"console-trays-data" }}
+
   {% if jobs %}
   <div class="overflow-x-auto">
     <table class="table table-sm table-fixed w-full">
@@ -52,12 +54,26 @@
             {% if job.media_size or job.media_type %}
             <div class="flex items-center gap-1">
               {% if job.paper_status == 'missing' %}
-              <span class="text-error shrink-0" title="Paper not loaded in any tray — change the paper selection in Fiery Command WorkStation">⚠️</span>
+                {% if trays_available and not job.is_active and job.simplified_state != 'master' %}
+                <button type="button"
+                        @click.stop="openMatchTray({ id: '{{ job.id|escapejs }}', title: '{{ job.title|escapejs }}', state: '{{ job.simplified_state|escapejs }}', paperStatus: 'missing', mediaSize: '{{ job.media_size|escapejs }}', mediaTypeLabel: '{{ job.media_type_label|escapejs }}', weightDisplay: '{{ job.weight_display|escapejs }}', weightMid: {{ job.weight_mid|default:'null' }}, normSize: '{{ job.norm_size|escapejs }}', dimsPt: {% if job.dims_pt %}[{{ job.dims_pt.0 }}, {{ job.dims_pt.1 }}]{% else %}null{% endif %}, pcmid: '{{ job.pcmid|escapejs }}' }, '{% url 'routing:fiery_job_match_tray' job.id %}')"
+                        class="btn btn-xs btn-error shrink-0"
+                        title="Paper not loaded — click to match a loaded tray">⚠️ Match</button>
+                {% else %}
+                <span class="text-error shrink-0" title="Paper not loaded in any tray">⚠️</span>
+                {% endif %}
               {% elif job.paper_status != 'unknown' %}
-              <span class="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-green-700 text-white text-[10px] font-bold leading-none shrink-0"
-                    title="Paper loaded in {{ job.paper_status }}">{{ job.paper_status }}</span>
+                {% if trays_available and not job.is_active and job.simplified_state != 'master' %}
+                <button type="button"
+                        @click.stop="openMatchTray({ id: '{{ job.id|escapejs }}', title: '{{ job.title|escapejs }}', state: '{{ job.simplified_state|escapejs }}', paperStatus: '{{ job.paper_status|escapejs }}', mediaSize: '{{ job.media_size|escapejs }}', mediaTypeLabel: '{{ job.media_type_label|escapejs }}', weightDisplay: '{{ job.weight_display|escapejs }}', weightMid: {{ job.weight_mid|default:'null' }}, normSize: '{{ job.norm_size|escapejs }}', dimsPt: {% if job.dims_pt %}[{{ job.dims_pt.0 }}, {{ job.dims_pt.1 }}]{% else %}null{% endif %}, pcmid: '{{ job.pcmid|escapejs }}' }, '{% url 'routing:fiery_job_match_tray' job.id %}')"
+                        class="btn btn-xs btn-success font-mono font-bold shrink-0"
+                        title="Loaded in {{ job.paper_status }} — click to switch paper tray">{{ job.paper_status }}</button>
+                {% else %}
+                <span class="badge badge-success badge-sm font-mono font-bold shrink-0"
+                      title="Paper loaded in {{ job.paper_status }}">{{ job.paper_status }}</span>
+                {% endif %}
               {% endif %}
-              <span class="truncate" title="{{ job.media_size }}{% if job.media_type %} · {{ job.media_type }}{% endif %}">{{ job.media_size }}{% if job.media_type %} · {{ job.media_type }}{% endif %}</span>
+              <span class="truncate" title="{{ job.media_size }}{% if job.media_type %} · {{ job.media_type }}{% endif %}{% if job.weight_display %} · {{ job.weight_display }}{% endif %}">{{ job.media_size }}{% if job.media_type %} · {{ job.media_type }}{% endif %}</span>
             </div>
             {% else %}
             <span class="text-base-content/40">—</span>
@@ -139,6 +155,11 @@
                       <button type="submit" class="block w-full text-left px-3 py-2 hover:bg-base-200 cursor-pointer">Hold</button>
                     </form>
                     <div class="border-t border-base-300 my-1"></div>
+                    {% if trays_available and not job.is_active %}
+                    <button type="button"
+                            @click="openMatchTray({ id: '{{ job.id|escapejs }}', title: '{{ job.title|escapejs }}', state: '{{ job.simplified_state|escapejs }}', paperStatus: '{{ job.paper_status|escapejs }}', mediaSize: '{{ job.media_size|escapejs }}', mediaTypeLabel: '{{ job.media_type_label|escapejs }}', weightDisplay: '{{ job.weight_display|escapejs }}', weightMid: {{ job.weight_mid|default:'null' }}, normSize: '{{ job.norm_size|escapejs }}', dimsPt: {% if job.dims_pt %}[{{ job.dims_pt.0 }}, {{ job.dims_pt.1 }}]{% else %}null{% endif %}, pcmid: '{{ job.pcmid|escapejs }}' }, '{% url 'routing:fiery_job_match_tray' job.id %}')"
+                            class="block w-full text-left px-3 py-2 hover:bg-base-200 cursor-pointer">📄 Switch Paper Tray</button>
+                    {% endif %}
                     <button type="button"
                             @click="openEdit({ id: '{{ job.id|escapejs }}', title: '{{ job.title|escapejs }}', copies: '{{ job.copies|default:''|escapejs }}', pcmid: '{{ job.pcmid|escapejs }}', duplex: '{{ job.duplex_key|escapejs }}' }, '{% url 'routing:fiery_job_update' job.id %}')"
                             class="block w-full text-left px-3 py-2 hover:bg-base-200 cursor-pointer">✏️ Edit Attributes</button>

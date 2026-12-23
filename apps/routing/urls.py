@@ -35,6 +35,11 @@ urlpatterns = [
         fiery_console.fiery_job_update,
         name="fiery_job_update",
     ),
+    path(
+        "fiery-console/job/<str:job_id>/match-tray/",
+        fiery_console.fiery_job_match_tray,
+        name="fiery_job_match_tray",
+    ),
     # Retired screens redirect so bookmarks do not 404
     path("", RedirectView.as_view(url="/", permanent=False), name="list"),
     path("new/", RedirectView.as_view(url="/", permanent=False), name="create"),

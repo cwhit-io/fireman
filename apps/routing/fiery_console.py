@@ -33,6 +33,7 @@ from .fiery_api import (
     validate_job_id,
 )
 from .fiery_readback import (
+    _MEDIA_TYPE_LABELS,
     _dims_close,
     _normalize_media_type,
     _normalize_print_size,
@@ -65,6 +66,7 @@ CONSOLE_JOB_FIELDS = (
     "EFMediaWeight",
     "pcmid",
     "EFPCMID",
+    "InputSlot",
     "EFDuplex",
     "duplex printed",
     "EFColorMode",
@@ -125,6 +127,149 @@ _CUSTOM_DIM_RE = re.compile(
     r"(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)\s*(mm|in|pt)?",
     re.IGNORECASE,
 )
+
+# Normalized standard Fiery PageSize names -> (short_pt, long_pt) for dimension
+# comparison against loaded trays (including trays with PageSize="custom").
+_STANDARD_SIZE_DIMS_PT: dict[str, tuple[float, float]] = {
+    "letter": (612.0, 792.0),
+    "letterr": (612.0, 792.0),
+    "8.5x11": (612.0, 792.0),
+    "legal": (612.0, 1008.0),
+    "8.5x14": (612.0, 1008.0),
+    "statement": (396.0, 612.0),
+    "5.5x8.5": (396.0, 612.0),
+    "tabloid": (792.0, 1224.0),
+    "ledger": (792.0, 1224.0),
+    "11x17": (792.0, 1224.0),
+    "tabloidextra": (864.0, 1296.0),
+    "12x18": (864.0, 1296.0),
+    "13x19": (936.0, 1368.0),
+    "sra3": (907.1, 1275.6),
+    "a4": (595.3, 841.9),
+    "a3": (841.9, 1190.6),
+}
+
+_SIZE_WILDCARD = frozenset({"", "any", "none", "def", "default", "auto", "custom"})
+
+
+def _format_weight(raw: Any) -> str:
+    """Format a Fiery weight bucket like ``257_300`` as ``257–300 gsm``."""
+    text = str(raw or "").strip()
+    if not text or text.lower() in _SIZE_WILDCARD:
+        return ""
+    return f"{text.replace('_', '–')} gsm"
+
+
+def _weight_midpoint_gsm(raw: Any) -> int | None:
+    """Return numeric midpoint in gsm for a Fiery weight bucket (e.g. ``257_300`` -> 278)."""
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    nums = [int(n) for n in re.findall(r"\d+", text)]
+    if not nums:
+        return None
+    return sum(nums) // len(nums)
+
+
+def _tray_code(tray) -> str:
+    """Return short tray code like ``T4`` for a :class:`LoadedTray`."""
+    match = re.search(r"(\d+)", tray.name or "")
+    return f"T{match.group(1)}" if match else "T?"
+
+
+def _dims_display(dims: tuple[float, float] | None, page_size: str = "") -> str:
+    """Human-readable sheet dimensions like ``13×19`` or ``8.5×11``."""
+    if dims:
+        w = round(min(dims) / 72.0, 2)
+        h = round(max(dims) / 72.0, 2)
+        w_s = f"{w:.2f}".rstrip("0").rstrip(".")
+        h_s = f"{h:.2f}".rstrip("0").rstrip(".")
+        return f"{w_s}×{h_s}"
+    if page_size and page_size.lower() != "custom":
+        return page_size
+    return ""
+
+
+def _job_dims_pt(row: dict[str, Any]) -> tuple[float, float] | None:
+    """Extract a job's requested sheet dimensions in points, if determinable."""
+    for key in ("media size", "mediaSize", "PageSize", "EFPrintSize"):
+        raw = str(row.get(key) or "").strip()
+        if not raw:
+            continue
+        norm = _normalize_print_size(raw)
+        if norm in _STANDARD_SIZE_DIMS_PT:
+            return _STANDARD_SIZE_DIMS_PT[norm]
+        if "custom" in raw.lower() or "mm" in raw.lower() or "x" in raw.lower():
+            parsed = _parse_custom_dims_pt(raw)
+            if parsed is not None:
+                return parsed
+    return None
+
+
+def _tray_size_relation(job_row: dict[str, Any], tray) -> str:
+    """Compare a job's requested sheet size against *tray*.
+
+    Returns ``"same"``, ``"mismatch"``, or ``"unknown"`` (when the job has no
+    identifiable sheet size).
+    """
+    job_dims = _job_dims_pt(job_row)
+    tray_dims = tray.dimensions
+    if job_dims is not None and tray_dims is not None:
+        return "same" if _dims_close(job_dims, tray_dims) else "mismatch"
+
+    job_size = ""
+    for key in ("media size", "mediaSize", "PageSize", "EFPrintSize"):
+        val = _normalize_print_size(str(job_row.get(key) or ""))
+        if val and val not in _SIZE_WILDCARD:
+            job_size = val
+            break
+    tray_size = _normalize_print_size(tray.page_size)
+    if job_size and tray_size and tray_size not in _SIZE_WILDCARD:
+        return "same" if job_size == tray_size else "mismatch"
+    return "unknown"
+
+
+def _serialize_trays_for_ui(trays: list) -> list[dict[str, Any]]:
+    """Serialize loaded/empty trays into JSON-safe dicts for the Match Tray modal."""
+    serialized: list[dict[str, Any]] = []
+    for tray in trays:
+        match = re.search(r"(\d+)", tray.name or "")
+        num = int(match.group(1)) if match else None
+        norm_type = _normalize_media_type(tray.media_type)
+        type_label = _MEDIA_TYPE_LABELS.get(norm_type, tray.media_type)
+        weight_mid = _weight_midpoint_gsm(tray.media_weight)
+        weight_class = (
+            "cover"
+            if (weight_mid is not None and weight_mid >= 200)
+            else ("text" if weight_mid is not None else "")
+        )
+        size_disp = _dims_display(tray.dimensions, tray.page_size)
+        serialized.append(
+            {
+                "name": tray.name,
+                "number": num,
+                "code": _tray_code(tray),
+                "label": tray.label,
+                "short_label": tray.short_label,
+                "stock_name": tray.stock_name or f"{size_disp} {type_label}".strip(),
+                "level": tray.level,
+                "is_empty": tray.is_empty,
+                "pcmid": tray.pcmid,
+                "page_size": tray.page_size,
+                "norm_size": _normalize_print_size(tray.page_size),
+                "dimensions": list(tray.dimensions) if tray.dimensions else None,
+                "size_display": size_disp,
+                "media_type": tray.media_type,
+                "norm_type": norm_type,
+                "media_type_label": type_label,
+                "media_weight": tray.media_weight,
+                "weight_display": _format_weight(tray.media_weight),
+                "weight_mid": weight_mid,
+                "weight_class": weight_class,
+                "media_color": tray.media_color,
+            }
+        )
+    return serialized
 
 
 def _invalidate_console_caches() -> None:
@@ -318,6 +463,13 @@ def _normalize_job_row(row: dict[str, Any]) -> dict[str, Any]:
         row.get("EFDuplex"), row.get("duplex printed")
     )
 
+    media_size = str(first("media size", "mediaSize", "PageSize") or "")
+    media_type = str(first("media type", "mediaType", "EFMediaType") or "")
+    media_weight = str(first("EFMediaWeight") or "")
+    norm_type = _normalize_media_type(media_type)
+    job_dims = _job_dims_pt(row)
+    weight_mid = _weight_midpoint_gsm(media_weight)
+
     return {
         "id": str(first("id") or ""),
         "title": str(first("title") or "(untitled)"),
@@ -327,8 +479,14 @@ def _normalize_job_row(row: dict[str, Any]) -> dict[str, Any]:
         "raw_status": raw_status,
         "copies": first("num copies", "NumCopies", "copies"),
         "pages": first("num pages"),
-        "media_size": str(first("media size", "mediaSize", "PageSize") or ""),
-        "media_type": str(first("media type", "mediaType", "EFMediaType") or ""),
+        "media_size": media_size,
+        "media_type": media_type,
+        "media_type_label": _MEDIA_TYPE_LABELS.get(norm_type, media_type),
+        "media_weight": media_weight,
+        "weight_display": _format_weight(media_weight),
+        "weight_mid": weight_mid,
+        "norm_size": _normalize_print_size(media_size),
+        "dims_pt": list(job_dims) if job_dims else None,
         "pcmid": str(first("pcmid", "EFPCMID") or ""),
         "duplex": duplex_display,
         "duplex_key": duplex_key,
@@ -447,7 +605,14 @@ def _check_job_paper(job_row: dict[str, Any], trays: list) -> str:
             if _type_and_weight_ok(tray):
                 return _tray_number(tray)
 
-    # Strategy 3: media type only match (when size is Custom/unavailable with no dims)
+    # Strategy 3: explicit InputSlot match when no pcmid is set and media matches
+    input_slot = first("InputSlot")
+    if not pcmid and input_slot and input_slot.lower() not in ("autoselect", *wildcard):
+        for tray in loaded_trays:
+            if tray.name.lower() == input_slot.lower() and _type_and_weight_ok(tray):
+                return _tray_number(tray)
+
+    # Strategy 4: media type only match (when size is Custom/unavailable with no dims)
     if (
         custom_dims is None
         and req_type
@@ -628,6 +793,7 @@ def _build_console_context(request) -> dict[str, Any]:
         "fiery_configured": fiery_api_configured(),
         "trays": trays,
         "trays_by_number": _trays_by_number(trays),
+        "trays_json": _serialize_trays_for_ui(trays),
         "trays_available": trays_available,
         "queue_actions": QUEUE_ACTIONS,
         "printer_status": printer_status,
@@ -821,3 +987,129 @@ def fiery_job_update(request, job_id: str):
     except FieryApiError as exc:
         logger.warning("Fiery job update failed (job=%s): %s", clean_id, exc)
         return _respond(False, str(exc) or "Fiery request failed")
+
+
+@staff_member_required
+@require_POST
+def fiery_job_match_tray(request, job_id: str):
+    """Switch a Fiery job's paper settings to match a currently loaded tray.
+
+    Guards enforced server-side:
+    1. Exact job_id validation.
+    2. Fresh Fiery tray check — rejects unknown or empty trays.
+    3. Blocks active (printing/waiting/ripping) and FreeForm master jobs.
+    4. Blocks different sheet sizes unless ``allow_size_mismatch=1`` is sent.
+    5. Applies the tray's full media identity (catalog ``pcmid`` when linked,
+       or ``EFPCMID=""`` + explicit media type/weight/color/slot when unlinked)
+       so C4070 fuser temperature/transfer settings match the physical stock.
+    """
+    is_ajax = request.headers.get("X-Requested-With") == "XMLHttpRequest"
+
+    def _respond(ok: bool, message: str = "", extra: dict[str, Any] | None = None):
+        if is_ajax:
+            body: dict[str, Any] = {
+                "ok": ok,
+                "message": message if ok else "",
+                "error": "" if ok else message,
+                "job_id": job_id,
+            }
+            if extra:
+                body.update(extra)
+            return JsonResponse(body, status=200 if ok else 400)
+        if ok:
+            messages.success(request, message)
+        elif message:
+            messages.error(request, message)
+        return _console_redirect(request)
+
+    try:
+        clean_id = validate_job_id(job_id)
+    except FieryValidationError as exc:
+        return _respond(False, str(exc))
+
+    tray_name = request.POST.get("tray", "").strip()
+    if not tray_name:
+        return _respond(False, "No paper tray selected.")
+
+    # Re-fetch fresh tray status so we never switch to a stale or empty tray.
+    trays, trays_ok = get_fiery_trays_cached(use_cache=False)
+    if not trays_ok:
+        return _respond(False, "Could not read live printer trays from Fiery.")
+
+    target_tray = next(
+        (t for t in trays if t.name.lower() == tray_name.lower()),
+        None,
+    )
+    if target_tray is None:
+        return _respond(False, f"Tray {tray_name!r} was not found on the Fiery.")
+    if target_tray.is_empty:
+        return _respond(
+            False,
+            f"{target_tray.label} is empty — load paper before switching this job.",
+        )
+
+    try:
+        client = get_pooled_fiery_client()
+        job = client.get_job(clean_id)
+    except FieryApiError as exc:
+        logger.warning("Fiery get_job failed before tray match (job=%s): %s", clean_id, exc)
+        return _respond(False, str(exc) or "Could not load job from Fiery.")
+
+    job_state = _classify_job_state(job)
+    if job_state in _ACTIVE_STATES:
+        return _respond(
+            False,
+            "Cannot switch paper while job is actively printing or processing. Cancel or Hold it first.",
+        )
+    if job_state == "master":
+        return _respond(False, "Cannot switch paper on a FreeForm master.")
+
+    size_rel = _tray_size_relation(job, target_tray)
+    allow_mismatch = request.POST.get("allow_size_mismatch", "").strip() == "1"
+    if size_rel == "mismatch" and not allow_mismatch:
+        return _respond(
+            False,
+            f"{target_tray.label} has a different sheet size and may clip artwork. Confirm size mismatch to continue.",
+            {"size_mismatch": True},
+        )
+
+    # Apply the tray's full media identity so fuser/transfer settings match.
+    try:
+        if target_tray.pcmid:
+            client.update_job_attributes(
+                clean_id,
+                {"InputSlot": "AutoSelect"},
+                pcmid=target_tray.pcmid,
+            )
+        else:
+            attrs: dict[str, str] = {
+                "EFPCMID": "",
+                "InputSlot": target_tray.name,
+            }
+            if target_tray.media_type:
+                attrs["EFMediaType"] = target_tray.media_type
+            if target_tray.media_weight:
+                attrs["EFMediaWeight"] = target_tray.media_weight
+            if target_tray.media_color:
+                attrs["EFMediaColor"] = target_tray.media_color
+            if (
+                target_tray.page_size
+                and target_tray.page_size.lower() not in _SIZE_WILDCARD
+            ):
+                attrs["PageSize"] = target_tray.page_size
+            client.update_job_attributes(clean_id, attrs)
+    except FieryValidationError as exc:
+        return _respond(False, str(exc))
+    except FieryApiError as exc:
+        logger.warning(
+            "Fiery tray match failed (job=%s tray=%s): %s",
+            clean_id,
+            target_tray.name,
+            exc,
+        )
+        return _respond(False, str(exc) or "Fiery rejected paper tray update.")
+
+    _invalidate_console_caches()
+    code = _tray_code(target_tray)
+    msg = f"Switched paper to {code} ({target_tray.short_label})."
+    return _respond(True, msg, {"tray": target_tray.name, "tray_code": code})

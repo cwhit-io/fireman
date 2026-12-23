@@ -403,3 +403,289 @@ class TestConsoleViews:
 
         assert resp.status_code == 200
         assert "Valid Job.pdf" in resp.content.decode()
+
+
+class TestUpdateJobAttributesPcmid:
+    def test_pcmid_only_adds_autoselect_inputslot_for_fiery_v5(self):
+        session = mock.MagicMock(spec=requests.Session)
+        session.cookies = requests.cookies.RequestsCookieJar()
+        session.request.return_value = _mock_response(
+            200,
+            {"data": {"item": {"id": "A00244361.1.1", "attributes": True, "pcmid": True}}},
+        )
+        client = FieryClient("10.10.96.103", session=session)
+        client.update_job_attributes("A00244361.1.1", {}, pcmid="82442")
+
+        kwargs = session.request.call_args.kwargs
+        assert kwargs["params"] == {"pcmid": "82442"}
+        assert kwargs["json"] == {"attributes": {"InputSlot": "AutoSelect"}}
+
+    def test_raises_when_fiery_rejects_pcmid_update(self):
+        session = mock.MagicMock(spec=requests.Session)
+        session.cookies = requests.cookies.RequestsCookieJar()
+        session.request.return_value = _mock_response(
+            200,
+            {"data": {"item": {"id": "A00244361.1.1", "attributes": False, "pcmid": False}}},
+        )
+        client = FieryClient("10.10.96.103", session=session)
+
+        with pytest.raises(FieryApiError, match="pcmid=82442"):
+            client.update_job_attributes("A00244361.1.1", {}, pcmid="82442")
+
+
+@pytest.mark.django_db
+class TestMatchPaperTrayView:
+    @pytest.fixture(autouse=True)
+    def _clear_cache(self):
+        cache.clear()
+        yield
+        cache.clear()
+
+    @pytest.fixture
+    def staff_client(self, client, django_user_model):
+        user = django_user_model.objects.create_user(
+            username="staff_tray_test",
+            password="test-password-123",
+            is_staff=True,
+        )
+        client.force_login(user)
+        return client
+
+    def _trays(self):
+        return [
+            LoadedTray(
+                name="Tray2",
+                label="Tray 2",
+                level=100,
+                pcmid="55386",
+                dimensions=(612.0, 792.0),
+                media_type="Plain",
+                media_weight="81_91",
+                media_color="White",
+                page_size="Letter",
+                stock_name="8.5×11 Plain",
+            ),
+            LoadedTray(
+                name="Tray3",
+                label="Tray 3",
+                level=34,
+                pcmid="",
+                dimensions=(792.0, 1224.0),
+                media_type="CoatedMatteOffset",
+                media_weight="136_176",
+                media_color="Any",
+                page_size="Tabloid",
+            ),
+            LoadedTray(
+                name="Tray4",
+                label="Tray 4",
+                level=56,
+                pcmid="82442",
+                dimensions=(936.0, 1368.0),
+                media_type="CoatedMatteOffset",
+                media_weight="257_300",
+                media_color="Any",
+                page_size="13x19",
+                stock_name="13×19 100# Blazer Digital Satin Cover",
+            ),
+            LoadedTray(
+                name="Tray5",
+                label="Tray 5",
+                level=0,
+                pcmid="11",
+                dimensions=(936.0, 1368.0),
+                media_type="CoatedMatteOffset",
+                media_weight="136_176",
+                media_color="Any",
+                page_size="13x19",
+                stock_name="13×19 100# Blazer Digital Satin Text",
+            ),
+        ]
+
+    def test_matches_same_size_tray_with_pcmid(self, staff_client):
+        cache.set(fc.CONSOLE_JOBS_CACHE_KEY, {"rows": [], "available": True}, 60)
+        fake_client = mock.MagicMock()
+        fake_client.get_job.return_value = {
+            "id": "A00244361.1.1",
+            "status": "done spooling",
+            "pqm queue": "hold",
+            "PageSize": "13x19",
+            "EFMediaType": "Plain",
+            "EFPCMID": "114569",
+        }
+
+        with (
+            mock.patch.object(
+                fc, "get_fiery_trays_cached", return_value=(self._trays(), True)
+            ),
+            mock.patch.object(fc, "get_pooled_fiery_client", return_value=fake_client),
+        ):
+            resp = staff_client.post(
+                reverse("routing:fiery_job_match_tray", args=["A00244361.1.1"]),
+                {"tray": "Tray4"},
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+            )
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ok"] is True
+        assert body["tray_code"] == "T4"
+        fake_client.update_job_attributes.assert_called_once_with(
+            "A00244361.1.1",
+            {"InputSlot": "AutoSelect"},
+            pcmid="82442",
+        )
+        assert cache.get(fc.CONSOLE_JOBS_CACHE_KEY) is None
+
+    def test_matches_tray_without_pcmid_clears_efpcmid(self, staff_client):
+        fake_client = mock.MagicMock()
+        fake_client.get_job.return_value = {
+            "id": "A00244361.1.2",
+            "status": "done spooling",
+            "pqm queue": "hold",
+            "PageSize": "Tabloid",
+            "EFMediaType": "Plain",
+            "EFPCMID": "99999",
+        }
+
+        with (
+            mock.patch.object(
+                fc, "get_fiery_trays_cached", return_value=(self._trays(), True)
+            ),
+            mock.patch.object(fc, "get_pooled_fiery_client", return_value=fake_client),
+        ):
+            resp = staff_client.post(
+                reverse("routing:fiery_job_match_tray", args=["A00244361.1.2"]),
+                {"tray": "Tray3"},
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+            )
+
+        assert resp.status_code == 200
+        fake_client.update_job_attributes.assert_called_once_with(
+            "A00244361.1.2",
+            {
+                "EFPCMID": "",
+                "InputSlot": "Tray3",
+                "EFMediaType": "CoatedMatteOffset",
+                "EFMediaWeight": "136_176",
+                "EFMediaColor": "Any",
+                "PageSize": "Tabloid",
+            },
+        )
+
+    def test_rejects_empty_tray(self, staff_client):
+        fake_client = mock.MagicMock()
+        with (
+            mock.patch.object(
+                fc, "get_fiery_trays_cached", return_value=(self._trays(), True)
+            ),
+            mock.patch.object(fc, "get_pooled_fiery_client", return_value=fake_client),
+        ):
+            resp = staff_client.post(
+                reverse("routing:fiery_job_match_tray", args=["A00244361.1.1"]),
+                {"tray": "Tray5"},
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+            )
+
+        assert resp.status_code == 400
+        assert "empty" in resp.json()["error"].lower()
+        fake_client.update_job_attributes.assert_not_called()
+
+    def test_rejects_active_printing_job(self, staff_client):
+        fake_client = mock.MagicMock()
+        fake_client.get_job.return_value = {
+            "id": "A00244361.1.1",
+            "status": "printing",
+            "pqm queue": "print",
+            "PageSize": "13x19",
+        }
+        with (
+            mock.patch.object(
+                fc, "get_fiery_trays_cached", return_value=(self._trays(), True)
+            ),
+            mock.patch.object(fc, "get_pooled_fiery_client", return_value=fake_client),
+        ):
+            resp = staff_client.post(
+                reverse("routing:fiery_job_match_tray", args=["A00244361.1.1"]),
+                {"tray": "Tray4"},
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+            )
+
+        assert resp.status_code == 400
+        assert "actively" in resp.json()["error"].lower()
+        fake_client.update_job_attributes.assert_not_called()
+
+    def test_blocks_size_mismatch_without_confirmation_and_allows_with_flag(
+        self, staff_client
+    ):
+        fake_client = mock.MagicMock()
+        fake_client.get_job.return_value = {
+            "id": "A00244361.1.1",
+            "status": "done spooling",
+            "pqm queue": "hold",
+            "PageSize": "13x19",
+            "EFMediaType": "Plain",
+        }
+        with (
+            mock.patch.object(
+                fc, "get_fiery_trays_cached", return_value=(self._trays(), True)
+            ),
+            mock.patch.object(fc, "get_pooled_fiery_client", return_value=fake_client),
+        ):
+            blocked = staff_client.post(
+                reverse("routing:fiery_job_match_tray", args=["A00244361.1.1"]),
+                {"tray": "Tray2"},
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+            )
+            assert blocked.status_code == 400
+            assert blocked.json()["size_mismatch"] is True
+            fake_client.update_job_attributes.assert_not_called()
+
+            allowed = staff_client.post(
+                reverse("routing:fiery_job_match_tray", args=["A00244361.1.1"]),
+                {"tray": "Tray2", "allow_size_mismatch": "1"},
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+            )
+            assert allowed.status_code == 200
+            fake_client.update_job_attributes.assert_called_once_with(
+                "A00244361.1.1",
+                {"InputSlot": "AutoSelect"},
+                pcmid="55386",
+            )
+
+    def test_console_renders_match_button_and_clickable_tray_badge(self, staff_client):
+        sample_rows = [
+            {
+                "id": "A00244361.1.1",
+                "title": "Needs Paper.pdf",
+                "status": "done spooling",
+                "pqm queue": "hold",
+                "PageSize": "13x19",
+                "EFMediaType": "Plain",
+            },
+            {
+                "id": "A00244361.1.2",
+                "title": "Has Paper.pdf",
+                "status": "done spooling",
+                "pqm queue": "hold",
+                "PageSize": "Letter",
+                "EFMediaType": "Plain",
+            },
+        ]
+        with (
+            mock.patch.object(fc, "fiery_api_configured", return_value=True),
+            mock.patch.object(
+                fc, "get_fiery_trays_cached", return_value=(self._trays(), True)
+            ),
+            mock.patch.object(fc, "_fetch_console_jobs", return_value=(sample_rows, True)),
+            mock.patch.object(fc, "_fetch_devices_cached", return_value=([], True)),
+            mock.patch.object(fc, "get_sidebar_toners", return_value=[]),
+        ):
+            resp = staff_client.get(reverse("routing:fiery_console"))
+
+        assert resp.status_code == 200
+        html = resp.content.decode()
+        assert "console-trays-data" in html
+        assert "⚠️ Match" in html
+        assert "openMatchTray(" in html
+        assert "/match-tray/" in html
