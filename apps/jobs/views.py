@@ -1231,6 +1231,11 @@ class JobResendView(LoginRequiredMixin, View):
             messages.success(request, f"Job '{job.name}' sent to printer.")
             if tray_check is not None and tray_check.has_warning:
                 messages.warning(request, tray_check.warning)
+            if request.user.is_staff:
+                from apps.routing.fiery_console import _invalidate_console_caches
+
+                _invalidate_console_caches()
+                return redirect("routing:fiery_console")
         except Exception as exc:
             if job.status == PrintJob.Status.ROUTING:
                 job.status = PrintJob.Status.ERROR

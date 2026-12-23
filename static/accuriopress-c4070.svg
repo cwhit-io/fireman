@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 690" width="1080" height="690" font-family="Arial, Helvetica, sans-serif">
+  <defs>
+    <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1c2b8f"/>
+      <stop offset="1" stop-color="#0b1352"/>
+    </linearGradient>
+    <linearGradient id="grey" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#a3a5a7"/>
+      <stop offset="1" stop-color="#8e9092"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1080" height="690" fill="#ffffff"/>
+
+  <!-- floor shadow -->
+  <ellipse cx="540" cy="652" rx="520" ry="10" fill="#000" opacity="0.08"/>
+
+  <!-- ===== Left finisher (partial) ===== -->
+  <rect x="0" y="255" width="30" height="365" fill="#7f8184"/>
+  <rect x="30" y="195" width="177" height="425" fill="url(#grey)" stroke="#6d6f72" stroke-width="2"/>
+  <rect x="30" y="150" width="120" height="55" rx="6" fill="#4a4b4d"/>
+  <rect x="52" y="158" width="18" height="6" fill="#8a8c8e"/>
+  <rect x="172" y="258" width="16" height="66" fill="#c9cacc"/>
+  <rect x="0" y="258" width="10" height="66" fill="#c9cacc"/>
+
+  <!-- ===== Lower tray cabinet (trays 1 and 2) ===== -->
+  <rect x="226" y="500" width="326" height="125" fill="#2a2b2d"/>
+  <rect x="274" y="514" width="222" height="20" rx="3" fill="#1b1c1d"/>
+  <rect x="274" y="560" width="222" height="20" rx="3" fill="#1b1c1d"/>
+  <rect x="266" y="508" width="230" height="4" fill="#3f4042"/>
+  <text x="466" y="529" fill="#d9d9d9" font-size="13" text-anchor="middle">1</text>
+  <text x="466" y="575" fill="#d9d9d9" font-size="13" text-anchor="middle">2</text>
+  <line x1="226" y1="545" x2="552" y2="545" stroke="#4a4b4d" stroke-width="2"/>
+
+  <!-- ===== Main blue body ===== -->
+  <rect x="226" y="183" width="326" height="317" fill="url(#blue)" stroke="#0a0f3d" stroke-width="2"/>
+  <rect x="226" y="235" width="326" height="4" fill="#0a0f3d" opacity="0.6"/>
+  <line x1="470" y1="239" x2="470" y2="500" stroke="#0a0f3d" stroke-width="3"/>
+  <rect x="472" y="253" width="16" height="52" rx="3" fill="#2f46c4"/>
+  <rect x="226" y="470" width="326" height="18" fill="#2c3fb5"/>
+  <rect x="470" y="418" width="82" height="52" fill="#101a6e"/>
+
+  <!-- Konica Minolta mark -->
+  <circle cx="264" cy="264" r="9" fill="#1d62d8" stroke="#ffffff" stroke-width="2"/>
+  <text x="246" y="281" fill="#ffffff" font-size="6.5" letter-spacing="0.8">KONICA MINOLTA</text>
+
+  <!-- Model name -->
+  <text x="480" y="440" fill="#ffffff" font-size="11">AccurioPress</text>
+  <text x="480" y="453" fill="#ffffff" font-size="9">C4070</text>
+
+  <!-- ===== Scanner / ADF on top ===== -->
+  <path d="M244 205 L244 128 Q244 116 258 116 L498 116 Q504 116 504 124 L504 192 L360 192 L360 205 Z" fill="#3a3b3d"/>
+  <path d="M276 158 L330 128 L498 128 L498 150 L360 150 L360 192 L276 192 Z" fill="#505153"/>
+  <rect x="276" y="168" width="84" height="38" rx="5" fill="#4b4c4e"/>
+  <rect x="244" y="196" width="260" height="10" fill="#2e2f31"/>
+
+  <!-- ===== Control arm + monitor ===== -->
+  <rect x="505" y="92" width="74" height="16" rx="4" fill="#2e2f31"/>
+  <rect x="510" y="100" width="22" height="92" rx="4" fill="#2a2b2d"/>
+  <rect x="580" y="20" width="150" height="116" rx="6" fill="#3c3d3f"/>
+  <rect x="592" y="30" width="126" height="98" fill="#a9c6ee" stroke="#1f2a44" stroke-width="2"/>
+  <rect x="600" y="50" width="108" height="66" fill="#d7e3f6"/>
+  <rect x="598" y="34" width="112" height="10" fill="#3558a8"/>
+  <rect x="610" y="62" width="34" height="14" fill="#6c8dc8"/>
+  <rect x="656" y="62" width="34" height="14" fill="#6c8dc8"/>
+  <rect x="612" y="86" width="22" height="22" fill="#8aa6d6"/>
+  <rect x="640" y="86" width="22" height="22" fill="#8aa6d6"/>
+  <rect x="668" y="86" width="22" height="22" fill="#8aa6d6"/>
+
+  <!-- Control panel below monitor -->
+  <path d="M580 136 L730 136 L730 192 L580 192 Z" fill="#4a4b4d"/>
+  <rect x="600" y="148" width="60" height="30" rx="3" fill="#2e2f31"/>
+  <circle cx="676" cy="170" r="9" fill="#3a8be0"/>
+  <rect x="700" y="152" width="22" height="26" rx="3" fill="#6b6c6e"/>
+
+  <!-- ===== Middle grey unit ===== -->
+  <rect x="553" y="190" width="124" height="430" fill="url(#grey)" stroke="#6d6f72" stroke-width="2"/>
+  <line x1="568" y1="236" x2="568" y2="620" stroke="#6d6f72" stroke-width="2"/>
+  <rect x="556" y="246" width="12" height="60" fill="#c9cacc"/>
+
+  <!-- small box on top -->
+  <rect x="758" y="176" width="62" height="44" rx="6" fill="#3a3b3d"/>
+  <rect x="765" y="182" width="48" height="8" rx="3" fill="#525355"/>
+
+  <!-- ===== Right drawer unit (trays 3, 4, 5) ===== -->
+  <rect x="680" y="186" width="300" height="48" fill="#55575a"/>
+  <rect x="680" y="232" width="300" height="388" fill="url(#grey)" stroke="#6d6f72" stroke-width="2"/>
+  <line x1="680" y1="362" x2="980" y2="362" stroke="#2a2b2d" stroke-width="3"/>
+  <line x1="680" y1="490" x2="980" y2="490" stroke="#2a2b2d" stroke-width="3"/>
+
+  <!-- handles -->
+  <rect x="727" y="290" width="224" height="18" rx="3" fill="#3a3b3d"/>
+  <rect x="727" y="419" width="224" height="18" rx="3" fill="#3a3b3d"/>
+  <rect x="727" y="546" width="224" height="18" rx="3" fill="#3a3b3d"/>
+  <text x="918" y="303" fill="#e5e5e5" font-size="13" text-anchor="middle">3</text>
+  <text x="918" y="432" fill="#e5e5e5" font-size="13" text-anchor="middle">4</text>
+  <text x="918" y="559" fill="#e5e5e5" font-size="13" text-anchor="middle">5</text>
+  <rect x="730" y="364" width="28" height="12" fill="#2a2b2d"/>
+  <rect x="730" y="492" width="28" height="12" fill="#2a2b2d"/>
+
+  <!-- ===== Casters ===== -->
+  <g fill="#222">
+    <circle cx="46" cy="640" r="9"/>
+    <circle cx="176" cy="640" r="9"/>
+    <circle cx="240" cy="640" r="12"/>
+    <circle cx="517" cy="640" r="12"/>
+    <circle cx="625" cy="636" r="8"/>
+    <circle cx="950" cy="636" r="12"/>
+  </g>
+</svg>

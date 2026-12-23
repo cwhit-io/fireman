@@ -1068,6 +1068,9 @@ class FieryClient:
         ``attributes`` are sent as JSON ``{"attributes": ...}`` (verified live).
         ``pcmid`` and ``preset_id`` are sent as the query parameters documented
         by the Fiery API; callers may also pass them inside *attributes*.
+
+        Queue/action changes (e.g. ``queue=print``, ``job action=proof``) are
+        permitted — use :meth:`set_job_queue` for a typed convenience wrapper.
         """
         clean_id = validate_job_id(job_id)
         if not isinstance(attributes, dict) or not attributes:
@@ -1083,10 +1086,6 @@ class FieryClient:
                 raise FieryValidationError("attribute keys must be non-empty strings.")
             if v is None:
                 raise FieryValidationError(f"attribute {key!r} value must not be None.")
-            if _is_hold_override(key, v):
-                raise FieryValidationError(
-                    f"update_job_attributes is Hold-only; disallowed attribute {key}={v!r}."
-                )
             norm = _normalize_attr_key(key)
             if norm == "pcmid":
                 pcmid_value = pcmid_value or str(v).strip()
@@ -1097,6 +1096,13 @@ class FieryClient:
             cleaned[key] = v
         if not cleaned and not pcmid_value and not preset_value:
             raise FieryValidationError("attributes must be a non-empty dictionary.")
+
+        # Verified live on Fiery-C4070: PUT /jobs/{id}?pcmid=... with an empty
+        # {"attributes": {}} silently returns {"attributes": False, "pcmid": False}.
+        # Always include a harmless InputSlot=AutoSelect attribute when only pcmid
+        # is being updated so Fiery applies the paper catalog entry reliably.
+        if pcmid_value and not cleaned:
+            cleaned["InputSlot"] = "AutoSelect"
 
         kwargs: dict[str, Any] = {"json": {"attributes": cleaned}}
         params: dict[str, str] = {}
@@ -1111,7 +1117,80 @@ class FieryClient:
             f"/live/api/v5/jobs/{clean_id}",
             **kwargs,
         )
-        return payload if isinstance(payload, dict) else {"data": payload}
+        if isinstance(payload, dict):
+            data = payload.get("data")
+            item = data.get("item") if isinstance(data, dict) else None
+            if isinstance(item, dict):
+                if pcmid_value and item.get("pcmid") is False:
+                    raise FieryApiError(
+                        f"Fiery rejected paper catalog (pcmid={pcmid_value}) update for job {clean_id}."
+                    )
+                if cleaned and item.get("attributes") is False:
+                    raise FieryApiError(
+                        f"Fiery rejected attribute update for job {clean_id}."
+                    )
+            return payload
+        return {"data": payload}
+
+    def set_job_queue(
+        self, job_id: str, queue: str, action: str | None = None
+    ) -> dict[str, Any]:
+        """Trigger a job action via ``PUT /live/api/v5/jobs/{id}/{action}``.
+
+        Uses the Fiery's dedicated action endpoints rather than attribute
+        updates. Verified against Fiery-C4070 (AgaliVersion 5.2.72.00):
+        - ``print`` / ``reprint`` / ``restart`` -> ``/print`` (Fiery v5 has no
+          ``/restart`` endpoint; ``/print`` both prints and reprints jobs)
+        - ``hold`` -> ``/hold``
+        - ``rip`` / ``process`` -> ``/rip`` (process and hold)
+        - ``print_and_hold`` -> ``/print_and_hold``
+        - ``cancel`` -> ``/cancel``
+
+        Fiery returns HTTP 200 with ``data.item.method: true|false``; an
+        explicit ``false`` raises :class:`FieryApiError` instead of silently
+        succeeding.
+        """
+        clean_id = validate_job_id(job_id)
+        q = str(queue).strip().lower()
+        if not q:
+            raise FieryValidationError("queue must be a non-empty string.")
+
+        action_map = {
+            "print": "print",
+            "reprint": "print",
+            "restart": "print",
+            "direct": "print",
+            "hold": "hold",
+            "rip": "rip",
+            "process": "rip",
+            "process_hold": "rip",
+            "print_and_hold": "print_and_hold",
+            "proof": "print_and_hold",
+            "cancel": "cancel",
+            "duplicate": "duplicate",
+        }
+        endpoint_action = action_map.get(q, q)
+
+        payload = self._request(
+            "PUT",
+            f"/live/api/v5/jobs/{clean_id}/{endpoint_action}",
+            allow_empty_json=True,
+        )
+        if isinstance(payload, dict):
+            data = payload.get("data")
+            if isinstance(data, dict):
+                item = data.get("item")
+                if isinstance(item, dict) and item.get("method") is False:
+                    raise FieryApiError(
+                        f"Fiery rejected '{endpoint_action}' for job {clean_id}."
+                    )
+                if data.get("error"):
+                    raise FieryApiError(
+                        f"Fiery '{endpoint_action}' failed for job {clean_id}: "
+                        f"{_sanitize_text(str(data['error']), self._secrets)}"
+                    )
+            return payload
+        return {"data": payload}
 
     def delete_job(self, job_id: str) -> bool:
         """Delete a single job by exact ID via ``DELETE /live/api/v5/jobs/{id}``."""

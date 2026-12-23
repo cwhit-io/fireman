@@ -1,0 +1,187 @@
+<div id="jobs-region"
+     hx-get="{% url 'routing:fiery_console_jobs' %}?page={{ page_obj.number }}{% if search_query %}&q={{ search_query|urlencode }}{% endif %}"
+     hx-trigger="every 20s, refreshConsole from:body"
+     hx-swap="outerHTML">
+
+  {{ trays_json|json_script:"console-trays-data" }}
+
+  {% if jobs %}
+  <div class="overflow-x-auto">
+    <table class="table table-sm table-fixed w-full">
+      <thead class="bg-base-200">
+        <tr>
+          <th class="text-left text-xs font-medium text-base-content/60 uppercase w-[250px]">Title</th>
+          <th class="text-left text-xs font-medium text-base-content/60 uppercase w-[100px]">State</th>
+          <th class="text-left text-xs font-medium text-base-content/60 uppercase w-[60px]">Pages</th>
+          <th class="text-left text-xs font-medium text-base-content/60 uppercase w-[80px]">Copies</th>
+          <th class="text-left text-xs font-medium text-base-content/60 uppercase w-[140px]">Media</th>
+          <th class="text-left text-xs font-medium text-base-content/60 uppercase w-[100px]">Duplex</th>
+          <th class="text-right text-xs font-medium text-base-content/60 uppercase w-[152px]">Actions</th>
+        </tr>
+      </thead>
+      <tbody class="bg-base-100">
+        {% for job in jobs %}
+        <tr class="hover:bg-base-200">
+          <td class="px-3 py-3">
+            <span class="font-semibold text-[15px] block truncate" title="{{ job.title }}">{{ job.title }}</span>
+            <span class="text-xs text-base-content/50">{{ job.created }}</span>
+          </td>
+          <td class="px-3 py-3">
+            <span class="badge badge-sm
+              {% if job.simplified_state == 'printing' %}badge-success
+              {% elif job.simplified_state == 'waiting' or job.simplified_state == 'ripping' %}badge-info
+              {% elif job.simplified_state == 'printed' %}badge-success badge-soft
+              {% elif job.simplified_state == 'processed' %}badge-info
+              {% elif job.simplified_state == 'errored' %}badge-error
+              {% elif job.simplified_state == 'canceled' or job.simplified_state == 'master' %}badge-ghost
+              {% else %}badge-warning{% endif %}"
+              title="{{ job.raw_status }}">
+              {{ job.state_label }}
+            </span>
+          </td>
+          <td class="px-3 py-3 text-sm tabular-nums">{{ job.pages|default:"—" }}</td>
+          <td class="px-3 py-3">
+            {% if job.simplified_state != 'master' %}
+            <input type="number" name="copies" min="1" value="{{ job.copies|default:1 }}"
+                   class="input input-bordered input-xs w-16 text-center"
+                   aria-label="Copies for {{ job.title }}"
+                   @change="updateCopies($el, '{% url 'routing:fiery_job_update' job.id %}', '{{ csrf_token }}')">
+            {% else %}
+            <span class="text-base-content/40 text-xs">—</span>
+            {% endif %}
+          </td>
+          <td class="px-3 py-3 text-xs {% if job.paper_status == 'missing' %}bg-error/10{% elif job.paper_status != 'unknown' and job.paper_status != 'missing' %}bg-success/5{% endif %}">
+            {% if job.media_size or job.media_type %}
+            <div class="flex items-center gap-1">
+              {% if job.paper_status == 'missing' %}
+                {% if trays_available and not job.is_active and job.simplified_state != 'master' %}
+                <button type="button"
+                        @click.stop="openMatchTray({ id: '{{ job.id|escapejs }}', title: '{{ job.title|escapejs }}', state: '{{ job.simplified_state|escapejs }}', paperStatus: 'missing', mediaSize: '{{ job.media_size|escapejs }}', mediaTypeLabel: '{{ job.media_type_label|escapejs }}', weightDisplay: '{{ job.weight_display|escapejs }}', weightMid: {{ job.weight_mid|default:'null' }}, normSize: '{{ job.norm_size|escapejs }}', dimsPt: {% if job.dims_pt %}[{{ job.dims_pt.0 }}, {{ job.dims_pt.1 }}]{% else %}null{% endif %}, pcmid: '{{ job.pcmid|escapejs }}' }, '{% url 'routing:fiery_job_match_tray' job.id %}')"
+                        class="btn btn-xs btn-error shrink-0"
+                        title="Paper not loaded — click to match a loaded tray">⚠️ Match</button>
+                {% else %}
+                <span class="text-error shrink-0" title="Paper not loaded in any tray">⚠️</span>
+                {% endif %}
+              {% elif job.paper_status != 'unknown' %}
+                {% if trays_available and not job.is_active and job.simplified_state != 'master' %}
+                <button type="button"
+                        @click.stop="openMatchTray({ id: '{{ job.id|escapejs }}', title: '{{ job.title|escapejs }}', state: '{{ job.simplified_state|escapejs }}', paperStatus: '{{ job.paper_status|escapejs }}', mediaSize: '{{ job.media_size|escapejs }}', mediaTypeLabel: '{{ job.media_type_label|escapejs }}', weightDisplay: '{{ job.weight_display|escapejs }}', weightMid: {{ job.weight_mid|default:'null' }}, normSize: '{{ job.norm_size|escapejs }}', dimsPt: {% if job.dims_pt %}[{{ job.dims_pt.0 }}, {{ job.dims_pt.1 }}]{% else %}null{% endif %}, pcmid: '{{ job.pcmid|escapejs }}' }, '{% url 'routing:fiery_job_match_tray' job.id %}')"
+                        class="btn btn-xs btn-success font-mono font-bold shrink-0"
+                        title="Loaded in {{ job.paper_status }} — click to switch paper tray">{{ job.paper_status }}</button>
+                {% else %}
+                <span class="badge badge-success badge-sm font-mono font-bold shrink-0"
+                      title="Paper loaded in {{ job.paper_status }}">{{ job.paper_status }}</span>
+                {% endif %}
+              {% endif %}
+              <span class="truncate" title="{{ job.media_size }}{% if job.media_type %} · {{ job.media_type }}{% endif %}{% if job.weight_display %} · {{ job.weight_display }}{% endif %}">{{ job.media_size }}{% if job.media_type %} · {{ job.media_type }}{% endif %}</span>
+            </div>
+            {% else %}
+            <span class="text-base-content/40">—</span>
+            {% endif %}
+          </td>
+          <td class="px-3 py-3 text-xs truncate">{{ job.duplex|default:"—" }}</td>
+          <td class="px-3 py-3">
+            <div class="flex items-center justify-end gap-1">
+
+              {# Main action button — chosen by job state #}
+              {% if job.is_active %}
+              <form method="post"
+                    action="{% url 'routing:fiery_job_action' job.id %}"
+                    @submit.prevent="submitForm($el)"
+                    class="inline">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="cancel">
+                <button type="submit" class="btn btn-sm btn-error w-20">Cancel</button>
+              </form>
+              {% elif job.simplified_state == 'printed' %}
+              <form method="post"
+                    action="{% url 'routing:fiery_job_action' job.id %}"
+                    @submit.prevent="submitForm($el)"
+                    class="inline">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="reprint">
+                <button type="submit" class="btn btn-sm btn-warning w-20">Reprint</button>
+              </form>
+              {% elif job.simplified_state == 'master' %}
+              <span class="text-xs text-base-content/40 w-20 text-center">Master</span>
+              {% else %}
+              <form method="post"
+                    action="{% url 'routing:fiery_job_action' job.id %}"
+                    @submit.prevent="submitForm($el)"
+                    class="inline">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="print">
+                <button type="submit" class="btn btn-sm btn-success w-20">Print</button>
+              </form>
+              {% endif %}
+
+              {# Overflow menu — fixed-positioned so overflow-x-auto never clips it #}
+              <div class="relative" data-job-menu>
+                <button type="button"
+                        @click.stop="toggleMenu('{{ job.id }}', $el)"
+                        class="btn btn-sm w-10 bg-base-200 hover:bg-base-300 border-base-300"
+                        title="More actions"
+                        aria-haspopup="menu">⋯</button>
+                <div x-show="openMenuJobId === '{{ job.id }}'"
+                     x-transition
+                     data-job-menu
+                     @click.stop
+                     :style="'top: ' + menuPos.top + 'px; right: ' + menuPos.right + 'px;'"
+                     style="display: none;"
+                     class="fixed bg-base-100 rounded-box shadow-lg border border-base-300 z-40 w-44 py-1 text-sm text-left">
+                  {% if job.simplified_state != 'master' %}
+                    {% if not job.is_active %}
+                    <form method="post"
+                          action="{% url 'routing:fiery_job_action' job.id %}"
+                          @submit.prevent="submitForm($el)">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="print_and_hold">
+                      <button type="submit" class="block w-full text-left px-3 py-2 hover:bg-base-200 cursor-pointer">Print &amp; Hold</button>
+                    </form>
+                    {% endif %}
+                    {% if job.simplified_state != 'processed' and not job.is_active %}
+                    <form method="post"
+                          action="{% url 'routing:fiery_job_action' job.id %}"
+                          @submit.prevent="submitForm($el)">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="rip">
+                      <button type="submit" class="block w-full text-left px-3 py-2 hover:bg-base-200 cursor-pointer">Process &amp; Hold</button>
+                    </form>
+                    {% endif %}
+                    <form method="post"
+                          action="{% url 'routing:fiery_job_action' job.id %}"
+                          @submit.prevent="submitForm($el)">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="hold">
+                      <button type="submit" class="block w-full text-left px-3 py-2 hover:bg-base-200 cursor-pointer">Hold</button>
+                    </form>
+                    <div class="border-t border-base-300 my-1"></div>
+                    {% if trays_available and not job.is_active %}
+                    <button type="button"
+                            @click="openMatchTray({ id: '{{ job.id|escapejs }}', title: '{{ job.title|escapejs }}', state: '{{ job.simplified_state|escapejs }}', paperStatus: '{{ job.paper_status|escapejs }}', mediaSize: '{{ job.media_size|escapejs }}', mediaTypeLabel: '{{ job.media_type_label|escapejs }}', weightDisplay: '{{ job.weight_display|escapejs }}', weightMid: {{ job.weight_mid|default:'null' }}, normSize: '{{ job.norm_size|escapejs }}', dimsPt: {% if job.dims_pt %}[{{ job.dims_pt.0 }}, {{ job.dims_pt.1 }}]{% else %}null{% endif %}, pcmid: '{{ job.pcmid|escapejs }}' }, '{% url 'routing:fiery_job_match_tray' job.id %}')"
+                            class="block w-full text-left px-3 py-2 hover:bg-base-200 cursor-pointer">📄 Switch Paper Tray</button>
+                    {% endif %}
+                    <button type="button"
+                            @click="openEdit({ id: '{{ job.id|escapejs }}', title: '{{ job.title|escapejs }}', copies: '{{ job.copies|default:''|escapejs }}', pcmid: '{{ job.pcmid|escapejs }}', duplex: '{{ job.duplex_key|escapejs }}' }, '{% url 'routing:fiery_job_update' job.id %}')"
+                            class="block w-full text-left px-3 py-2 hover:bg-base-200 cursor-pointer">✏️ Edit Attributes</button>
+                  {% endif %}
+                  <button type="button"
+                          @click="openDelete({ id: '{{ job.id|escapejs }}', title: '{{ job.title|escapejs }}' }, '{% url 'routing:fiery_job_delete' job.id %}')"
+                          class="block w-full text-left px-3 py-2 hover:bg-error/10 text-error cursor-pointer">🗑 Delete</button>
+                </div>
+              </div>
+
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="p-10 text-center text-base-content/40">
+    {% if search_query %}No jobs match “{{ search_query }}”.{% elif fiery_available %}No jobs on the Fiery.{% else %}Fiery is unreachable or not configured.{% endif %}
+  </div>
+  {% endif %}
+  {% include "partials/_pagination.html" %}
+</div>

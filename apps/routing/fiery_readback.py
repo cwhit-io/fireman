@@ -680,6 +680,28 @@ class LoadedTray:
         return self.level is not None and self.level <= 0
 
     @property
+    def short_label(self) -> str:
+        """Compact one-line summary for overlay badges on the tray diagram."""
+        level_text = f"{self.level}%" if self.level is not None else ""
+        if self.stock_name:
+            name = self.stock_name
+        else:
+            parts: list[str] = []
+            if self.dimensions:
+                w = round(min(self.dimensions) / 72.0, 2)
+                h = round(max(self.dimensions) / 72.0, 2)
+                w_s = f"{w:.2f}".rstrip("0").rstrip(".")
+                h_s = f"{h:.2f}".rstrip("0").rstrip(".")
+                parts.append(f"{w_s}×{h_s}")
+            elif self.page_size and self.page_size.lower() != "custom":
+                parts.append(self.page_size)
+            if self.media_type:
+                norm = _normalize_media_type(self.media_type)
+                parts.append(_MEDIA_TYPE_LABELS.get(norm, self.media_type))
+            name = " ".join(parts) if parts else "Unknown"
+        return f"{name} {level_text}".strip()
+
+    @property
     def display_description(self) -> str:
         """Human-friendly summary of what is loaded in this tray."""
         level_text = f" ({self.level}%)" if self.level is not None else ""

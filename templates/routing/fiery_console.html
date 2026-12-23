@@ -1,0 +1,611 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Fiery Console{% endblock %}
+{% block content %}
+<div class="max-w-7xl mx-auto px-4 py-8"
+     x-data="fieryConsole()"
+     @keydown.escape.window="openMenuJobId = null; editingJob = null; deleteJob = null; closeMatchTray()"
+     @resize.window="openMenuJobId = null">
+
+  {# Toast notification #}
+  <div x-show="toast" x-transition class="toast toast-end z-50" style="display: none;">
+    <div class="alert shadow-lg" :class="toast && toast.type === 'error' ? 'alert-error' : 'alert-success'">
+      <span x-text="toast ? toast.msg : ''"></span>
+    </div>
+  </div>
+
+  {# Header #}
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+    <div>
+      <h1 class="text-3xl font-extrabold tracking-tight">Fiery Console</h1>
+      <p class="text-base-content/60 mt-1 text-sm">
+        Experimental Command WorkStation replacement — manage jobs directly on the Fiery.
+      </p>
+    </div>
+    <div class="flex items-center gap-2">
+      {% if fiery_configured and not fiery_available %}
+      <span class="badge badge-warning badge-soft">Fiery offline</span>
+      {% elif fiery_available %}
+      <span class="badge badge-success badge-soft">Fiery connected</span>
+      {% else %}
+      <span class="badge badge-ghost">Fiery not configured</span>
+      {% endif %}
+      <span class="badge badge-outline">Experimental</span>
+    </div>
+  </div>
+
+  {# Printer trays — SVG diagram with paper overlays #}
+  {% if trays_available and trays %}
+  <div class="card bg-base-100 shadow border border-base-300 mb-6">
+    <div class="card-header bg-base-200 border-b border-base-300 px-6 py-3">
+      <span class="text-sm font-semibold text-base-content/60 uppercase tracking-wide">Printer Trays</span>
+    </div>
+    <div class="card-body p-4">
+      <div class="relative w-full max-w-4xl mx-auto" style="aspect-ratio: 1080/690;">
+        <img src="{% static 'accuriopress-c4070.svg' %}" alt="AccurioPress C4070 tray diagram" class="w-full h-full">
+        {# Tray overlays — positioned as % of the 1080×690 viewBox #}
+        {% for num, tray in trays_by_number.items %}
+        {% if num == 1 %}
+        <div class="absolute transform -translate-y-1/2" style="left: 25.4%; top: 74.5%;">
+          <div class="badge {% if tray.is_empty %}badge-error{% else %}badge-success{% endif %} badge-lg whitespace-nowrap font-mono text-sm">
+            T1: {{ tray.short_label }}
+          </div>
+        </div>
+        {% elif num == 2 %}
+        <div class="absolute transform -translate-y-1/2" style="left: 25.4%; top: 81.2%;">
+          <div class="badge {% if tray.is_empty %}badge-error{% else %}badge-success{% endif %} badge-lg whitespace-nowrap font-mono text-sm">
+            T2: {{ tray.short_label }}
+          </div>
+        </div>
+        {% elif num == 3 %}
+        <div class="absolute transform -translate-y-1/2" style="left: 67.3%; top: 42.0%;">
+          <div class="badge {% if tray.is_empty %}badge-error{% else %}badge-success{% endif %} badge-lg whitespace-nowrap font-mono text-sm">
+            T3: {{ tray.short_label }}
+          </div>
+        </div>
+        {% elif num == 4 %}
+        <div class="absolute transform -translate-y-1/2" style="left: 67.3%; top: 60.7%;">
+          <div class="badge {% if tray.is_empty %}badge-error{% else %}badge-success{% endif %} badge-lg whitespace-nowrap font-mono text-sm">
+            T4: {{ tray.short_label }}
+          </div>
+        </div>
+        {% elif num == 5 %}
+        <div class="absolute transform -translate-y-1/2" style="left: 67.3%; top: 79.1%;">
+          <div class="badge {% if tray.is_empty %}badge-error{% else %}badge-success{% endif %} badge-lg whitespace-nowrap font-mono text-sm">
+            T5: {{ tray.short_label }}
+          </div>
+        </div>
+        {% endif %}
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  {# Delete confirmation modal #}
+  <div class="modal" :class="deleteJob ? 'modal-open' : ''" role="dialog" aria-modal="true">
+    <div class="modal-box max-w-sm">
+      <h3 class="font-bold text-lg">Delete job from Fiery?</h3>
+      <p class="pt-2 text-sm font-medium truncate" x-text="deleteJob ? deleteJob.title : ''"></p>
+      <p class="py-3 text-base-content/70 text-sm">This will permanently remove the job from the Fiery. This cannot be undone.</p>
+      <div class="modal-action">
+        <form method="post" :action="deleteUrl" @submit.prevent="submitForm($el, { closeModal: 'delete' })">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-error">Delete</button>
+        </form>
+        <button type="button" @click="deleteJob = null" class="btn btn-ghost">Cancel</button>
+      </div>
+    </div>
+    <div class="modal-backdrop bg-black/40" @click="deleteJob = null"></div>
+  </div>
+
+  {# Edit attributes modal #}
+  <div class="modal" :class="editingJob ? 'modal-open' : ''" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <h3 class="font-bold text-lg">Edit Job Attributes</h3>
+      <p class="text-sm text-base-content/60 truncate mb-4" x-text="editingJob ? editingJob.title : ''"></p>
+      <form method="post" :action="editUrl" @submit.prevent="submitForm($el, { closeModal: 'edit' })">
+        {% csrf_token %}
+        <div class="form-control w-full mb-3">
+          <label class="label"><span class="label-text">Copies</span></label>
+          <input type="number" name="copies" min="1" x-model="editForm.copies"
+                 class="input input-bordered w-full" placeholder="Leave blank to keep current">
+        </div>
+        <div class="form-control w-full mb-3">
+          <label class="label"><span class="label-text">Paper Catalog ID (pcmid)</span></label>
+          <input type="text" name="pcmid" x-model="editForm.pcmid"
+                 class="input input-bordered w-full" placeholder="Leave blank to keep current">
+        </div>
+        <div class="form-control w-full mb-3">
+          <label class="label"><span class="label-text">Duplex</span></label>
+          <select name="duplex" x-model="editForm.duplex" class="select select-bordered w-full">
+            <option value="">Keep current</option>
+            <option value="simplex">Simplex (1-sided)</option>
+            <option value="duplex_long">Duplex (long edge)</option>
+            <option value="duplex_short">Duplex (short edge)</option>
+          </select>
+        </div>
+        <div class="modal-action">
+          <button type="submit" class="btn btn-primary">Save Changes</button>
+          <button type="button" @click="editingJob = null" class="btn btn-ghost">Cancel</button>
+        </div>
+      </form>
+    </div>
+    <div class="modal-backdrop bg-black/40" @click="editingJob = null"></div>
+  </div>
+
+  {# Match Paper Tray modal #}
+  <div class="modal" :class="matchJob ? 'modal-open' : ''" role="dialog" aria-modal="true">
+    <div class="modal-box max-w-lg">
+      <h3 class="font-bold text-lg">Match Paper Tray</h3>
+      <p class="text-sm text-base-content/70 truncate mb-3" x-text="matchJob ? matchJob.title : ''"></p>
+
+      {# What the job currently requests #}
+      <div class="rounded-lg bg-base-200 border border-base-300 px-3 py-2 text-xs mb-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span class="text-base-content/50 uppercase font-semibold">Requested:</span>
+            <span class="font-medium ml-1" x-text="matchJobSummary()"></span>
+          </div>
+          <template x-if="matchJob && matchJob.paperStatus === 'missing'">
+            <span class="badge badge-error badge-sm">Not loaded</span>
+          </template>
+          <template x-if="matchJob && matchJob.paperStatus && matchJob.paperStatus !== 'missing' && matchJob.paperStatus !== 'unknown'">
+            <span class="badge badge-success badge-sm" x-text="'Loaded in ' + matchJob.paperStatus"></span>
+          </template>
+        </div>
+        <template x-if="matchJob && matchJob.state === 'processed'">
+          <p class="text-base-content/60 mt-1">
+            Job is already processed — switching paper keeps the existing raster. Use <strong>Process &amp; Hold</strong> afterward if switching Plain ↔ Coated for color accuracy.
+          </p>
+        </template>
+      </div>
+
+      <form method="post" :action="matchUrl" @submit.prevent="submitForm($el, { closeModal: 'match' })">
+        {% csrf_token %}
+        <input type="hidden" name="tray" :value="selectedTrayName">
+        <input type="hidden" name="allow_size_mismatch" :value="allowSizeMismatch ? '1' : '0'">
+
+        {# Same-size loaded trays #}
+        <div class="mb-3">
+          <div class="text-xs font-semibold uppercase text-base-content/60 mb-2">
+            Loaded Trays — Matching Sheet Size
+          </div>
+          <template x-if="sameSizeTrays().length === 0">
+            <div class="rounded-lg border border-base-300 bg-base-200/60 px-3 py-3 text-xs text-base-content/60">
+              No loaded trays match this job's sheet size. Load matching paper or pick another size below.
+            </div>
+          </template>
+          <div class="space-y-2">
+            <template x-for="tray in sameSizeTrays()" :key="tray.name">
+              <button type="button"
+                      @click="selectTray(tray, false)"
+                      class="w-full text-left rounded-lg border px-3 py-2 transition flex items-center justify-between gap-3 cursor-pointer"
+                      :class="selectedTrayName === tray.name ? 'border-primary bg-base-200 shadow-sm' : 'border-base-300 hover:bg-base-200'">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2">
+                    <span class="badge badge-success badge-sm font-mono font-bold" x-text="tray.code"></span>
+                    <span class="font-semibold text-sm truncate" x-text="tray.stock_name"></span>
+                  </div>
+                  <div class="text-xs text-base-content/60 mt-1" x-text="trayMetaLine(tray)"></div>
+                </div>
+                <div class="flex flex-col items-end gap-1 shrink-0">
+                  <template x-if="matchJob && matchJob.paperStatus === tray.code">
+                    <span class="badge badge-ghost badge-xs">Current</span>
+                  </template>
+                  <template x-if="weightClassMismatch(tray)">
+                    <span class="badge badge-warning badge-xs" x-text="weightClassMismatch(tray)"></span>
+                  </template>
+                  <span class="text-xs text-base-content/50 tabular-nums" x-text="tray.level !== null ? tray.level + '%' : ''"></span>
+                </div>
+              </button>
+            </template>
+          </div>
+        </div>
+
+        {# Different-size loaded trays — collapsed unless needed or toggled #}
+        <template x-if="otherSizeTrays().length > 0">
+          <div class="mb-3">
+            <button type="button"
+                    @click="showOtherSizes = !showOtherSizes"
+                    class="text-xs font-semibold text-base-content/60 hover:text-base-content flex items-center gap-1 mb-2 cursor-pointer">
+              <span x-text="showOtherSizes ? '▾' : '▸'"></span>
+              <span>Other sheet sizes (may clip artwork)</span>
+              <span class="badge badge-ghost badge-xs" x-text="otherSizeTrays().length"></span>
+            </button>
+            <div x-show="showOtherSizes" class="space-y-2">
+              <template x-for="tray in otherSizeTrays()" :key="tray.name">
+                <button type="button"
+                        @click="selectTray(tray, true)"
+                        class="w-full text-left rounded-lg border px-3 py-2 transition flex items-center justify-between gap-3 cursor-pointer"
+                        :class="selectedTrayName === tray.name ? 'border-warning bg-base-200 shadow-sm' : 'border-base-300 hover:bg-base-200'">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-2">
+                      <span class="badge badge-warning badge-sm font-mono font-bold" x-text="tray.code"></span>
+                      <span class="font-semibold text-sm truncate" x-text="tray.stock_name"></span>
+                    </div>
+                    <div class="text-xs text-base-content/60 mt-1" x-text="trayMetaLine(tray)"></div>
+                  </div>
+                  <div class="flex flex-col items-end gap-1 shrink-0">
+                    <span class="badge badge-warning badge-xs">Different size</span>
+                    <span class="text-xs text-base-content/50 tabular-nums" x-text="tray.level !== null ? tray.level + '%' : ''"></span>
+                  </div>
+                </button>
+              </template>
+            </div>
+          </div>
+        </template>
+
+        {# Size mismatch confirmation guard #}
+        <template x-if="selectedIsSizeMismatch">
+          <div class="alert alert-warning text-xs mb-3">
+            <label class="flex items-start gap-2 cursor-pointer">
+              <input type="checkbox" class="checkbox checkbox-sm" x-model="allowSizeMismatch">
+              <span>
+                Sheet size differs from what the job expects. Because scaling is off, artwork or cut marks may be clipped. Check to confirm switching anyway.
+              </span>
+            </label>
+          </div>
+        </template>
+
+        {# Empty trays (disabled, informational only) #}
+        <template x-if="emptyTrays().length > 0">
+          <div class="mb-3">
+            <div class="text-xs text-base-content/40 mb-1">Empty trays (unavailable)</div>
+            <div class="flex flex-wrap gap-1">
+              <template x-for="tray in emptyTrays()" :key="tray.name">
+                <span class="badge badge-ghost badge-sm text-base-content/40" x-text="tray.code + ': ' + tray.stock_name + ' (empty)'"></span>
+              </template>
+            </div>
+          </div>
+        </template>
+
+        <div class="modal-action">
+          <button type="submit" class="btn btn-primary" :disabled="!canSubmitMatchTray()">Switch Paper</button>
+          <button type="button" @click="closeMatchTray()" class="btn btn-ghost">Cancel</button>
+        </div>
+      </form>
+    </div>
+    <div class="modal-backdrop bg-black/40" @click="closeMatchTray()"></div>
+  </div>
+
+  {# Status strip — HTMX polls every 10s and on console actions #}
+  {% include "routing/_status_strip.html" %}
+
+  {# Jobs card #}
+  <div class="card bg-base-100 shadow border border-base-300">
+    <div class="card-header bg-base-200 border-b border-base-300 px-6 py-3 flex flex-wrap items-center justify-between gap-2">
+      <span class="text-sm font-semibold text-base-content/60 uppercase tracking-wide">
+        Fiery Jobs ({{ page_obj.paginator.count }})
+      </span>
+      <div class="flex items-center gap-2">
+        <button type="button"
+                @click="refreshNow()"
+                class="btn btn-sm btn-ghost"
+                title="Refresh jobs and status">↻ Refresh</button>
+        <form method="get" action="{% url 'routing:fiery_console' %}" class="join" role="search">
+          <input type="search" name="q" value="{{ search_query }}"
+                 placeholder="Search title, user, ID…"
+                 class="input input-bordered input-sm join-item w-44 sm:w-64"
+                 aria-label="Search Fiery jobs">
+          <button type="submit" class="btn btn-sm btn-neutral join-item">Search</button>
+          {% if search_query %}
+          <a href="{% url 'routing:fiery_console' %}" class="btn btn-sm btn-ghost join-item">Clear</a>
+          {% endif %}
+        </form>
+      </div>
+    </div>
+
+    {# Jobs table — HTMX polls every 20s and on console actions #}
+    {% include "routing/_jobs_table.html" %}
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  document.addEventListener('alpine:init', () => {
+    Alpine.data('fieryConsole', () => ({
+      editingJob: null,
+      editUrl: '',
+      editForm: { copies: '', pcmid: '', duplex: '' },
+      deleteJob: null,
+      deleteUrl: '',
+      matchJob: null,
+      matchUrl: '',
+      trays: [],
+      selectedTrayName: '',
+      selectedIsSizeMismatch: false,
+      allowSizeMismatch: false,
+      showOtherSizes: false,
+      openMenuJobId: null,
+      menuPos: { top: 0, right: 0 },
+      toast: null,
+      toastTimer: null,
+      _followUpTimer: null,
+
+      init() {
+        this.loadTraysFromDom();
+        document.addEventListener('click', (evt) => {
+          if (!this.openMenuJobId) return;
+          const target = evt.target;
+          if (target && target.closest && target.closest('[data-job-menu]')) return;
+          this.openMenuJobId = null;
+        }, true);
+        document.addEventListener('scroll', (evt) => {
+          if (!this.openMenuJobId) return;
+          const target = evt.target;
+          if (target && target.closest && target.closest('[data-job-menu]')) return;
+          this.openMenuJobId = null;
+        }, true);
+        document.body.addEventListener('htmx:afterSwap', (evt) => {
+          if (evt.detail && evt.detail.target && evt.detail.target.id === 'jobs-region') {
+            this.loadTraysFromDom();
+          }
+        });
+        document.body.addEventListener('htmx:beforeRequest', (evt) => {
+          const target = evt.detail && evt.detail.elt;
+          if (!target || target.id !== 'jobs-region') return;
+          // Allow explicit refreshConsole triggers; pause background timer while user interacts.
+          const triggerEvent = evt.detail.requestConfig && evt.detail.requestConfig.triggeringEvent;
+          if (triggerEvent && triggerEvent.type === 'refreshConsole') return;
+          if (
+            document.hidden ||
+            this.openMenuJobId ||
+            this.editingJob ||
+            this.deleteJob ||
+            this.matchJob ||
+            (document.activeElement && document.activeElement.closest('#jobs-region input'))
+          ) {
+            evt.preventDefault();
+          }
+        });
+      },
+
+      loadTraysFromDom() {
+        const el = document.getElementById('console-trays-data');
+        if (!el) return;
+        try {
+          const parsed = JSON.parse(el.textContent || '[]');
+          if (Array.isArray(parsed)) this.trays = parsed;
+        } catch (_) {}
+      },
+
+      showToast(msg, type = 'success') {
+        if (this.toastTimer) clearTimeout(this.toastTimer);
+        this.toast = { msg, type };
+        this.toastTimer = setTimeout(() => { this.toast = null; }, 4000);
+      },
+
+      refreshNow(withFollowUp = false) {
+        if (window.htmx) {
+          window.htmx.trigger(document.body, 'refreshConsole');
+          if (withFollowUp) {
+            if (this._followUpTimer) clearTimeout(this._followUpTimer);
+            this._followUpTimer = setTimeout(() => {
+              if (!this.openMenuJobId && !this.editingJob && !this.deleteJob && !this.matchJob) {
+                window.htmx.trigger(document.body, 'refreshConsole');
+              }
+            }, 2000);
+          }
+        }
+      },
+
+      toggleMenu(jobId, btnEl) {
+        if (this.openMenuJobId === jobId) {
+          this.openMenuJobId = null;
+          return;
+        }
+        const rect = btnEl.getBoundingClientRect();
+        const menuHeightEstimate = 260;
+        const spaceBelow = window.innerHeight - rect.bottom;
+        const top = spaceBelow < menuHeightEstimate
+          ? Math.max(8, rect.top - menuHeightEstimate)
+          : rect.bottom + 4;
+        const right = Math.max(8, window.innerWidth - rect.right);
+        this.menuPos = { top, right };
+        this.openMenuJobId = jobId;
+      },
+
+      openEdit(job, url) {
+        this.openMenuJobId = null;
+        this.editingJob = job;
+        this.editUrl = url;
+        this.editForm = {
+          copies: job.copies || '',
+          pcmid: job.pcmid || '',
+          duplex: job.duplex || '',
+        };
+      },
+
+      openDelete(job, url) {
+        this.openMenuJobId = null;
+        this.deleteJob = job;
+        this.deleteUrl = url;
+      },
+
+      openMatchTray(job, url) {
+        this.loadTraysFromDom();
+        this.openMenuJobId = null;
+        this.matchJob = job;
+        this.matchUrl = url;
+        this.selectedTrayName = '';
+        this.selectedIsSizeMismatch = false;
+        this.allowSizeMismatch = false;
+        const same = this.sameSizeTrays();
+        this.showOtherSizes = same.length === 0;
+        if (same.length === 1) {
+          this.selectTray(same[0], false);
+        }
+      },
+
+      closeMatchTray() {
+        this.matchJob = null;
+        this.selectedTrayName = '';
+        this.selectedIsSizeMismatch = false;
+        this.allowSizeMismatch = false;
+      },
+
+      selectTray(tray, isMismatch) {
+        this.selectedTrayName = tray.name;
+        this.selectedIsSizeMismatch = !!isMismatch;
+        if (!isMismatch) this.allowSizeMismatch = false;
+      },
+
+      canSubmitMatchTray() {
+        if (!this.selectedTrayName) return false;
+        if (this.selectedIsSizeMismatch && !this.allowSizeMismatch) return false;
+        return true;
+      },
+
+      _dimsClose(a, b) {
+        if (!Array.isArray(a) || !Array.isArray(b) || a.length < 2 || b.length < 2) return false;
+        const sa = [Number(a[0]), Number(a[1])].sort((x, y) => x - y);
+        const sb = [Number(b[0]), Number(b[1])].sort((x, y) => x - y);
+        return Math.abs(sa[0] - sb[0]) <= 3.0 && Math.abs(sa[1] - sb[1]) <= 3.0;
+      },
+
+      _traySizeRelation(tray) {
+        if (!this.matchJob) return 'unknown';
+        if (this.matchJob.dimsPt && tray.dimensions) {
+          return this._dimsClose(this.matchJob.dimsPt, tray.dimensions) ? 'same' : 'mismatch';
+        }
+        const wild = new Set(['', 'any', 'none', 'def', 'default', 'auto', 'custom']);
+        const js = (this.matchJob.normSize || '').toLowerCase();
+        const ts = (tray.norm_size || '').toLowerCase();
+        if (js && !wild.has(js) && ts && !wild.has(ts)) {
+          return js === ts ? 'same' : 'mismatch';
+        }
+        return 'unknown';
+      },
+
+      sameSizeTrays() {
+        if (!this.matchJob) return [];
+        const list = this.trays.filter((t) => !t.is_empty && this._traySizeRelation(t) !== 'mismatch');
+        const jobWeight = this.matchJob.weightMid;
+        return list.sort((a, b) => {
+          // Closest weight class first when job specifies weight, then higher fill level.
+          if (jobWeight !== null && jobWeight !== undefined) {
+            const da = a.weight_mid !== null ? Math.abs(a.weight_mid - jobWeight) : 9999;
+            const db = b.weight_mid !== null ? Math.abs(b.weight_mid - jobWeight) : 9999;
+            if (da !== db) return da - db;
+          }
+          return (b.level || 0) - (a.level || 0);
+        });
+      },
+
+      otherSizeTrays() {
+        if (!this.matchJob) return [];
+        return this.trays.filter((t) => !t.is_empty && this._traySizeRelation(t) === 'mismatch');
+      },
+
+      emptyTrays() {
+        return this.trays.filter((t) => t.is_empty);
+      },
+
+      weightClassMismatch(tray) {
+        if (!this.matchJob || this.matchJob.weightMid === null || this.matchJob.weightMid === undefined) return '';
+        if (!tray.weight_class) return '';
+        const jobIsCover = this.matchJob.weightMid >= 200;
+        const trayIsCover = tray.weight_class === 'cover';
+        if (jobIsCover && !trayIsCover) return 'Lighter (Text)';
+        if (!jobIsCover && trayIsCover) return 'Heavier (Cover)';
+        return '';
+      },
+
+      trayMetaLine(tray) {
+        const parts = [];
+        if (tray.size_display) parts.push(tray.size_display);
+        if (tray.media_type_label) parts.push(tray.media_type_label);
+        if (tray.weight_display) parts.push(tray.weight_display);
+        if (tray.pcmid) parts.push('#' + tray.pcmid);
+        return parts.join(' · ');
+      },
+
+      matchJobSummary() {
+        if (!this.matchJob) return '';
+        const parts = [];
+        if (this.matchJob.mediaSize) parts.push(this.matchJob.mediaSize);
+        if (this.matchJob.mediaTypeLabel) parts.push(this.matchJob.mediaTypeLabel);
+        if (this.matchJob.weightDisplay) parts.push(this.matchJob.weightDisplay);
+        if (this.matchJob.pcmid) parts.push('#' + this.matchJob.pcmid);
+        return parts.length ? parts.join(' · ') : 'Unspecified media';
+      },
+
+      async submitForm(form, opts = {}) {
+        const url = form.getAttribute('action');
+        if (!url) {
+          this.showToast('Missing action URL.', 'error');
+          return;
+        }
+        const buttons = Array.from(form.querySelectorAll('button[type="submit"]'));
+        buttons.forEach((b) => { b.disabled = true; });
+        try {
+          const resp = await fetch(url, {
+            method: 'POST',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            body: new FormData(form),
+          });
+          let data = null;
+          try {
+            data = await resp.json();
+          } catch (_) {
+            data = null;
+          }
+          if (resp.ok && data && data.ok) {
+            this.showToast(data.message || 'Done.', 'success');
+            if (opts.closeModal === 'edit') this.editingJob = null;
+            if (opts.closeModal === 'delete') this.deleteJob = null;
+            if (opts.closeModal === 'match') this.closeMatchTray();
+            this.openMenuJobId = null;
+            this.refreshNow(opts.closeModal !== 'match');
+          } else {
+            const err = (data && data.error) || `Request failed (HTTP ${resp.status}).`;
+            this.showToast(err, 'error');
+          }
+        } catch (_) {
+          this.showToast('Network error talking to Ember.', 'error');
+        } finally {
+          buttons.forEach((b) => { b.disabled = false; });
+        }
+      },
+
+      async updateCopies(input, url, csrfToken) {
+        const val = parseInt(input.value, 10);
+        if (!Number.isFinite(val) || val < 1) {
+          this.showToast('Copies must be at least 1.', 'error');
+          return;
+        }
+        input.disabled = true;
+        try {
+          const resp = await fetch(url, {
+            method: 'POST',
+            headers: {
+              'X-CSRFToken': csrfToken,
+              'X-Requested-With': 'XMLHttpRequest',
+              'Content-Type': 'application/x-www-form-urlencoded',
+            },
+            body: 'copies=' + encodeURIComponent(String(val)),
+          });
+          let data = null;
+          try {
+            data = await resp.json();
+          } catch (_) {
+            data = null;
+          }
+          if (resp.ok && data && data.ok) {
+            this.showToast('Copies saved.', 'success');
+            this.refreshNow(false);
+          } else {
+            this.showToast((data && data.error) || 'Save failed.', 'error');
+          }
+        } catch (_) {
+          this.showToast('Save failed.', 'error');
+        } finally {
+          input.disabled = false;
+        }
+      },
+    }));
+  });
+</script>
+{% endblock %}
