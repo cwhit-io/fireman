@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from typing import Any
 
+from apps.impose.barcode import BARCODE_BLOCK_HEIGHT_PT, BARCODE_BLOCK_WIDTH_PT
+
 POINTS_PER_INCH = 72.0
 MM_PER_INCH = 25.4
 DUPLO_UNITS_PER_MM = 10.0
@@ -1458,8 +1460,11 @@ def validate_duplo_profile(
     else:
         bx = float(barcode_x)
         by = float(barcode_y)
-        bw = float(getattr(profile, "barcode_width", 90.0) or 90.0)
-        bh = float(getattr(profile, "barcode_height", 25.2) or 25.2)
+        # Imposition always draws the fixed Code 39 block (36.1 × 6 mm
+        # including 3 mm quiet zones each side), regardless of legacy stored
+        # barcode_width/barcode_height values.
+        bw = BARCODE_BLOCK_WIDTH_PT
+        bh = BARCODE_BLOCK_HEIGHT_PT
         inside = (
             bx >= 0
             and by >= 0
@@ -1467,9 +1472,10 @@ def validate_duplo_profile(
             and by + bh <= float(geometry.sheet_height) + 1e-6
         )
         detail = (
-            f'Barcode at ({bx / POINTS_PER_INCH:g}", '
+            f'Barcode block at ({bx / POINTS_PER_INCH:g}", '
             f'{by / POINTS_PER_INCH:g}") '
-            f'{bw / POINTS_PER_INCH:g}"×{bh / POINTS_PER_INCH:g}".'
+            f'{bw / POINTS_PER_INCH:g}"×{bh / POINTS_PER_INCH:g}" '
+            "(36.1 × 6 mm incl. 3 mm quiet zones)."
         )
         checks.append(
             DuploCheck(

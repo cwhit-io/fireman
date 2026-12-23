@@ -15,6 +15,7 @@ from apps.cutter.duplo_geometry import (
 )
 from apps.cutter.models import CutterProfile
 from apps.estimates.models import PaperStock
+from apps.impose.barcode import encode_job_number
 from apps.impose.jobspec import job_spec_from_job
 from apps.impose.models import Product
 from apps.jobs.models import PrintJob
@@ -170,12 +171,14 @@ def test_upload_impose_barcode_and_jm646_parity_for_options_26_28(
     page = reader.pages[0]
     assert float(page.mediabox.width) == pytest.approx(936.0)
     assert float(page.mediabox.height) == pytest.approx(1368.0)
-    xobjects = page["/Resources"]["/XObject"]
-    assert "/Bc0" in xobjects
+    assert "/Bc0" not in ((page.get("/Resources") or {}).get("/XObject") or {})
     content = page.get_contents().get_data()
     assert code == profile.duplo_code
     assert profile_barcode_value(profile) == code
-    assert b"57.600 0 0 18.000 14.184 14.184 cm" in content
+    encoded = encode_job_number(code)
+    assert f"% Code 39 {encoded}".encode() in content
+    assert content.count(b" re f") == 30
+    assert b"57.600 0 0 18.000 14.184 14.184 cm" not in content
 
     # Generated .Jm646 values match the CutterProfile used for imposition.
     generated = write_duplo_file(profile)
@@ -235,9 +238,11 @@ def test_fully_paired_upload_impose_barcode_matches_generated_jm646(
     page = PdfReader(__import__("io").BytesIO(pdf_bytes)).pages[0]
     assert float(page.mediabox.width) == pytest.approx(936.0)
     assert float(page.mediabox.height) == pytest.approx(1368.0)
-    assert "/Bc0" in page["/Resources"]["/XObject"]
+    assert "/Bc0" not in ((page.get("/Resources") or {}).get("/XObject") or {})
     content = page.get_contents().get_data()
-    assert b"57.600 0 0 18.000 14.184 14.184 cm" in content
+    assert b"% Code 39 *0033*" in content
+    assert content.count(b" re f") == 30
+    assert b"57.600 0 0 18.000 14.184 14.184 cm" not in content
     assert job.imposed_file.name.endswith("_003_imposed.pdf")
 
     parsed = parse_duplo_file(write_duplo_file(profile))

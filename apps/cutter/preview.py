@@ -285,6 +285,7 @@ def build_cutter_preview_payload(
         print_barcode = False
 
     base = {
+        "duplo_code": str(values.get("duplo_code") or "").strip(),
         "cut_width": _text(cut_w),
         "cut_height": _text(cut_h),
         "sheet_width": _text(sheet_w),
@@ -300,8 +301,6 @@ def build_cutter_preview_payload(
         "gutter_vertical": _text(gutter_v),
         "barcode_x": _text(_to_float(values.get("barcode_x"))) if print_barcode else "",
         "barcode_y": _text(_to_float(values.get("barcode_y"))) if print_barcode else "",
-        "barcode_width": _text(_to_float(values.get("barcode_width")) or 1.25),
-        "barcode_height": _text(_to_float(values.get("barcode_height")) or 0.35),
         "print_barcode": "1" if print_barcode else "0",
     }
     duplo = build_duplo_preview_payload(
@@ -444,12 +443,6 @@ def build_duplo_preview_payload(
             rows=_to_int(values.get("rows"), 1),
             barcode_x=_inches_to_pts_decimal(values.get("barcode_x"), None),
             barcode_y=_inches_to_pts_decimal(values.get("barcode_y"), None),
-            barcode_width=_inches_to_pts_decimal(
-                values.get("barcode_width"), Decimal("90.000")
-            ),
-            barcode_height=_inches_to_pts_decimal(
-                values.get("barcode_height"), Decimal("25.200")
-            ),
             print_barcode=bool(print_barcode),
             crease_lines=line_values["crease_lines"],
             slit_lines=line_values["slit_lines"],

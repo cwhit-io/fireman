@@ -934,8 +934,18 @@ class TestBarcodeOverlay:
         assert len(PdfReader(io.BytesIO(out_no_bc.getvalue())).pages) == 1
         assert len(PdfReader(io.BytesIO(out_bc.getvalue())).pages) == 1
 
-        # The barcode version should be larger (overlay content adds bytes)
+        # The barcode version draws 30 vector bars for *0011* (job 1: 0+0+1=1).
         assert len(out_bc.getvalue()) > len(out_no_bc.getvalue())
+        no_bc_page = PdfReader(io.BytesIO(out_no_bc.getvalue())).pages[0]
+        bc_page = PdfReader(io.BytesIO(out_bc.getvalue())).pages[0]
+        no_bc_content = no_bc_page.get_contents().get_data()
+        bc_content = bc_page.get_contents().get_data()
+        assert b"Code 39" not in no_bc_content
+        assert b" re f" not in no_bc_content
+        assert b"% Code 39 *0011*" in bc_content
+        assert bc_content.count(b" re f") == 30
+        # No legacy barcode image XObject.
+        assert "/Bc0" not in ((bc_page.get("/Resources") or {}).get("/XObject") or {})
 
     def test_no_barcode_when_no_coords(self):
         """When the template has no barcode_x/barcode_y, barcode_value is ignored."""
@@ -950,7 +960,12 @@ class TestBarcodeOverlay:
         out = io.BytesIO()
         impose_from_template(tmpl, io.BytesIO(pdf), out, barcode_value="IGNORED")
         out.seek(0)
-        assert len(PdfReader(out).pages) == 1
+        page = PdfReader(out).pages[0]
+        assert len(PdfReader(io.BytesIO(out.getvalue())).pages) == 1
+        content = page.get_contents().get_data()
+        assert b"Code 39" not in content
+        assert b" re f" not in content
+        assert "/Bc0" not in ((page.get("/Resources") or {}).get("/XObject") or {})
 
 
 class TestCutMarks:
@@ -1018,7 +1033,7 @@ class TestCutMarks:
 
 
 class TestFormXObjectOptimization:
-    """Verify Form XObject sharing, /BBox clipping, and single-embedded barcodes."""
+    """Verify Form XObject sharing, /BBox clipping, and vector barcode stamps."""
 
     def test_step_repeat_shares_single_form_xobject_and_image(self):
         """21-up step-and-repeat must not duplicate image bytes 21 times."""
@@ -1062,8 +1077,8 @@ class TestFormXObjectOptimization:
         assert str(fx["/Subtype"]) == "/Form"
         assert "/BBox" in fx
 
-    def test_barcode_xobject_shared_across_multiple_sheets(self):
-        """A multi-sheet job embeds the barcode Image XObject once, not per sheet."""
+    def test_barcode_vector_drawn_on_every_sheet(self):
+        """Every output sheet gets the vector Code 39 bars, not a TIF XObject."""
         from pypdf import PdfReader
 
         from apps.impose.services import impose_from_template
@@ -1075,7 +1090,7 @@ class TestFormXObjectOptimization:
         w.write(buf)
 
         tmpl = _make_template(
-            name="Shared barcode test",
+            name="Vector barcode test",
             sheet_w=936,
             sheet_h=1368,
             columns=2,
@@ -1085,7 +1100,7 @@ class TestFormXObjectOptimization:
             barcode_width=90,
             barcode_height=25.2,
             print_barcode=True,
-            duplo_code="1",
+            duplo_code="006",
         )
         out = io.BytesIO()
         impose_from_template(
@@ -1094,15 +1109,16 @@ class TestFormXObjectOptimization:
             out,
             pages_are_unique=True,
             is_double_sided=True,
-            barcode_value="1",
+            barcode_value="006",
         )
         reader = PdfReader(io.BytesIO(out.getvalue()))
         assert len(reader.pages) == 3
-        bc_refs = {
-            p["/Resources"]["/XObject"].raw_get("/Bc0").idnum for p in reader.pages
-        }
-        assert len(bc_refs) == 1
-        # Total PDF with 3 sheets + barcode stays tiny (single Flate image).
+        for page in reader.pages:
+            assert "/Bc0" not in ((page.get("/Resources") or {}).get("/XObject") or {})
+            content = page.get_contents().get_data()
+            assert b"% Code 39 *0066*" in content
+            assert content.count(b" re f") == 30
+        # Vector bars keep the multi-page output tiny.
         assert len(out.getvalue()) < 20_000
 
     def test_validate_pdf_file_streams_clean_pdf(self):

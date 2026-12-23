@@ -3,9 +3,16 @@ from io import BytesIO
 
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.html import escape
 from reportlab.lib.colors import HexColor, white
 from reportlab.pdfgen import canvas as rl_canvas
 
+from .barcode import (
+    BARCODE_BLOCK_HEIGHT_PT,
+    BARCODE_BLOCK_WIDTH_PT,
+    barcode_bar_rects,
+    encode_job_number,
+)
 from .models import Product
 
 # Icon shown for a product category, matched by keyword against the category
@@ -168,7 +175,7 @@ def print_product_template_pdf(request, pk, orientation):
 # ── Layout preview SVG builder ───────────────────────────────────────────────
 
 
-def _build_preview_svg(data: dict) -> str:
+def _build_preview_svg(data: dict, warnings_out: list[str] | None = None) -> str:
     """
     Build a to-scale SVG preview of the imposition layout.
 
@@ -190,11 +197,6 @@ def _build_preview_svg(data: dict) -> str:
     rows = max(1, int(_f("rows", 1)))
     cut_w = _f("cut_width")
     cut_h = _f("cut_height")
-    barcode_x = _f("barcode_x", -1)
-    barcode_y = _f("barcode_y", -1)
-    barcode_w_in = _f("barcode_width", 1.25)  # DC-646 default: 1.25"
-    barcode_h_in = _f("barcode_height", 0.35)  # DC-646 default: 0.35"
-    has_barcode = bool(data.get("barcode_x") and data.get("barcode_y"))
     margin_left = _f("margin_left")
     margin_right = _f("margin_right")
     margin_top = _f("margin_top")
@@ -397,17 +399,39 @@ def _build_preview_svg(data: dict) -> str:
         if legend_kind not in drawn_kinds:
             drawn_kinds.append(legend_kind)
 
-    # Draw barcode marker if position is set
-    # DC-646 Code 39 specs: configurable width × height (default 1.25" × 0.35")
-    # Detect barcode overlap with any cell's trim area.
-    # barcode_y is from the bottom of the sheet (PDF convention); convert to
-    # "from top" for consistent comparison with SVG/grid coordinates.
+    # Draw the real Code 39 barcode block at its fixed physical spec:
+    # 36.1 × 6 mm including 3 mm quiet zones each side. barcode_x/barcode_y
+    # are the lower-left corner of the full block (PDF convention, from the
+    # bottom-left of the sheet). Stale barcode_width/barcode_height values
+    # are intentionally ignored.
+    barcode_x = _opt_f("barcode_x")
+    barcode_y = _opt_f("barcode_y")
+    has_barcode = barcode_x is not None and barcode_y is not None
+    barcode_w_in = BARCODE_BLOCK_WIDTH_PT / 72.0
+    barcode_h_in = BARCODE_BLOCK_HEIGHT_PT / 72.0
+    barcode_warnings: list[str] = []
     barcode_overlaps_trim = False
-    if has_barcode and barcode_x >= 0 and barcode_y >= 0:
+    barcode_off_sheet = False
+    encoded_barcode: str | None = None
+
+    if has_barcode:
         bc_left = barcode_x
         bc_right = barcode_x + barcode_w_in
         bc_top = sheet_h - barcode_y - barcode_h_in  # from top of sheet
         bc_bottom = sheet_h - barcode_y  # from top of sheet
+        if (
+            bc_left < -1e-6
+            or bc_top < -1e-6
+            or bc_right > sheet_w + 1e-6
+            or bc_bottom > sheet_h + 1e-6
+        ):
+            barcode_off_sheet = True
+            barcode_warnings.append(
+                "Barcode block extends off the sheet; the barcode may be "
+                "clipped when printed."
+            )
+        # barcode_y is from the bottom of the sheet (PDF convention); compare
+        # against each cell's trim area in top-down SVG/grid coordinates.
         for r in range(rows):
             for c in range(cols):
                 cx = offset_x + c * (cell_w + gutter_h)
@@ -426,31 +450,62 @@ def _build_preview_svg(data: dict) -> str:
                     break
             if barcode_overlaps_trim:
                 break
+        if barcode_overlaps_trim:
+            barcode_warnings.append(
+                "Barcode overlaps the trim area. Artwork may be obscured. "
+                "You can still save — uncheck Print barcode if this is "
+                "intentional."
+            )
 
-    if has_barcode and barcode_x >= 0 and barcode_y >= 0:
+        barcode_value = data.get("barcode_value") or data.get("duplo_code") or ""
+        encoded_barcode = encode_job_number(barcode_value)
+        if encoded_barcode is None:
+            barcode_warnings.append(
+                f"Barcode value {barcode_value!r} is not a valid job number "
+                "(1–250); no barcode will be stamped."
+            )
+
         bx = barcode_x * scale
         # SVG Y axis is top-down; barcode_y is from bottom of sheet
         by = (sheet_h - barcode_y - barcode_h_in) * scale
         bw = barcode_w_in * scale
         bh = barcode_h_in * scale
-        fill_color = "#ef4444" if barcode_overlaps_trim else "#f97316"
-        stroke_color = "#dc2626" if barcode_overlaps_trim else "#ea580c"
-        lines.append(
-            f'<rect x="{bx:.1f}" y="{by:.1f}" width="{bw:.1f}" height="{bh:.1f}" fill="{fill_color}" fill-opacity="0.8" stroke="{stroke_color}" stroke-width="1"/>'
+        warn_color = (
+            "#dc2626" if (barcode_overlaps_trim or barcode_off_sheet) else "#f97316"
         )
-        # Vertical bars to suggest Code 39 pattern
-        num_bars = 9
-        if num_bars > 0 and bw > 0:
-            bar_gap = bw / (num_bars * 2 - 1)
-            for i in range(num_bars):
-                bar_x = bx + i * bar_gap * 2
-                bar_w = bar_gap if i % 3 else bar_gap * 1.5
+        lines.append(
+            f'<g class="barcode" data-barcode="{escape(encoded_barcode or "")}">'
+        )
+        lines.append(
+            f'<rect class="barcode-block" x="{bx:.2f}" y="{by:.2f}" '
+            f'width="{bw:.2f}" height="{bh:.2f}" fill="#fff7ed" '
+            f'fill-opacity="0.6" stroke="{warn_color}" stroke-width="0.8" '
+            'stroke-dasharray="2,2"/>'
+        )
+        if encoded_barcode is not None:
+            for bar in barcode_bar_rects(
+                barcode_value, barcode_x * 72.0, barcode_y * 72.0
+            ):
+                bar_x = bar.x / 72.0 * scale
+                bar_y = (sheet_h - (bar.y + bar.height) / 72.0) * scale
+                bar_w = bar.width / 72.0 * scale
+                bar_h = bar.height / 72.0 * scale
                 lines.append(
-                    f'<rect x="{bar_x:.1f}" y="{by:.1f}" width="{bar_w:.1f}" height="{bh:.1f}" fill="{stroke_color}" fill-opacity="0.5"/>'
+                    f'<rect class="barcode-bar" x="{bar_x:.2f}" '
+                    f'y="{bar_y:.2f}" width="{bar_w:.2f}" height="{bar_h:.2f}" '
+                    'fill="#111827"/>'
                 )
-        lines.append(
-            f'<text x="{bx + bw / 2:.1f}" y="{by - 3:.1f}" text-anchor="middle" font-size="8" fill="{stroke_color}">Code 39 (DC-646)</text>'
-        )
+            lines.append(
+                f'<text x="{bx + bw / 2:.1f}" y="{by - 3:.1f}" '
+                f'text-anchor="middle" font-size="8" fill="{warn_color}">'
+                f"Code 39 {escape(encoded_barcode)}</text>"
+            )
+        lines.append("</g>")
+
+    if warnings_out is not None:
+        for warning in barcode_warnings:
+            if warning not in warnings_out:
+                warnings_out.append(warning)
 
     # Dimension labels
     lines.append(
@@ -485,13 +540,14 @@ def _build_preview_svg(data: dict) -> str:
     lines.append("</svg>")
     svg = "\n".join(lines)
 
-    if barcode_overlaps_trim:
+    if barcode_warnings:
+        items = "<br>".join(
+            f"&#9888; {escape(warning)}" for warning in barcode_warnings
+        )
         warning = (
-            '<div style="margin-top:6px;padding:5px 8px;background:#fef2f2;border:1px solid #fca5a5;'
-            'border-radius:4px;font-size:11px;color:#b91c1c;line-height:1.4;">'
-            "&#9888; Barcode overlaps the trim area. Artwork may be obscured. "
-            "You can still save — uncheck <em>Print barcode</em> if this is intentional."
-            "</div>"
+            '<div style="margin-top:6px;padding:5px 8px;background:#fef2f2;'
+            "border:1px solid #fca5a5;border-radius:4px;font-size:11px;"
+            f'color:#b91c1c;line-height:1.4;">{items}</div>'
         )
         return f"<div>{svg}{warning}</div>"
 

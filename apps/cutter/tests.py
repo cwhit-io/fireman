@@ -2,6 +2,7 @@ import pytest
 from django.urls import reverse
 
 from apps.cutter.models import CutterProfile
+from apps.impose.barcode import BARCODE_BLOCK_HEIGHT_PT, BARCODE_BLOCK_WIDTH_PT
 
 pytestmark = pytest.mark.django_db
 
@@ -17,8 +18,12 @@ class TestCutterProfileModel:
 
     def test_barcode_dimensions_default(self):
         p = CutterProfile.objects.create(name="Barcode Dims", duplo_code="001")
-        assert float(p.barcode_width) == pytest.approx(90.0)
-        assert float(p.barcode_height) == pytest.approx(25.2)
+        assert float(p.barcode_width) == pytest.approx(
+            BARCODE_BLOCK_WIDTH_PT, abs=0.001
+        )
+        assert float(p.barcode_height) == pytest.approx(
+            BARCODE_BLOCK_HEIGHT_PT, abs=0.001
+        )
 
     def test_barcode_position_optional(self):
         p = CutterProfile.objects.create(name="Barcode Pos", duplo_code="001")

@@ -18,7 +18,11 @@ class CutterProfile(models.Model):
     duplo_code = models.CharField(
         max_length=50,
         blank=True,
-        help_text="Duplo DC-646 task number / barcode value.",
+        help_text=(
+            "Duplo DC-646 task number / barcode value, 1–250. Imposition "
+            "prints it as a 3-digit Code 39 job number with a modulo-43 check "
+            "digit."
+        ),
     )
     active = models.BooleanField(default=True)
     notes = models.TextField(blank=True)
@@ -88,30 +92,49 @@ class CutterProfile(models.Model):
         decimal_places=3,
         null=True,
         blank=True,
-        help_text="Barcode left edge from the sheet left, in points.",
+        help_text=(
+            "Barcode block left edge from the sheet left, in points. This is "
+            "the lower-left of the full block including the 3 mm left quiet "
+            "zone; the bars start 3 mm to the right."
+        ),
     )
     barcode_y = models.DecimalField(
         max_digits=8,
         decimal_places=3,
         null=True,
         blank=True,
-        help_text="Barcode bottom edge from the sheet bottom, in points.",
+        help_text=(
+            "Barcode block bottom edge from the sheet bottom, in points. This "
+            "is the lower-left of the full block including the 3 mm quiet "
+            "zones; the bars rise 6 mm from this Y."
+        ),
     )
     barcode_width = models.DecimalField(
         max_digits=8,
         decimal_places=3,
-        default=Decimal("90.0"),
-        help_text='Code 39 barcode block width in points (DC-646 default 90 pt = 1.25").',
+        default=Decimal("102.331"),
+        help_text=(
+            "Legacy barcode block width in points, kept for compatibility. "
+            "Imposition ignores it and always draws the fixed 36.1 mm Code 39 "
+            "block (102.331 pt including 3 mm quiet zones each side)."
+        ),
     )
     barcode_height = models.DecimalField(
         max_digits=8,
         decimal_places=3,
-        default=Decimal("25.2"),
-        help_text='Code 39 barcode block height in points (DC-646 default 25.2 pt = 0.35").',
+        default=Decimal("17.008"),
+        help_text=(
+            "Legacy barcode block height in points, kept for compatibility. "
+            "Imposition ignores it and always draws the fixed 6 mm Code 39 "
+            "bars (17.008 pt)."
+        ),
     )
     print_barcode = models.BooleanField(
         default=True,
-        help_text="Stamp the barcode overlay during imposition.",
+        help_text=(
+            "Stamp the fixed Code 39 barcode block during imposition when "
+            "barcode_x and barcode_y are set."
+        ),
     )
 
     # ── Optional Duplo end-game structured line lists ───────────────────────

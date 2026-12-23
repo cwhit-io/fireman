@@ -4,9 +4,6 @@ from decimal import Decimal
 
 from django.utils.html import escape
 
-_DEFAULT_BARCODE_WIDTH = 1.25
-_DEFAULT_BARCODE_HEIGHT = 0.35
-
 
 def _to_float(value):
     if value is None or value == "":
@@ -101,8 +98,11 @@ def build_preview_payload(values, *, lines=None) -> dict:
     print_barcode = _to_bool(values.get("print_barcode"), True)
     barcode_x = _to_float(values.get("barcode_x"))
     barcode_y = _to_float(values.get("barcode_y"))
-    barcode_w = _to_float(values.get("barcode_width")) or _DEFAULT_BARCODE_WIDTH
-    barcode_h = _to_float(values.get("barcode_height")) or _DEFAULT_BARCODE_HEIGHT
+    barcode_value = (
+        values.get("barcode_value")
+        if values.get("barcode_value") not in (None, "")
+        else values.get("duplo_code")
+    )
     has_barcode = print_barcode and barcode_x is not None and barcode_y is not None
 
     metrics = {
@@ -213,11 +213,16 @@ def build_preview_payload(values, *, lines=None) -> dict:
         "lines": list(lines or []),
         "barcode_x": _text(barcode_x) if has_barcode else "",
         "barcode_y": _text(barcode_y) if has_barcode else "",
-        "barcode_width": _text(barcode_w),
-        "barcode_height": _text(barcode_h),
+        "barcode_value": str(barcode_value or ""),
+        "duplo_code": str(values.get("duplo_code") or ""),
     }
+    barcode_warnings: list[str] = []
+    svg = _build_preview_svg(data, warnings_out=barcode_warnings)
+    for warning in barcode_warnings:
+        if warning not in warnings:
+            warnings.append(warning)
     return {
-        "svg": _build_preview_svg(data),
+        "svg": svg,
         "metrics": metrics,
         "warnings": warnings,
     }
