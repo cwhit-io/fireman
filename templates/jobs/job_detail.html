@@ -74,6 +74,22 @@
     {% endfor %}
   </div>
   {% endif %}
+  {% if tray_check and tray_check.has_warning %}
+  <div class="alert alert-warning shadow-sm mb-6" role="alert" data-tray-warning="{{ tray_check.status }}">
+    <div>
+      <p class="font-semibold">
+        {% if tray_check.status == 'empty' %}
+          ⚠️ Requested paper tray is empty
+        {% elif tray_check.status == 'unavailable' %}
+          ⚠️ Printer tray check unavailable
+        {% else %}
+          ⚠️ Requested paper not loaded in printer
+        {% endif %}
+      </p>
+      <p class="text-sm mt-1">{{ tray_check.warning }}</p>
+    </div>
+  </div>
+  {% endif %}
   
   {% if job.status == 'processing' or job.status == 'pending' and job.has_imposition_source %}
   <div class="alert alert-soft alert-info shadow-sm mb-6"
@@ -194,13 +210,25 @@
           </div>
         </div>
 
-        {# Step 3: Paper Size #}
+        {# Step 3: Paper Size & Stock #}
         <div class="px-4 py-3 min-w-0">
           <div class="flex items-start gap-3">
             <span class="badge badge-neutral badge-lg shrink-0 mt-0.5" title="Step 3">📄</span>
-            <div>
-              <p class="font-semibold text-sm mb-1">Paper Size</p>
+            <div class="min-w-0">
+              <p class="font-semibold text-sm mb-1">Paper</p>
               <p class="font-bold text-lg">{{ job.sheet_size_display }}</p>
+              {% if job.paper_stock_display %}
+              <p class="text-xs text-base-content/70 mt-0.5">{{ job.paper_stock_display }}</p>
+              {% endif %}
+              {% if tray_check and tray_check.status == 'loaded' %}
+              <span class="badge badge-success badge-soft badge-sm mt-1">{{ tray_check.info }}</span>
+              {% elif tray_check and tray_check.status == 'empty' %}
+              <span class="badge badge-warning badge-soft badge-sm mt-1">Tray empty (0%)</span>
+              {% elif tray_check and tray_check.status == 'missing' %}
+              <span class="badge badge-warning badge-soft badge-sm mt-1">Not loaded in any tray</span>
+              {% elif tray_check and tray_check.status == 'unavailable' %}
+              <span class="badge badge-ghost badge-sm mt-1">Tray status unconfirmed</span>
+              {% endif %}
             </div>
           </div>
         </div>
@@ -427,15 +455,15 @@
     <div class="card-body">
       <h3 class="card-title text-sm mb-1">Change product option</h3>
       <p class="text-sm text-base-content/60 mb-3">
-        Select a product and layout option to apply its geometry, paper stock, and print preset. The job will be re-processed immediately.
+        Select a product to apply its geometry, default paper stock, and print preset. The job will be re-processed immediately.
       </p>
       {% if product_items %}
       <form method="post" action="{% url 'jobs:apply_option' job.pk %}"
             class="flex flex-wrap items-end gap-3"
-            x-data="{ product: '', option: '',
+            x-data="{ product: '', option: '', showLayout: false,
                        filterJobOptions() {
                          const sel = this.$refs.jobOption;
-                         if (!sel) return;
+                         if (!sel) { this.showLayout = false; return; }
                          let enabled = 0; let first = '';
                          for (const o of sel.options) {
                            if (!o.value) continue;
@@ -443,9 +471,10 @@
                            o.hidden = hide; o.disabled = hide;
                            if (!hide) { enabled += 1; if (!first) first = o.value; }
                          }
+                         this.showLayout = enabled > 1;
                          const cur = sel.options[sel.selectedIndex];
                          if (!cur || cur.disabled) {
-                           const next = enabled === 1 ? first : '';
+                           const next = enabled >= 1 ? first : '';
                            this.option = next; sel.value = next;
                          }
                        }
@@ -457,20 +486,18 @@
                   x-model="product" @change="option = ''; filterJobOptions()">
             <option value="">— Select a product —</option>
             {% for item in product_items %}
-            <option value="{{ item.product.pk }}">{{ item.product.name }} ({{ item.product.label }})</option>
+            <option value="{{ item.product.pk }}">{% if item.product.is_featured %}★ {% endif %}{{ item.product.name }} ({{ item.product.label }})</option>
             {% endfor %}
           </select>
         </div>
-        <div class="form-control flex-1 min-w-[14rem]" x-show="product" x-cloak>
-          <label class="label" for="id_option"><span class="label-text">Layout &amp; stock</span></label>
+        <div class="form-control flex-1 min-w-[14rem]" x-show="showLayout" x-cloak>
+          <label class="label" for="id_option"><span class="label-text">Layout</span></label>
           <select id="id_option" name="option" class="select select-bordered"
-                  x-model="option" x-ref="jobOption">
-            <option value="">— Choose a layout &amp; stock —</option>
+                  x-model="option" x-ref="jobOption" :disabled="!showLayout">
+            <option value="">— Choose a layout —</option>
             {% for item in product_items %}
-              {% for group in item.groups %}
-                {% for opt in group.options %}
-            <option value="{{ opt.key }}" data-product="{{ item.product.pk }}">{{ opt.label }}</option>
-                {% endfor %}
+              {% for layout in item.layouts %}
+            <option value="{{ layout.key }}" data-product="{{ item.product.pk }}">{{ layout.label }}</option>
               {% endfor %}
             {% endfor %}
           </select>
@@ -491,35 +518,6 @@
       {% endif %}
     </div>
   </div>
-
-  {% if job.has_imposition_source and paper_stocks %}
-  <div class="card card-bordered bg-base-100 shadow mb-6">
-    <div class="card-body">
-      <h3 class="card-title text-sm mb-1">Paper stock</h3>
-      <p class="text-sm text-base-content/60 mb-3">
-        Choose the paper stock for this job. Only stocks matching the cutter's sheet size are offered.
-      </p>
-      <form method="post" action="{% url 'jobs:apply_paper_stock' job.pk %}"
-            class="flex flex-wrap items-end gap-3">
-        {% csrf_token %}
-        <div class="form-control flex-1 min-w-[14rem]">
-          <label class="label" for="id_paper_stock_id"><span class="label-text">Paper stock</span></label>
-          <select id="id_paper_stock_id" name="paper_stock_id" class="select select-bordered">
-            {% if not job.uses_product_option %}
-            <option value="">Stock default</option>
-            {% endif %}
-            {% for stock in paper_stocks %}
-            <option value="{{ stock.pk }}" {% if current_paper_stock_id == stock.pk %}selected{% endif %}>
-              {{ stock.name }} ({{ stock.sheet_size_label }})
-            </option>
-            {% endfor %}
-          </select>
-        </div>
-        <button type="submit" class="btn btn-primary">Set Paper Stock</button>
-      </form>
-    </div>
-  </div>
-  {% endif %}
 
   {# ── Rename Modal ── #}
   {% if user.is_authenticated %}
@@ -655,6 +653,11 @@
 <div data-fixed-bottom-bar class="fixed bottom-0 left-0 sm:left-56 right-0 z-20 bg-neutral text-neutral-content border-t border-base-300 shadow-lg"
      role="region" aria-label="Action toolbar">
   <div class="max-w-4xl mx-auto px-4 py-3 flex gap-3 items-center justify-end flex-wrap">
+    {% if tray_check and tray_check.status == 'missing' %}
+    <span class="text-xs text-warning font-medium mr-auto">⚠️ {{ tray_check.requested_paper }} is not loaded in any tray</span>
+    {% elif tray_check and tray_check.status == 'empty' %}
+    <span class="text-xs text-warning font-medium mr-auto">⚠️ {{ tray_check.requested_paper }} tray is empty</span>
+    {% endif %}
     <a href="{% url 'jobs:preview' job.pk %}?v={{ job.updated_at|date:'U' }}-{{ job.updated_at|date:'u' }}" target="_blank" class="btn btn-ghost">Preview PDF</a>
     {% if job.has_printer_target %}
       <form method="post" action="{% url 'jobs:resend' job.pk %}"

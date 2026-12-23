@@ -287,6 +287,198 @@ def default_option(product: Product) -> ProductOption | None:
     return None
 
 
+@dataclass(frozen=True)
+class ProductPerThousandPricing:
+    """Full-color cost per 1,000 finished pieces for the product selector."""
+
+    n_up: int
+    sheets_per_thousand: int
+    paper_stock_name: str
+    paper_cost: Decimal | None
+    one_sided_color_cost: Decimal
+    two_sided_color_cost: Decimal
+    paper_unknown: bool
+
+    @property
+    def one_sided_display(self) -> str:
+        from apps.estimates.pricing import fmt_cents
+
+        return fmt_cents(self.one_sided_color_cost)
+
+    @property
+    def two_sided_display(self) -> str:
+        from apps.estimates.pricing import fmt_cents
+
+        return fmt_cents(self.two_sided_color_cost)
+
+
+def _geometric_n_up(product: Product, stock: PaperStock | None) -> int | None:
+    """Estimate pieces-per-sheet from product final size and stock sheet size.
+
+    Used as a clean fallback when a product has no ``default_cutter_profile``
+    (for example, Program Insert 5.5×8.5 on 11×17 = 4-up, or Standard 8.5×11
+    on 8.5×11 = 1-up).
+    """
+    if stock is None:
+        return None
+    fw = _opt_decimal(getattr(product, "final_width", None))
+    fh = _opt_decimal(getattr(product, "final_height", None))
+    sw = _opt_decimal(getattr(stock, "sheet_width", None))
+    sh = _opt_decimal(getattr(stock, "sheet_height", None))
+    if not (fw and fh and sw and sh):
+        return None
+    fw_f, fh_f, sw_f, sh_f = float(fw), float(fh), float(sw), float(sh)
+    if fw_f <= 0 or fh_f <= 0 or sw_f <= 0 or sh_f <= 0:
+        return None
+    tol = 0.5
+    fit_a = int((sw_f + tol) // fw_f) * int((sh_f + tol) // fh_f)
+    fit_b = int((sw_f + tol) // fh_f) * int((sh_f + tol) // fw_f)
+    best = max(fit_a, fit_b)
+    return best if best >= 1 else None
+
+
+def resolve_product_n_up(
+    product: Product,
+    *,
+    cutter_profile: Any = None,
+    paper_stock: PaperStock | None = None,
+    groups: list[ProductOptionGroup] | None = None,
+) -> int:
+    """Return pieces-per-sheet (n-up) for *product*, always >= 1."""
+    profile = cutter_profile
+    if profile is None and getattr(product, "default_cutter_profile_id", None):
+        profile = product.default_cutter_profile
+    if profile is not None:
+        cols = max(1, int(getattr(profile, "columns", 1) or 1))
+        rows = max(1, int(getattr(profile, "rows", 1) or 1))
+        return cols * rows
+
+    stock = paper_stock
+    if stock is None and getattr(product, "default_paper_stock_id", None):
+        stock = product.default_paper_stock
+    geo_nup = _geometric_n_up(product, stock)
+    if geo_nup is not None:
+        return geo_nup
+
+    if groups is None:
+        groups = derive_option_groups(product)
+    if groups:
+        first_profile = groups[0].cutter_profile
+        cols = max(1, int(getattr(first_profile, "columns", 1) or 1))
+        rows = max(1, int(getattr(first_profile, "rows", 1) or 1))
+        return cols * rows
+    return 1
+
+
+def product_cost_per_thousand(
+    product: Product,
+    *,
+    cutter_profile: Any = None,
+    paper_stock: PaperStock | None = None,
+    groups: list[ProductOptionGroup] | None = None,
+) -> ProductPerThousandPricing:
+    """Calculate 1-sided and 2-sided full-color cost per 1,000 pieces.
+
+    Uses the exact same click rates (``COLOR_CLICK``) and whole-sheet rounding
+    (``ceil(1000 / n_up)``) as ``apps/estimates/pricing.py`` so selector prices
+    match quotes. Never raises or returns NaN on missing cutter profiles or
+    missing paper prices.
+    """
+    from apps.estimates.pricing import COLOR_CLICK, money
+
+    stock = paper_stock
+    if stock is None and getattr(product, "default_paper_stock_id", None):
+        stock = product.default_paper_stock
+    if stock is None:
+        if groups is None:
+            groups = derive_option_groups(product)
+        if groups and groups[0].options:
+            stock = PaperStock.objects.filter(
+                pk=groups[0].options[0].paper_stock_id
+            ).first()
+
+    n_up = resolve_product_n_up(
+        product,
+        cutter_profile=cutter_profile,
+        paper_stock=stock,
+        groups=groups,
+    )
+    sheets = (1000 + n_up - 1) // n_up
+
+    price_per_sheet = stock.price_per_sheet if stock is not None else None
+    if price_per_sheet is not None and price_per_sheet >= 0:
+        paper_cost = money(Decimal(sheets) * price_per_sheet)
+        paper_unknown = False
+    else:
+        paper_cost = None
+        paper_unknown = True
+
+    one_sided_clicks = money(Decimal(sheets) * COLOR_CLICK)
+    two_sided_clicks = money(Decimal(sheets * 2) * COLOR_CLICK)
+    base_paper = paper_cost or Decimal("0")
+
+    return ProductPerThousandPricing(
+        n_up=n_up,
+        sheets_per_thousand=sheets,
+        paper_stock_name=stock.name if stock is not None else "",
+        paper_cost=paper_cost,
+        one_sided_color_cost=base_paper + one_sided_clicks,
+        two_sided_color_cost=base_paper + two_sided_clicks,
+        paper_unknown=paper_unknown,
+    )
+
+
+def default_paper_option_for_group(
+    product: Product, group: ProductOptionGroup
+) -> ProductOption | None:
+    """Return the single option for *group* using the product's default paper.
+
+    When ``product.default_paper_stock`` is set and matches the group's sheet
+    size, it is always chosen; otherwise falls back to the first matching
+    option in *group*.
+    """
+    if not group.options:
+        return None
+    if product.default_paper_stock_id:
+        for opt in group.options:
+            if opt.paper_stock_id == product.default_paper_stock_id:
+                return opt
+    return group.options[0]
+
+
+def product_layout_options(
+    product: Product,
+    *,
+    groups: list[ProductOptionGroup] | None = None,
+) -> list[tuple[ProductOptionGroup, ProductOption]]:
+    """Return selectable layout options for *product* with default paper fixed.
+
+    Users never choose between paper stocks: each cutter-profile group is
+    paired with exactly one paper stock (the product's default paper stock when
+    valid for that sheet, else the first matching stock). When the product has
+    an explicit ``default_cutter_profile`` that matches a derived group, only
+    that single layout is returned so choosing the product is a one-step pick.
+    """
+    if groups is None:
+        groups = derive_option_groups(product)
+    if not groups:
+        return []
+
+    if product.default_cutter_profile_id:
+        for group in groups:
+            if group.cutter_profile.pk == product.default_cutter_profile_id:
+                chosen = default_paper_option_for_group(product, group)
+                if chosen is not None:
+                    return [(group, chosen)]
+
+    resolved: list[tuple[ProductOptionGroup, ProductOption]] = []
+    for group in groups:
+        chosen = default_paper_option_for_group(product, group)
+        if chosen is not None:
+            resolved.append((group, chosen))
+    return resolved
+
+
 def resolve_product_job_spec(
     product: Product,
     cutter_profile: Any,

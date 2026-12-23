@@ -98,6 +98,10 @@ class Product(models.Model):
         help_text="Published products appear on the public Templates page.",
     )
     is_active = models.BooleanField(default=True)
+    is_featured = models.BooleanField(
+        default=False,
+        help_text="Featured products are highlighted at the top of the product selector.",
+    )
     allow_mailmerge = models.BooleanField(
         default=False,
         help_text="Allow this product's derived options in the mail-merge picker.",

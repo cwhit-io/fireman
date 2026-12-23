@@ -1,0 +1,682 @@
+"""Focused tests for selector per-1,000 pricing, default-paper lock,
+featured products, Fiery job-list read-back & cost, and tray paper warnings.
+"""
+
+from datetime import UTC, datetime
+from decimal import Decimal
+
+import pytest
+from django.core.cache import cache
+from django.core.files.base import ContentFile
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.urls import reverse
+
+from apps.estimates.models import PaperStock
+from apps.estimates.pricing import BW_CLICK, COLOR_CLICK, money
+from apps.impose.models import Product, ProductCategory
+from apps.impose.options import product_cost_per_thousand
+from apps.jobs.models import PrintJob
+from apps.routing.fiery_api import FieryApiError
+from apps.routing.fiery_readback import (
+    attach_fiery_readback,
+    check_job_paper_in_trays,
+    parse_fiery_trays,
+)
+from apps.tracking.models import PrintLog
+
+from .tests import _make_minimal_pdf, _make_product_with_option
+
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("legacy_active_stocks")]
+
+
+@pytest.fixture(autouse=True)
+def clear_cache(monkeypatch):
+    cache.clear()
+    monkeypatch.setattr("apps.routing.toner.get_sidebar_toners", lambda: [])
+    yield
+    cache.clear()
+
+
+def _pdf(name="sample.pdf"):
+    return SimpleUploadedFile(name, _make_minimal_pdf(), content_type="application/pdf")
+
+
+# ---------------------------------------------------------------------------
+# 1. Selector costs per 1,000 (1-sided & 2-sided full color)
+# ---------------------------------------------------------------------------
+
+
+class TestSelectorPricingPerThousand:
+    def test_4x6_postcard_8up_matches_estimates_formula(self):
+        stock = PaperStock.objects.get(key="13x19-100-blazer-cover")
+        stock.price_per_m = Decimal("169.12")
+        stock.save(update_fields=["price_per_m"])
+        product, profile, _ = _make_product_with_option(
+            "4 × 6 in Postcard",
+            final_w=288,
+            final_h=432,
+            columns=2,
+            rows=4,
+            stock_key="13x19-100-blazer-cover",
+        )
+        product.default_cutter_profile = profile
+        product.default_paper_stock = stock
+        product.save(update_fields=["default_cutter_profile", "default_paper_stock"])
+
+        pricing = product_cost_per_thousand(product)
+        assert pricing.n_up == 8
+        assert pricing.sheets_per_thousand == 125
+        assert pricing.paper_unknown is False
+        assert pricing.paper_cost == Decimal("21.14")
+        assert pricing.one_sided_color_cost == Decimal("21.14") + money(
+            Decimal(125) * COLOR_CLICK
+        )
+        assert pricing.two_sided_color_cost == Decimal("21.14") + money(
+            Decimal(250) * COLOR_CLICK
+        )
+        assert pricing.one_sided_display == "$26.57"
+        assert pricing.two_sided_display == "$32.00"
+
+    def test_no_cutter_profile_program_insert_and_standard_letter(self):
+        stock_11x17 = PaperStock.objects.get(key="11x17-60-omnilux")
+        stock_11x17.price_per_m = Decimal("35.93")
+        stock_11x17.save(update_fields=["price_per_m"])
+        program_insert = Product.objects.create(
+            name="5.5 × 8.5 in Program Insert",
+            final_width=Decimal("396.000"),
+            final_height=Decimal("612.000"),
+            default_cutter_profile=None,
+            default_paper_stock=stock_11x17,
+        )
+        pi_pricing = product_cost_per_thousand(program_insert)
+        assert pi_pricing.n_up == 4
+        assert pi_pricing.sheets_per_thousand == 250
+        assert pi_pricing.paper_unknown is False
+        assert pi_pricing.one_sided_display == "$19.84"
+        assert pi_pricing.two_sided_display == "$30.69"
+
+        stock_letter = PaperStock.objects.get(key="8.5x11-60-omnilux")
+        stock_letter.price_per_m = Decimal("17.98")
+        stock_letter.save(update_fields=["price_per_m"])
+        standard = Product.objects.create(
+            name="8.5 × 11 in Standard",
+            final_width=Decimal("612.000"),
+            final_height=Decimal("792.000"),
+            default_cutter_profile=None,
+            default_paper_stock=stock_letter,
+        )
+        std_pricing = product_cost_per_thousand(standard)
+        assert std_pricing.n_up == 1
+        assert std_pricing.sheets_per_thousand == 1000
+        assert std_pricing.one_sided_display == "$61.40"
+        assert std_pricing.two_sided_display == "$104.82"
+
+    def test_missing_paper_price_falls_back_to_clicks_only(self, client, user):
+        stock = PaperStock.objects.get(key="13x19-100-blazer-cover")
+        stock.price_per_m = None
+        stock.save(update_fields=["price_per_m"])
+        product, profile, _ = _make_product_with_option(
+            "Unpriced Card",
+            final_w=288,
+            final_h=432,
+            columns=2,
+            rows=4,
+            stock_key="13x19-100-blazer-cover",
+        )
+        product.default_cutter_profile = profile
+        product.default_paper_stock = stock
+        product.save(update_fields=["default_cutter_profile", "default_paper_stock"])
+
+        pricing = product_cost_per_thousand(product)
+        assert pricing.paper_unknown is True
+        assert pricing.paper_cost is None
+        assert pricing.one_sided_display == "$5.43"
+        assert pricing.two_sided_display == "$10.86"
+
+        client.force_login(user)
+        body = client.get(reverse("jobs:upload")).content.decode()
+        assert "1-sided full color:" in body
+        assert "2-sided full color:" in body
+        assert "$5.43 / 1,000" in body
+        assert "$10.86 / 1,000" in body
+        assert "Clicks only" in body
+
+
+# ---------------------------------------------------------------------------
+# 2. Removal of paper stock selection
+# ---------------------------------------------------------------------------
+
+
+class TestPaperSelectionRemoved:
+    def test_upload_enforces_default_paper_even_if_other_stock_posted(
+        self, client, user, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
+        )
+        default_stock = PaperStock.objects.get(key="13x19-100-blazer-cover")
+        other_stock = PaperStock.objects.get(key="13x19-130-finch-cover")
+        product, profile, _ = _make_product_with_option(
+            "Locked Stock Card",
+            final_w=432,
+            final_h=288,
+            columns=2,
+            rows=4,
+            stock_key="13x19-100-blazer-cover",
+        )
+        product.default_cutter_profile = profile
+        product.default_paper_stock = default_stock
+        product.save(update_fields=["default_cutter_profile", "default_paper_stock"])
+
+        client.force_login(user)
+        upload_html = client.get(reverse("jobs:upload")).content.decode()
+        assert "paper-stock-grid" not in upload_html
+        assert other_stock.name not in upload_html
+
+        # Even if a client posts a different stock ID in `option`, default stock wins.
+        response = client.post(
+            reverse("jobs:upload"),
+            {
+                "file": _pdf(),
+                "product_id": str(product.pk),
+                "option": f"{profile.pk}:{other_stock.pk}",
+            },
+        )
+        assert response.status_code == 302
+        job = PrintJob.objects.get()
+        assert job.paper_stock_id == default_stock.pk
+        assert job.job_spec["media"]["paper_stock_id"] == default_stock.pk
+
+    def test_apply_option_uses_default_paper_without_option_field(
+        self, client, user, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "apps.jobs.views.process_job_task.delay", lambda *a, **kw: None
+        )
+        default_stock = PaperStock.objects.get(key="13x19-100-blazer-cover")
+        product, profile, _ = _make_product_with_option(
+            "Reapply Default Product",
+            final_w=432,
+            final_h=288,
+            columns=2,
+            rows=4,
+            stock_key="13x19-100-blazer-cover",
+        )
+        product.default_cutter_profile = profile
+        product.default_paper_stock = default_stock
+        product.save(update_fields=["default_cutter_profile", "default_paper_stock"])
+
+        job = PrintJob.objects.create(
+            name="change.pdf", owner=user, status=PrintJob.Status.PENDING
+        )
+        client.force_login(user)
+        response = client.post(
+            reverse("jobs:apply_option", kwargs={"pk": job.pk}),
+            {"product_id": str(product.pk)},
+        )
+        assert response.status_code == 302
+        job.refresh_from_db()
+        assert job.product_id == product.pk
+        assert job.cutter_profile_id == profile.pk
+        assert job.paper_stock_id == default_stock.pk
+
+
+# ---------------------------------------------------------------------------
+# 3. Featured products
+# ---------------------------------------------------------------------------
+
+
+class TestFeaturedProducts:
+    def test_featured_products_sort_first_and_render_badge_and_filter(
+        self, client, user
+    ):
+        cat = ProductCategory.objects.create(name="Postcard")
+        small, small_cp, small_stock = _make_product_with_option(
+            "2 × 3.5 in Card",
+            final_w=144,
+            final_h=252,
+            category=cat,
+            columns=3,
+            rows=8,
+        )
+        small.default_cutter_profile = small_cp
+        small.default_paper_stock = small_stock
+        small.save()
+
+        featured, feat_cp, feat_stock = _make_product_with_option(
+            "4 × 6 in Postcard",
+            final_w=288,
+            final_h=432,
+            category=cat,
+            columns=2,
+            rows=4,
+        )
+        featured.default_cutter_profile = feat_cp
+        featured.default_paper_stock = feat_stock
+        featured.is_featured = True
+        featured.save()
+
+        client.force_login(user)
+        body = client.get(reverse("jobs:upload")).content.decode()
+        assert 'value="featured"' in body
+        assert "★ Featured" in body
+        assert "size-row-featured" in body
+        # Featured product appears BEFORE the smaller non-featured product.
+        assert body.index("4 × 6 in Postcard") < body.index("2 × 3.5 in Card")
+
+        # Public templates page also shows the featured badge.
+        tpl_body = client.get(reverse("impose:print_templates")).content.decode()
+        assert "★ Featured" in tpl_body
+
+    def test_admin_can_toggle_and_bulk_feature_products(
+        self, client, django_user_model
+    ):
+        staff = django_user_model.objects.create_superuser(
+            "feat-admin", "feat@example.com", "pw-test-123"
+        )
+        client.force_login(staff)
+        product, _, _ = _make_product_with_option(
+            "Admin Feature Card", final_w=288, final_h=432
+        )
+        assert product.is_featured is False
+
+        changelist = reverse("admin:impose_product_changelist")
+        resp = client.post(
+            changelist,
+            {"action": "feature_selected", "_selected_action": [str(product.pk)]},
+        )
+        assert resp.status_code == 302
+        product.refresh_from_db()
+        assert product.is_featured is True
+
+        resp = client.post(
+            changelist,
+            {"action": "unfeature_selected", "_selected_action": [str(product.pk)]},
+        )
+        assert resp.status_code == 302
+        product.refresh_from_db()
+        assert product.is_featured is False
+
+
+# ---------------------------------------------------------------------------
+# 4. Fiery job-list read-back (printed timestamp + cost)
+# ---------------------------------------------------------------------------
+
+
+class TestFieryJobListReadback:
+    def test_job_list_displays_fiery_printed_time_and_accurate_cost(
+        self, client, user, settings, monkeypatch
+    ):
+        settings.FIERY_IP = "127.0.0.1"
+        settings.FIERY_API_PASS = "test-pass"
+
+        cover = PaperStock.objects.get(key="13x19-100-blazer-cover")
+        cover.price_per_m = Decimal("169.12")
+        cover.save(update_fields=["price_per_m"])
+
+        bw_stock = PaperStock.objects.get(key="11x17-60-omnilux")
+        bw_stock.price_per_m = Decimal("35.93")
+        bw_stock.save(update_fields=["price_per_m"])
+
+        # 125 sheets, 2-sided full color (250 color clicks) -> $32.00 exact!
+        PrintJob.objects.create(
+            name="easter_postcards.pdf",
+            owner=user,
+            status=PrintJob.Status.SENT,
+            fiery_job_id="A00244361.TEST.100",
+            paper_stock=cover,
+            is_double_sided=True,
+        )
+        # 125 sheets, 2-sided B&W (250 B&W clicks) matched by CUPS printer_job_name
+        PrintJob.objects.create(
+            name="program_insert.pdf",
+            owner=user,
+            status=PrintJob.Status.SENT,
+            printer_job_name="Program Inserts_dec20",
+            paper_stock=bw_stock,
+            is_double_sided=True,
+        )
+
+        fiery_rows = [
+            {
+                "id": "A00244361.TEST.100",
+                "title": "easter_postcards.pdf",
+                "status": "done printing",
+                "state": "completed",
+                "pqm queue": "printed",
+                "timestamp done printing": "1797440139:810337",
+                "copies printed": "125",
+                "total color pages printed": "250",
+                "total bw pages printed": "0",
+                "total pages printed": "250",
+                "total sheets printed": "125",
+                "EFDuplex": "TopTop",
+            },
+            {
+                "id": "A00244361.TEST.200",
+                "title": "Program Inserts_dec20",
+                "status": "done printing",
+                "state": "completed",
+                "pqm queue": "printed",
+                "timestamp done printing": "1797440200:000000",
+                "copies printed": "125",
+                "total color pages printed": "0",
+                "total bw pages printed": "250",
+                "total pages printed": "250",
+                "total sheets printed": "125",
+                "EFDuplex": "TopTop",
+            },
+        ]
+        monkeypatch.setattr(
+            "apps.routing.fiery_readback._fetch_fiery_jobs_raw",
+            lambda timeout=3.0: fiery_rows,
+        )
+
+        client.force_login(user)
+        response = client.get(reverse("jobs:list"))
+        assert response.status_code == 200
+        body = response.content.decode()
+
+        # Exact cost match with per-1,000 formula ($21.14 paper + $10.86 clicks = $32.00)
+        assert "$32.00" in body
+        expected_bw = money(Decimal(125) * bw_stock.price_per_sheet) + money(
+            Decimal(250) * BW_CLICK
+        )
+        assert f"${expected_bw}" in body
+        assert "125 shts · 2-sided" in body
+        assert "Printed" in body
+
+    def test_job_list_resilient_when_fiery_unreachable_and_falls_back_to_print_log(
+        self, client, user, settings, monkeypatch
+    ):
+        settings.FIERY_IP = "127.0.0.1"
+        settings.FIERY_API_PASS = "test-pass"
+
+        cover = PaperStock.objects.get(key="13x19-100-blazer-cover")
+        cover.price_per_m = Decimal("169.12")
+        cover.save(update_fields=["price_per_m"])
+
+        job = PrintJob.objects.create(
+            name="logged_job.pdf",
+            owner=user,
+            status=PrintJob.Status.SENT,
+            fiery_job_id="A00244361.OFFLINE.1",
+            paper_stock=cover,
+            is_double_sided=False,
+        )
+        PrintLog.objects.create(
+            fiery_job_id="A00244361.OFFLINE.1",
+            username="Ember",
+            job_name="logged_job.pdf",
+            printed_at=datetime(2026, 12, 20, 15, 30, tzinfo=UTC),
+            color_pages=1,
+            bw_pages=0,
+            copies=10,
+            duplex=False,
+            paper_stock=cover,
+        )
+
+        def boom(timeout=3.0):
+            raise FieryApiError("Fiery timed out")
+
+        monkeypatch.setattr("apps.routing.fiery_readback._fetch_fiery_jobs_raw", boom)
+
+        client.force_login(user)
+        response = client.get(reverse("jobs:list"))
+        assert response.status_code == 200
+        body = response.content.decode()
+        assert "Fiery offline" in body
+        # Fallback PrintLog cost: 10 sheets * 0.16912 ($1.69) + 10 * 0.04342 ($0.43) = $2.12
+        assert "$2.12" in body
+        assert "10 shts · 1-sided" in body
+
+        # Confirm direct attach_fiery_readback returns False without raising
+        available = attach_fiery_readback([job])
+        assert available is False
+        assert job.fiery_readback.source == "print_log"
+        assert job.fiery_readback.total_cost == Decimal("2.12")
+
+
+# ---------------------------------------------------------------------------
+# 5. Tray paper availability warning
+# ---------------------------------------------------------------------------
+
+
+LIVE_CONSUMABLES_SAMPLE = {
+    "kind": "FieryCutSheetConsumables",
+    "item": {
+        "colorants": [{"name": "Cyan", "level": 12}],
+        "trays": [
+            {
+                "name": "Tray2",
+                "trayid": 2,
+                "i18n": "Tray 2",
+                "dimensions": [612.0, 792.0],
+                "lef": True,
+                "level": 100,
+                "attributes": {
+                    "EFMediaColor": "White",
+                    "EFMediaType": "Plain",
+                    "EFMediaWeight": "81_91",
+                    "PageSize": "Letter",
+                },
+                "pcmid": 55386,
+            },
+            {
+                "name": "Tray4",
+                "trayid": 6,
+                "i18n": "Tray 4 (3 tray PFU)",
+                "dimensions": [936.0, 1368.0],
+                "lef": False,
+                "level": 56,
+                "attributes": {
+                    "EFMediaColor": "Any",
+                    "EFMediaType": "Plain",
+                    "EFMediaWeight": "301_350",
+                    "PageSize": "13x19",
+                },
+                "pcmid": 114569,
+            },
+            {
+                "name": "Tray5",
+                "trayid": 7,
+                "i18n": "Tray 5 (3 tray PFU)",
+                "dimensions": [936.0, 1368.0],
+                "lef": False,
+                "level": 0,
+                "attributes": {
+                    "EFMediaColor": "White",
+                    "EFMediaType": "CoatedMatteOffset",
+                    "EFMediaWeight": "136_176",
+                    "PageSize": "13x19",
+                },
+                "pcmid": 11,
+            },
+        ],
+    },
+}
+
+
+class TestTrayPaperAvailabilityWarning:
+    def _make_sendable_job(self, user, stock_key):
+        stock = PaperStock.objects.get(key=stock_key)
+        if stock_key == "13x19-130-finch-cover":
+            stock.fiery_pcmid = "114569"
+            stock.fiery_media_type = "Plain"
+            stock.fiery_media_weight = "301_350"
+            stock.fiery_media_color = "White"
+            stock.fiery_print_size = "13x19"
+            stock.save()
+        elif stock_key == "13x19-100-blazer-cover":
+            stock.fiery_pcmid = "82442"
+            stock.fiery_media_type = "CoatedMatteOffset"
+            stock.fiery_media_weight = "257_300"
+            stock.fiery_media_color = "White"
+            stock.fiery_print_size = "13x19"
+            stock.save()
+        elif stock_key == "13x19-100-blazer-text":
+            stock.fiery_pcmid = "11"
+            stock.fiery_media_type = "CoatedMatteOffset"
+            stock.fiery_media_weight = "136_176"
+            stock.fiery_media_color = "White"
+            stock.fiery_print_size = "13x19"
+            stock.save()
+        elif stock_key == "8.5x11-60-omnilux":
+            stock.fiery_pcmid = "127444"
+            stock.fiery_media_type = "Plain"
+            stock.fiery_media_weight = "81_91"
+            stock.fiery_media_color = "White"
+            stock.fiery_print_size = "LetterR"
+            stock.save()
+
+        sheet_w = float(stock.sheet_width or 936)
+        sheet_h = float(stock.sheet_height or 1368)
+        cut_w = min(sheet_w, 432)
+        cut_h = min(sheet_h, 288)
+        product, profile, _ = _make_product_with_option(
+            f"Tray Test {stock_key}",
+            final_w=cut_w,
+            final_h=cut_h,
+            sheet_w=sheet_w,
+            sheet_h=sheet_h,
+            stock_key=stock_key,
+        )
+        job = PrintJob.objects.create(
+            name=f"{stock_key}.pdf",
+            owner=user,
+            product=product,
+            cutter_profile=profile,
+            paper_stock=stock,
+            uses_product_option=True,
+            status=PrintJob.Status.IMPOSED,
+        )
+        job.imposed_file.save(
+            "imposed.pdf", ContentFile(_make_minimal_pdf()), save=True
+        )
+        from apps.jobs.services import resolve_and_persist_job_spec
+
+        resolve_and_persist_job_spec(job)
+        job.refresh_from_db()
+        return job, stock
+
+    def test_parse_trays_and_matching_rules(self, user, settings, monkeypatch):
+        settings.FIERY_IP = "127.0.0.1"
+        settings.FIERY_API_PASS = "test-pass"
+        monkeypatch.setattr(
+            "apps.routing.fiery_readback._fetch_consumables_raw",
+            lambda timeout=3.0: LIVE_CONSUMABLES_SAMPLE,
+        )
+
+        trays = parse_fiery_trays(LIVE_CONSUMABLES_SAMPLE)
+        assert len(trays) == 3
+
+        # 1. Exact pcmid match (Tray4 pcmid=114569, level=56%)
+        finch_job, _ = self._make_sendable_job(user, "13x19-130-finch-cover")
+        res_loaded = check_job_paper_in_trays(finch_job, use_cache=False)
+        assert res_loaded.status == "loaded"
+        assert not res_loaded.has_warning
+        assert "Tray 4" in res_loaded.info
+
+        # 2. Attribute+dimension match across LEF/SEF pcmid variant (Tray2)
+        letter_job, _ = self._make_sendable_job(user, "8.5x11-60-omnilux")
+        res_letter = check_job_paper_in_trays(letter_job, use_cache=False)
+        assert res_letter.status == "loaded"
+        assert "Tray 2" in res_letter.info
+
+        # 3. Missing paper (13x19 100# Blazer Cover not loaded in any tray)
+        cover_job, cover_stock = self._make_sendable_job(
+            user, "13x19-100-blazer-cover"
+        )
+        res_missing = check_job_paper_in_trays(cover_job, use_cache=False)
+        assert res_missing.status == "missing"
+        assert res_missing.has_warning
+        assert cover_stock.name in res_missing.warning
+        assert "Tray 4" in res_missing.warning
+
+        # 4. Matching tray exists but is empty (level == 0)
+        text_job, text_stock = self._make_sendable_job(user, "13x19-100-blazer-text")
+        res_empty = check_job_paper_in_trays(text_job, use_cache=False)
+        assert res_empty.status == "empty"
+        assert res_empty.has_warning
+        assert "empty" in res_empty.warning.lower()
+        assert text_stock.name in res_empty.warning
+
+    def test_detail_and_send_surface_warning_without_blocking_send(
+        self, client, user, settings, monkeypatch
+    ):
+        settings.FIERY_IP = "127.0.0.1"
+        settings.FIERY_API_PASS = "test-pass"
+        monkeypatch.setattr(
+            "apps.routing.fiery_readback._fetch_consumables_raw",
+            lambda timeout=3.0: LIVE_CONSUMABLES_SAMPLE,
+        )
+        monkeypatch.setattr(
+            "apps.routing.services.send_to_fiery",
+            lambda *a, **kw: {"fiery_job_id": "A00244361.SENT.1"},
+        )
+
+        cover_job, cover_stock = self._make_sendable_job(
+            user, "13x19-100-blazer-cover"
+        )
+        client.force_login(user)
+
+        # Detail page warns operator BEFORE sending.
+        detail_html = client.get(
+            reverse("jobs:detail", kwargs={"pk": cover_job.pk})
+        ).content.decode()
+        assert 'data-tray-warning="missing"' in detail_html
+        assert cover_stock.name in detail_html
+        assert "Not loaded in any tray" in detail_html
+
+        # Clicking Send still sends AND shows warning flash message.
+        resp = client.post(
+            reverse("jobs:resend", kwargs={"pk": cover_job.pk}), follow=True
+        )
+        assert resp.status_code == 200
+        cover_job.refresh_from_db()
+        assert cover_job.status == PrintJob.Status.SENT
+        msgs = [m.message for m in resp.context["messages"]]
+        assert any("sent to printer" in m for m in msgs)
+        assert any("not loaded in any available tray" in m for m in msgs)
+
+    def test_tray_check_failure_shows_informative_warning_and_sends(
+        self, client, user, settings, api_auth_headers, monkeypatch
+    ):
+        settings.FIERY_IP = "127.0.0.1"
+        settings.FIERY_API_PASS = "test-pass"
+
+        def fail_consumables(timeout=3.0):
+            raise FieryApiError("Connection refused")
+
+        monkeypatch.setattr(
+            "apps.routing.fiery_readback._fetch_consumables_raw", fail_consumables
+        )
+        monkeypatch.setattr(
+            "apps.routing.services.send_to_fiery",
+            lambda *a, **kw: {"fiery_job_id": "A00244361.SENT.2"},
+        )
+        monkeypatch.setattr(
+            "apps.routing.tasks.send_job_task.delay", lambda *a, **kw: None
+        )
+
+        cover_job, _ = self._make_sendable_job(user, "13x19-100-blazer-cover")
+        client.force_login(user)
+
+        resp = client.post(
+            reverse("jobs:resend", kwargs={"pk": cover_job.pk}), follow=True
+        )
+        assert resp.status_code == 200
+        cover_job.refresh_from_db()
+        assert cover_job.status == PrintJob.Status.SENT
+        msgs = [m.message for m in resp.context["messages"]]
+        assert any("Could not confirm loaded printer trays" in m for m in msgs)
+
+        # API send endpoint also returns tray_status + tray_warning cleanly.
+        api_resp = client.post(
+            f"/api/routing/{cover_job.pk}/send", **api_auth_headers
+        )
+        assert api_resp.status_code == 200
+        data = api_resp.json()
+        assert data["queued"] is True
+        assert data["tray_status"] == "unavailable"
+        assert "Could not confirm loaded printer trays" in data["tray_warning"]

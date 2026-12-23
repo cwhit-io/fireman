@@ -158,7 +158,6 @@ class TestJobUploadView:
         assert 'name="category_id" value="" class="sr-only"' in body
         assert "--cat-cols:" in body
         assert 'name="product_id"' in body
-        assert 'name="option"' in body
         assert "Postcard" in body
         assert "Poster" in body
         assert "5.5 × 8.5 in" in body
@@ -169,10 +168,11 @@ class TestJobUploadView:
         assert 'viewBox="0 0 396 612"' in body
         assert f'data-category="{postcards.pk}"' in body
         assert f'value="{half.pk}"' in body
-        # The explicit default pair is marked as the default option.
-        option_value = f"{half_profile.pk}:{half_stock.pk}"
-        assert f'value="{option_value}"' in body
-        assert "data-default=" in body
+        # Pricing per 1,000 and default paper stock are displayed without a paper picker.
+        assert half_stock.name in body
+        assert "1-sided full color" in body
+        assert "2-sided full color" in body
+        assert "paper-stock-grid" not in body
 
         rejected = client.post(
             reverse("jobs:upload"),
@@ -182,7 +182,6 @@ class TestJobUploadView:
                 ),
                 "category_id": str(postcards.pk),
                 "product_id": str(half.pk),
-                "option": option_value,
             },
         )
         rejected_body = rejected.content.decode()
