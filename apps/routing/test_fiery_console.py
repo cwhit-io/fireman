@@ -453,7 +453,7 @@ class TestConsoleViews:
             mock.patch.object(fc, "_fetch_devices_cached", return_value=([], True)),
             mock.patch.object(fc, "get_toner_levels", return_value=[]),
         ):
-            resp = staff_client.get(reverse("routing:fiery_console"))
+            resp = staff_client.get(reverse("routing:fiery_console_jobs"))
 
         assert resp.status_code == 200
         html = resp.content.decode()
@@ -485,7 +485,7 @@ class TestConsoleViews:
             mock.patch.object(fc, "_fetch_devices_cached", return_value=([], True)),
             mock.patch.object(fc, "get_toner_levels", return_value=[]),
         ):
-            resp = staff_client.get(reverse("routing:fiery_console"))
+            resp = staff_client.get(reverse("routing:fiery_console_jobs"))
 
         assert resp.status_code == 200
         assert "Valid Job.pdf" in resp.content.decode()
@@ -777,7 +777,7 @@ class TestMatchPaperTrayView:
             mock.patch.object(fc, "_fetch_devices_cached", return_value=([], True)),
             mock.patch.object(fc, "get_toner_levels", return_value=[]),
         ):
-            resp = staff_client.get(reverse("routing:fiery_console"))
+            resp = staff_client.get(reverse("routing:fiery_console_jobs"))
 
         assert resp.status_code == 200
         html = resp.content.decode()
@@ -889,7 +889,14 @@ class TestConsoleMenuAndTrayDots:
         client.force_login(user)
         return client
 
-    def _get_console(self, staff_client, rows=None, trays=None, query=""):
+    def _get_console(
+        self,
+        staff_client,
+        rows=None,
+        trays=None,
+        query="",
+        route="routing:fiery_console_jobs",
+    ):
         with (
             mock.patch.object(fc, "fiery_api_configured", return_value=True),
             mock.patch.object(
@@ -901,7 +908,7 @@ class TestConsoleMenuAndTrayDots:
             mock.patch.object(fc, "_fetch_devices_cached", return_value=([], True)),
             mock.patch.object(fc, "get_toner_levels", return_value=[]),
         ):
-            return staff_client.get(reverse("routing:fiery_console") + query)
+            return staff_client.get(reverse(route) + query)
 
     def test_menu_popup_uses_object_style_binding(self, staff_client):
         """Regression: string :style wiped x-show's display:none (stale popups)."""
@@ -970,7 +977,9 @@ class TestConsoleMenuAndTrayDots:
                 page_size="13x19",
             ),
         ]
-        resp = self._get_console(staff_client, rows=[], trays=trays)
+        resp = self._get_console(
+            staff_client, rows=[], trays=trays, route="routing:fiery_console_status"
+        )
         assert resp.status_code == 200
         html = resp.content.decode()
         assert "tray-diagram" in html

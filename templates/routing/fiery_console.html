@@ -788,18 +788,6 @@
     </div>
   </div>
 
-  {# Fetch timing breakdown — staff-only page, enabled with ?debug=1 #}
-  {% if debug_timings %}
-  <div class="debug-panel mb-4 rounded-lg border border-base-300 bg-base-200/40 px-4 py-2 text-xs font-mono text-base-content/60">
-    <span class="font-semibold uppercase tracking-wide text-base-content/40">load debug</span>
-    · trays {{ debug_timings.trays_ms }}ms
-    · jobs {{ debug_timings.jobs.ms }}ms (cache {{ debug_timings.jobs.cache }})
-    · devices {{ debug_timings.devices.ms }}ms (cache {{ debug_timings.devices.cache }})
-    · toner {{ debug_timings.toner_ms }}ms
-    · total {{ debug_timings.total_ms }}ms
-  </div>
-  {% endif %}
-
   {# Press status card — compact diagram + live status (polled every 10s) #}
   {% include "routing/_press_status.html" %}
 
