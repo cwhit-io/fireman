@@ -1,10 +1,51 @@
 {% extends "base.html" %}
 {% load static %}
 {% block title %}Fiery Console{% endblock %}
+{% block extra_head %}
+<style>
+  /* Compact tray diagram: much smaller than the old full-width render. */
+  .tray-diagram { width: min(100%, 280px); }
+  .tray-marker { position: absolute; transform: translate(-50%, -50%); }
+  /* Invisible larger hit area so the small dot is easy to hover. */
+  .tray-marker::before {
+    content: ""; position: absolute; inset: -8px; border-radius: 9999px;
+  }
+  .tray-dot {
+    display: block; width: 10px; height: 10px; border-radius: 9999px;
+    cursor: pointer; position: relative; z-index: 2;
+  }
+  .tray-dot-loaded {
+    background: #22c55e;
+    box-shadow: 0 0 6px 2px rgba(34, 197, 94, 0.75), 0 0 2px 1px rgba(34, 197, 94, 0.9);
+    animation: tray-glow 2.4s ease-in-out infinite;
+  }
+  .tray-dot-empty {
+    background: #ef4444;
+    box-shadow: 0 0 6px 2px rgba(239, 68, 68, 0.75);
+  }
+  @keyframes tray-glow {
+    0%, 100% { box-shadow: 0 0 4px 1px rgba(34, 197, 94, 0.55); }
+    50% { box-shadow: 0 0 9px 3px rgba(34, 197, 94, 0.85); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tray-dot-loaded { animation: none; }
+  }
+  /* Hover pill — hidden until the marker is hovered; opens away from the card edge. */
+  .tray-pill {
+    position: absolute; top: 50%; left: 14px; transform: translateY(-50%);
+    opacity: 0; pointer-events: none; transition: opacity 0.15s ease-in-out;
+    z-index: 3; max-width: 260px; overflow: hidden; text-overflow: ellipsis;
+  }
+  .tray-pill-left { left: auto; right: 14px; }
+  .tray-marker:hover .tray-pill, .tray-marker:focus-within .tray-pill { opacity: 1; }
+  /* border-dashed is not in the built Tailwind CSS; define it here. */
+  .debug-panel { border-style: dashed; }
+</style>
+{% endblock %}
 {% block content %}
 <div class="max-w-7xl mx-auto px-4 py-8"
      x-data="fieryConsole()"
-     @keydown.escape.window="openMenuJobId = null; editingJob = null; deleteJob = null; closeMatchTray()"
+     @keydown.escape.window="openMenuJobId = null; deleteJob = null; closeMatchTray()"
      @resize.window="openMenuJobId = null">
 
   {# Toast notification #}
@@ -34,48 +75,36 @@
     </div>
   </div>
 
-  {# Printer trays — SVG diagram with paper overlays #}
+  {# Fetch timing breakdown — staff-only page, enabled with ?debug=1 #}
+  {% if debug_timings %}
+  <div class="debug-panel mb-4 rounded-lg border border-base-300 bg-base-200/40 px-4 py-2 text-xs font-mono text-base-content/60">
+    <span class="font-semibold uppercase tracking-wide text-base-content/40">load debug</span>
+    · trays {{ debug_timings.trays_ms }}ms
+    · jobs {{ debug_timings.jobs.ms }}ms (cache {{ debug_timings.jobs.cache }})
+    · devices {{ debug_timings.devices.ms }}ms (cache {{ debug_timings.devices.cache }})
+    · toner {{ debug_timings.toner_ms }}ms
+    · total {{ debug_timings.total_ms }}ms
+  </div>
+  {% endif %}
+
+  {# Printer trays — compact diagram with glowing status dots; hover a dot for the pill #}
   {% if trays_available and trays %}
   <div class="card bg-base-100 shadow border border-base-300 mb-6">
-    <div class="card-header bg-base-200 border-b border-base-300 px-6 py-3">
+    <div class="card-header bg-base-200 border-b border-base-300 px-6 py-3 flex items-center justify-between gap-2">
       <span class="text-sm font-semibold text-base-content/60 uppercase tracking-wide">Printer Trays</span>
+      <span class="text-xs text-base-content/40">hover a dot for tray details</span>
     </div>
     <div class="card-body p-4">
-      <div class="relative w-full max-w-4xl mx-auto" style="aspect-ratio: 1080/690;">
-        <img src="{% static 'accuriopress-c4070.svg' %}" alt="AccurioPress C4070 tray diagram" class="w-full h-full">
-        {# Tray overlays — positioned as % of the 1080×690 viewBox #}
-        {% for num, tray in trays_by_number.items %}
-        {% if num == 1 %}
-        <div class="absolute transform -translate-y-1/2" style="left: 25.4%; top: 74.5%;">
-          <div class="badge {% if tray.is_empty %}badge-error{% else %}badge-success{% endif %} badge-lg whitespace-nowrap font-mono text-sm">
-            T1: {{ tray.short_label }}
-          </div>
+      <div class="tray-diagram relative mx-auto">
+        <img src="{% static 'accuriopress-c4070.svg' %}" alt="AccurioPress C4070 tray diagram" class="w-full h-auto block">
+        {% for dot in tray_dots %}
+        <div class="tray-marker" style="left: {{ dot.left }}%; top: {{ dot.top }}%;">
+          <span class="tray-dot {% if dot.tray.is_empty %}tray-dot-empty{% else %}tray-dot-loaded{% endif %}"
+                title="{{ dot.code }}: {{ dot.tray.short_label }}{% if dot.tray.is_empty %} (empty){% endif %}"></span>
+          <span class="tray-pill {% if dot.side == 'left' %}tray-pill-left{% endif %} badge badge-sm whitespace-nowrap font-mono {% if dot.tray.is_empty %}badge-error{% else %}badge-success{% endif %}">
+            {{ dot.code }}: {{ dot.tray.short_label }}{% if dot.tray.is_empty %} (empty){% endif %}
+          </span>
         </div>
-        {% elif num == 2 %}
-        <div class="absolute transform -translate-y-1/2" style="left: 25.4%; top: 81.2%;">
-          <div class="badge {% if tray.is_empty %}badge-error{% else %}badge-success{% endif %} badge-lg whitespace-nowrap font-mono text-sm">
-            T2: {{ tray.short_label }}
-          </div>
-        </div>
-        {% elif num == 3 %}
-        <div class="absolute transform -translate-y-1/2" style="left: 67.3%; top: 42.0%;">
-          <div class="badge {% if tray.is_empty %}badge-error{% else %}badge-success{% endif %} badge-lg whitespace-nowrap font-mono text-sm">
-            T3: {{ tray.short_label }}
-          </div>
-        </div>
-        {% elif num == 4 %}
-        <div class="absolute transform -translate-y-1/2" style="left: 67.3%; top: 60.7%;">
-          <div class="badge {% if tray.is_empty %}badge-error{% else %}badge-success{% endif %} badge-lg whitespace-nowrap font-mono text-sm">
-            T4: {{ tray.short_label }}
-          </div>
-        </div>
-        {% elif num == 5 %}
-        <div class="absolute transform -translate-y-1/2" style="left: 67.3%; top: 79.1%;">
-          <div class="badge {% if tray.is_empty %}badge-error{% else %}badge-success{% endif %} badge-lg whitespace-nowrap font-mono text-sm">
-            T5: {{ tray.short_label }}
-          </div>
-        </div>
-        {% endif %}
         {% endfor %}
       </div>
     </div>
@@ -97,41 +126,6 @@
       </div>
     </div>
     <div class="modal-backdrop bg-black/40" @click="deleteJob = null"></div>
-  </div>
-
-  {# Edit attributes modal #}
-  <div class="modal" :class="editingJob ? 'modal-open' : ''" role="dialog" aria-modal="true">
-    <div class="modal-box">
-      <h3 class="font-bold text-lg">Edit Job Attributes</h3>
-      <p class="text-sm text-base-content/60 truncate mb-4" x-text="editingJob ? editingJob.title : ''"></p>
-      <form method="post" :action="editUrl" @submit.prevent="submitForm($el, { closeModal: 'edit' })">
-        {% csrf_token %}
-        <div class="form-control w-full mb-3">
-          <label class="label"><span class="label-text">Copies</span></label>
-          <input type="number" name="copies" min="1" x-model="editForm.copies"
-                 class="input input-bordered w-full" placeholder="Leave blank to keep current">
-        </div>
-        <div class="form-control w-full mb-3">
-          <label class="label"><span class="label-text">Paper Catalog ID (pcmid)</span></label>
-          <input type="text" name="pcmid" x-model="editForm.pcmid"
-                 class="input input-bordered w-full" placeholder="Leave blank to keep current">
-        </div>
-        <div class="form-control w-full mb-3">
-          <label class="label"><span class="label-text">Duplex</span></label>
-          <select name="duplex" x-model="editForm.duplex" class="select select-bordered w-full">
-            <option value="">Keep current</option>
-            <option value="simplex">Simplex (1-sided)</option>
-            <option value="duplex_long">Duplex (long edge)</option>
-            <option value="duplex_short">Duplex (short edge)</option>
-          </select>
-        </div>
-        <div class="modal-action">
-          <button type="submit" class="btn btn-primary">Save Changes</button>
-          <button type="button" @click="editingJob = null" class="btn btn-ghost">Cancel</button>
-        </div>
-      </form>
-    </div>
-    <div class="modal-backdrop bg-black/40" @click="editingJob = null"></div>
   </div>
 
   {# Match Paper Tray modal #}
@@ -306,9 +300,6 @@
 <script>
   document.addEventListener('alpine:init', () => {
     Alpine.data('fieryConsole', () => ({
-      editingJob: null,
-      editUrl: '',
-      editForm: { copies: '', pcmid: '', duplex: '' },
       deleteJob: null,
       deleteUrl: '',
       matchJob: null,
@@ -352,7 +343,6 @@
           if (
             document.hidden ||
             this.openMenuJobId ||
-            this.editingJob ||
             this.deleteJob ||
             this.matchJob ||
             (document.activeElement && document.activeElement.closest('#jobs-region input'))
@@ -383,7 +373,7 @@
           if (withFollowUp) {
             if (this._followUpTimer) clearTimeout(this._followUpTimer);
             this._followUpTimer = setTimeout(() => {
-              if (!this.openMenuJobId && !this.editingJob && !this.deleteJob && !this.matchJob) {
+              if (!this.openMenuJobId && !this.deleteJob && !this.matchJob) {
                 window.htmx.trigger(document.body, 'refreshConsole');
               }
             }, 2000);
@@ -405,17 +395,6 @@
         const right = Math.max(8, window.innerWidth - rect.right);
         this.menuPos = { top, right };
         this.openMenuJobId = jobId;
-      },
-
-      openEdit(job, url) {
-        this.openMenuJobId = null;
-        this.editingJob = job;
-        this.editUrl = url;
-        this.editForm = {
-          copies: job.copies || '',
-          pcmid: job.pcmid || '',
-          duplex: job.duplex || '',
-        };
       },
 
       openDelete(job, url) {
@@ -554,7 +533,6 @@
           }
           if (resp.ok && data && data.ok) {
             this.showToast(data.message || 'Done.', 'success');
-            if (opts.closeModal === 'edit') this.editingJob = null;
             if (opts.closeModal === 'delete') this.deleteJob = null;
             if (opts.closeModal === 'match') this.closeMatchTray();
             this.openMenuJobId = null;

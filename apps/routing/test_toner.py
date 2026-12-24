@@ -8,7 +8,7 @@ from django.urls import reverse
 
 from core.context_processors import toner_levels
 
-from . import toner
+from . import fiery_readback, toner
 from .fiery_api import FieryApiError, FieryClient
 from .test_fiery_api import _mock_response
 
@@ -24,10 +24,10 @@ SAMPLE_CONSUMABLES = {
 
 
 @pytest.fixture(autouse=True)
-def clear_toner_cache():
-    cache.delete(toner.CACHE_KEY)
+def clear_consumables_cache():
+    cache.delete(fiery_readback.CONSUMABLES_CACHE_KEY)
     yield
-    cache.delete(toner.CACHE_KEY)
+    cache.delete(fiery_readback.CONSUMABLES_CACHE_KEY)
 
 
 @pytest.fixture
@@ -37,17 +37,6 @@ def fiery_settings(settings):
     settings.FIERY_API_PASS = "test-pass"
     settings.FIERY_API_KEY = "test-key"
     return settings
-
-
-def _fake_fiery_client(*, payload=None, error=None):
-    client = MagicMock()
-    client.__enter__.return_value = client
-    client.__exit__.return_value = None
-    if error is not None:
-        client.list_consumables.side_effect = error
-    else:
-        client.list_consumables.return_value = payload
-    return client
 
 
 def test_parse_v1_consumables_payload():
@@ -118,43 +107,46 @@ def test_unreadable_payloads_return_empty(payload):
     assert toner.parse_consumables(payload) == []
 
 
-def test_get_sidebar_toners_fetches_once_and_caches(fiery_settings):
-    fake = _fake_fiery_client(payload=SAMPLE_CONSUMABLES)
-    with (
-        patch.object(toner.FieryClient, "from_settings", return_value=fake) as factory,
-        patch.object(toner.cache, "set", wraps=toner.cache.set) as save,
-    ):
+@pytest.mark.django_db
+def test_get_sidebar_toners_fetches_once_and_shares_cache_with_trays(fiery_settings):
+    """Toner meters and the tray reader share one consumables fetch."""
+    with patch.object(
+        fiery_readback, "_fetch_consumables_raw", return_value=SAMPLE_CONSUMABLES
+    ) as fetch:
         first = toner.get_sidebar_toners()
         second = toner.get_sidebar_toners()
+        trays, trays_ok = fiery_readback.get_fiery_trays_cached()
 
     assert first == second
     assert [entry["level"] for entry in first] == [12, 68, 71, 4]
-    factory.assert_called_once_with(
-        timeout=toner.FETCH_TIMEOUT, allow_v4_login_fallback=False
-    )
-    assert toner.FETCH_TIMEOUT <= 2.0
-    fake.list_consumables.assert_called_once_with()
-    assert save.call_count == 1
-    assert save.call_args.args[0] == toner.CACHE_KEY
-    assert save.call_args.args[2] == toner.CACHE_TTL == 60
+    assert trays_ok is True
+    assert [t.name for t in trays] == ["Tray1"]
+    # One fetch served both consumers via the shared payload cache.
+    assert fetch.call_count == 1
 
 
 def test_failure_returns_empty_and_is_cached(fiery_settings):
-    fake = _fake_fiery_client(error=FieryApiError("Fiery offline"))
-    with patch.object(toner.FieryClient, "from_settings", return_value=fake) as factory:
+    with patch.object(
+        fiery_readback,
+        "_fetch_consumables_raw",
+        side_effect=FieryApiError("Fiery offline"),
+    ) as fetch:
         assert toner.get_sidebar_toners() == []
         assert toner.get_sidebar_toners() == []
+        trays, trays_ok = fiery_readback.get_fiery_trays_cached()
 
-    factory.assert_called_once()
-    fake.list_consumables.assert_called_once_with()
+    assert trays == []
+    assert trays_ok is False
+    # The failure itself is cached briefly so the press is not hammered.
+    assert fetch.call_count == 1
 
 
 def test_unconfigured_fiery_skips_network(settings):
     settings.FIERY_API_PASS = ""
     settings.FIERY_API_KEY = ""
-    with patch.object(toner.FieryClient, "from_settings") as factory:
+    with patch.object(fiery_readback, "_fetch_consumables_raw") as fetch:
         assert toner.get_sidebar_toners() == []
-    factory.assert_not_called()
+    fetch.assert_not_called()
 
 
 def test_list_consumables_forwards_timeout():
@@ -170,8 +162,9 @@ def test_list_consumables_forwards_timeout():
 
 
 def test_sidebar_renders_toner_meters_when_data_present(client: Client, fiery_settings):
-    fake = _fake_fiery_client(payload=SAMPLE_CONSUMABLES)
-    with patch.object(toner.FieryClient, "from_settings", return_value=fake):
+    with patch.object(
+        fiery_readback, "_fetch_consumables_raw", return_value=SAMPLE_CONSUMABLES
+    ):
         response = client.get(reverse("homepage"))
 
     assert response.status_code == 200
@@ -196,19 +189,22 @@ def test_sidebar_renders_toner_meters_when_data_present(client: Client, fiery_se
 def test_sidebar_omits_toner_meters_when_unavailable(client: Client, settings):
     settings.FIERY_API_PASS = ""
     settings.FIERY_API_KEY = ""
-    with patch.object(toner.FieryClient, "from_settings") as factory:
+    with patch.object(fiery_readback, "_fetch_consumables_raw") as fetch:
         response = client.get(reverse("homepage"))
 
     assert response.status_code == 200
     html = response.content.decode()
     assert 'aria-label="Press toner levels"' not in html
-    assert 'role="meter"' not in html
-    factory.assert_not_called()
+    assert "toner level" not in html
+    fetch.assert_not_called()
 
 
 def test_page_still_renders_when_fiery_fails(client: Client, fiery_settings):
-    fake = _fake_fiery_client(error=FieryApiError("Fiery offline"))
-    with patch.object(toner.FieryClient, "from_settings", return_value=fake):
+    with patch.object(
+        fiery_readback,
+        "_fetch_consumables_raw",
+        side_effect=FieryApiError("Fiery offline"),
+    ):
         response = client.get(reverse("homepage"))
 
     assert response.status_code == 200

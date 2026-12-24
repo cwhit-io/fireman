@@ -1,9 +1,11 @@
 """Read-only Fiery toner levels for the Ember sidebar.
 
 The sidebar meters are a nice-to-have: they must never slow down or break a
-page when the press is unreachable. Values come from the Fiery REST API using
-the same client/settings conventions as routing, are read only, cached for a
-minute, and never expose credentials, API keys, or cookies to the browser.
+page when the press is unreachable. Values are parsed from the shared
+``GET /live/api/v5/consumables`` payload cache maintained by
+``apps.routing.fiery_readback`` (the same fetch that powers the tray status
+reader), so the press is never queried twice for the same data. Read only,
+and never exposes credentials, API keys, or cookies to the browser.
 """
 
 from __future__ import annotations
@@ -14,14 +16,9 @@ import re
 from typing import Any
 
 from django.conf import settings
-from django.core.cache import cache
-
-from .fiery_api import FieryClient
 
 logger = logging.getLogger(__name__)
 
-CACHE_KEY = "fiery:sidebar:toner"
-CACHE_TTL = 60
 FETCH_TIMEOUT = 2.0
 
 # Canonical C/M/Y/K order and colours. Black uses the theme's text colour so
@@ -145,34 +142,30 @@ def _fiery_configured() -> bool:
     return bool(host.strip() and (password.strip() or api_key.strip()))
 
 
-def _fetch_fiery_consumables(timeout: float = FETCH_TIMEOUT) -> Any:
-    # Skip the v4 login fallback so an unreachable press costs at most one
-    # timeout instead of two before the sidebar degrades to no meters.
-    client = FieryClient.from_settings(timeout=timeout, allow_v4_login_fallback=False)
-    with client:
-        return client.list_consumables()
-
-
 def get_sidebar_toners() -> list[dict[str, Any]]:
-    """Return cached C/M/Y/K levels for the sidebar, or [] if unavailable."""
+    """Return C/M/Y/K levels parsed from the shared consumables payload.
+
+    The raw payload cache is shared with the tray status reader
+    (``apps.routing.fiery_readback.get_consumables_payload_cached``), so the
+    sidebar meters and the Fiery console never fetch consumables twice.
+    Degrades to ``[]`` when the press is unreachable or unconfigured.
+    """
     if not _fiery_configured():
         return []
 
-    try:
-        cached = cache.get(CACHE_KEY)
-    except Exception:
-        cached = None
-    if isinstance(cached, list):
-        return cached
+    # Lazy import: fiery_readback pulls in pricing/tracking helpers that must
+    # not create an import cycle with this module.
+    from .fiery_readback import get_consumables_payload_cached
 
     try:
-        levels = parse_consumables(_fetch_fiery_consumables())
+        payload, ok = get_consumables_payload_cached(timeout=FETCH_TIMEOUT)
     except Exception as exc:
         logger.debug("Fiery toner levels unavailable: %s", type(exc).__name__)
-        levels = []
-
+        return []
+    if not ok or payload is None:
+        return []
     try:
-        cache.set(CACHE_KEY, levels, CACHE_TTL)
-    except Exception:
-        logger.debug("Could not cache Fiery toner levels.")
-    return levels
+        return parse_consumables(payload)
+    except Exception as exc:
+        logger.debug("Fiery toner parse failed: %s", type(exc).__name__)
+        return []
