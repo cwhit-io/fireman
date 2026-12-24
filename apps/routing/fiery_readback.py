@@ -17,7 +17,7 @@ from django.conf import settings
 from django.core.cache import cache
 
 from apps.estimates.pricing import BW_CLICK, COLOR_CLICK, fmt_cents, money
-from apps.routing.fiery_api import FieryClient
+from apps.routing.fiery_api import FieryClient, get_pooled_fiery_client
 from apps.routing.profile_resolution import (
     _normalize_media_type,
     _normalize_print_size,
@@ -35,9 +35,11 @@ JOB_LIST_CACHE_TTL = 30
 JOB_LIST_ERROR_TTL = 15
 JOB_LIST_TIMEOUT = 3.0
 
-TRAYS_CACHE_KEY = "fiery:trays:status"
-TRAYS_CACHE_TTL = 20
-TRAYS_ERROR_TTL = 10
+# Raw GET /live/api/v5/consumables payload, shared by the tray reader and the
+# sidebar toner meters so the press is never queried twice for the same data.
+CONSUMABLES_CACHE_KEY = "fiery:consumables:raw"
+CONSUMABLES_CACHE_TTL = 20
+CONSUMABLES_ERROR_TTL = 10
 TRAYS_TIMEOUT = 3.0
 
 # Request only the fields needed for read-back and cost calculation so the
@@ -812,49 +814,60 @@ def parse_fiery_trays(
 
 
 def _fetch_consumables_raw(timeout: float = TRAYS_TIMEOUT) -> Any:
-    client = FieryClient.from_settings(timeout=timeout, allow_v4_login_fallback=False)
-    with client:
-        return client.list_consumables()
+    """Fetch the raw consumables payload through the pooled client.
+
+    The pooled client stays authenticated between calls, so a cache miss
+    costs one GET instead of a fresh login/fetch/logout cycle per consumer.
+    """
+    client = get_pooled_fiery_client()
+    return client.list_consumables(timeout=timeout)
+
+
+def get_consumables_payload_cached(
+    *, timeout: float = TRAYS_TIMEOUT, use_cache: bool = True
+) -> tuple[Any, bool]:
+    """Return ``(raw_payload, ok)`` for ``GET /live/api/v5/consumables``.
+
+    Single shared cache entry for both the tray status reader and the sidebar
+    toner meters (they parse different views of the same payload). ``use_cache=False``
+    forces a fresh fetch and still updates the shared cache.
+    """
+    if not fiery_api_configured():
+        return None, False
+
+    if use_cache:
+        try:
+            cached = cache.get(CONSUMABLES_CACHE_KEY)
+        except Exception:
+            cached = None
+        if isinstance(cached, dict) and "ok" in cached and "payload" in cached:
+            return cached["payload"], bool(cached["ok"])
+
+    try:
+        raw_payload = _fetch_consumables_raw(timeout=timeout)
+        cache_entry = {"ok": True, "payload": raw_payload}
+        ttl = CONSUMABLES_CACHE_TTL
+    except Exception as exc:
+        logger.debug("Fiery consumables query unavailable: %s", type(exc).__name__)
+        cache_entry = {"ok": False, "payload": None}
+        ttl = CONSUMABLES_ERROR_TTL
+
+    try:
+        cache.set(CONSUMABLES_CACHE_KEY, cache_entry, ttl)
+    except Exception:
+        logger.debug("Could not cache Fiery consumables payload.")
+
+    return cache_entry["payload"], bool(cache_entry["ok"])
 
 
 def get_fiery_trays_cached(
     *, timeout: float = TRAYS_TIMEOUT, use_cache: bool = True
 ) -> tuple[list[LoadedTray], bool]:
-    """Return ``(trays, available)`` from Fiery consumables with short caching."""
-    if not fiery_api_configured():
+    """Return ``(trays, available)`` parsed from the shared consumables payload."""
+    payload, ok = get_consumables_payload_cached(timeout=timeout, use_cache=use_cache)
+    if not ok or payload is None:
         return [], False
-
-    if use_cache:
-        try:
-            cached = cache.get(TRAYS_CACHE_KEY)
-        except Exception:
-            cached = None
-        if isinstance(cached, dict) and "ok" in cached and "payload" in cached:
-            if not cached["ok"]:
-                return [], False
-            return parse_fiery_trays(
-                cached["payload"], stocks_by_pcmid=_stock_names_by_pcmid()
-            ), True
-
-    try:
-        raw_payload = _fetch_consumables_raw(timeout=timeout)
-        cache_entry = {"ok": True, "payload": raw_payload}
-        ttl = TRAYS_CACHE_TTL
-    except Exception as exc:
-        logger.debug("Fiery tray query unavailable: %s", type(exc).__name__)
-        cache_entry = {"ok": False, "payload": None}
-        ttl = TRAYS_ERROR_TTL
-
-    try:
-        cache.set(TRAYS_CACHE_KEY, cache_entry, ttl)
-    except Exception:
-        logger.debug("Could not cache Fiery tray status.")
-
-    if not cache_entry["ok"]:
-        return [], False
-    return parse_fiery_trays(
-        cache_entry["payload"], stocks_by_pcmid=_stock_names_by_pcmid()
-    ), True
+    return parse_fiery_trays(payload, stocks_by_pcmid=_stock_names_by_pcmid()), True
 
 
 def _stock_names_by_pcmid() -> dict[str, str]:

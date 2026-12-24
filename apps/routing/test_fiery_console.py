@@ -768,3 +768,288 @@ class TestMatchPaperTrayView:
         resp_user = client.post(reverse("jobs:resend", kwargs={"pk": job.pk}))
         assert resp_user.status_code == 302
         assert resp_user["Location"] == reverse("jobs:detail", kwargs={"pk": job.pk})
+
+
+def _console_sample_rows():
+    return [
+        {
+            "id": "A00244361.1.1",
+            "title": "Ember Job.pdf",
+            "status": "done spooling",
+            "state": "done spooling",
+            "pqm queue": "hold",
+            "creation time": "1797973764",
+            "num copies": "1",
+            "num pages": "4",
+            "PageSize": "Letter",
+            "EFMediaType": "Any",
+        },
+        {
+            "id": "A00244361.1.2",
+            "title": "Outside Job.pdf",
+            "status": "done spooling",
+            "state": "done spooling",
+            "pqm queue": "hold",
+            "creation time": "1797973765",
+            "num copies": "1",
+            "num pages": "2",
+            "PageSize": "Letter",
+            "EFMediaType": "Any",
+        },
+    ]
+
+
+@pytest.mark.django_db
+class TestConsoleMenuAndTrayDots:
+    """Render tests for the more-actions menu, tray dots, and debug panel."""
+
+    @pytest.fixture(autouse=True)
+    def _clear_cache(self):
+        cache.clear()
+        yield
+        cache.clear()
+
+    @pytest.fixture
+    def staff_client(self, client, django_user_model):
+        user = django_user_model.objects.create_user(
+            username="staff_menu_test",
+            password="test-password-123",
+            is_staff=True,
+        )
+        client.force_login(user)
+        return client
+
+    def _get_console(self, staff_client, rows=None, trays=None, query=""):
+        with (
+            mock.patch.object(fc, "fiery_api_configured", return_value=True),
+            mock.patch.object(
+                fc, "get_fiery_trays_cached", return_value=(trays or [], bool(trays))
+            ),
+            mock.patch.object(
+                fc, "_fetch_console_jobs", return_value=(rows or [], True)
+            ),
+            mock.patch.object(fc, "_fetch_devices_cached", return_value=([], True)),
+            mock.patch.object(fc, "get_sidebar_toners", return_value=[]),
+        ):
+            return staff_client.get(reverse("routing:fiery_console") + query)
+
+    def test_menu_popup_uses_object_style_binding(self, staff_client):
+        """Regression: string :style wiped x-show's display:none (stale popups)."""
+        resp = self._get_console(staff_client, rows=_console_sample_rows())
+        assert resp.status_code == 200
+        html = resp.content.decode()
+        assert (
+            ":style=\"{ top: menuPos.top + 'px', right: menuPos.right + 'px' }\""
+            in html
+        )
+        # The old string binding that replaced the whole style attribute is gone.
+        assert "'top: ' + menuPos.top" not in html
+
+    def test_edit_attributes_removed_from_more_actions(self, staff_client):
+        resp = self._get_console(staff_client, rows=_console_sample_rows())
+        assert resp.status_code == 200
+        html = resp.content.decode()
+        assert "Edit Attributes" not in html
+        assert "openEdit" not in html
+        assert "editingJob" not in html
+
+    def test_reimpose_shown_only_for_ember_originating_jobs(self, staff_client):
+        from apps.jobs.models import PrintJob
+
+        PrintJob.objects.create(
+            name="Ember Job.pdf",
+            file="jobs/originals/ember-job.pdf",
+            fiery_job_id="A00244361.1.1",
+            status=PrintJob.Status.SENT,
+        )
+        resp = self._get_console(staff_client, rows=_console_sample_rows())
+        assert resp.status_code == 200
+        html = resp.content.decode()
+        # One Reimpose form (for the matched Ember job), pointing at its Fiery id.
+        assert html.count("♻️ Reimpose") == 1
+        assert reverse("routing:fiery_job_reimpose", args=["A00244361.1.1"]) in html
+        assert reverse("routing:fiery_job_reimpose", args=["A00244361.1.2"]) not in html
+
+    def test_no_reimpose_when_no_ember_job_matches(self, staff_client):
+        resp = self._get_console(staff_client, rows=_console_sample_rows())
+        assert resp.status_code == 200
+        assert "♻️ Reimpose" not in resp.content.decode()
+
+    def test_tray_dots_render_with_hover_pills(self, staff_client):
+        trays = [
+            LoadedTray(
+                name="Tray1",
+                label="Tray 1",
+                level=100,
+                pcmid="",
+                dimensions=(612.0, 792.0),
+                media_type="Plain",
+                media_weight="81_91",
+                media_color="White",
+                page_size="Letter",
+            ),
+            LoadedTray(
+                name="Tray4",
+                label="Tray 4",
+                level=0,
+                pcmid="82442",
+                dimensions=(936.0, 1368.0),
+                media_type="CoatedMatteOffset",
+                media_weight="257_300",
+                media_color="Any",
+                page_size="13x19",
+            ),
+        ]
+        resp = self._get_console(staff_client, rows=[], trays=trays)
+        assert resp.status_code == 200
+        html = resp.content.decode()
+        assert "tray-diagram" in html
+        assert html.count('class="tray-dot ') == 2
+        assert "tray-dot-loaded" in html
+        assert "tray-dot-empty" in html
+        assert html.count('class="tray-pill') >= 2
+        assert "T1:" in html
+        assert "T4:" in html
+        # The old full-width badge overlay markup is gone.
+        assert "max-w-4xl" not in html
+        assert "badge-lg" not in html
+
+    def test_debug_panel_only_with_query_flag(self, staff_client):
+        resp = self._get_console(staff_client, rows=_console_sample_rows())
+        assert "load debug" not in resp.content.decode()
+
+        resp = self._get_console(
+            staff_client, rows=_console_sample_rows(), query="?debug=1"
+        )
+        html = resp.content.decode()
+        assert "load debug" in html
+        assert "total" in html
+
+
+@pytest.mark.django_db
+class TestReimposeView:
+    @pytest.fixture(autouse=True)
+    def _clear_cache(self):
+        cache.clear()
+        yield
+        cache.clear()
+
+    @pytest.fixture
+    def staff_client(self, client, django_user_model):
+        user = django_user_model.objects.create_user(
+            username="staff_reimpose_test",
+            password="test-password-123",
+            is_staff=True,
+        )
+        client.force_login(user)
+        return client
+
+    def _make_ember_job(self, **overrides):
+        from apps.jobs.models import PrintJob
+
+        fields = {
+            "name": "Flyer.pdf",
+            "file": "jobs/originals/flyer.pdf",
+            "fiery_job_id": "A00244361.9.9",
+            "status": PrintJob.Status.SENT,
+        }
+        fields.update(overrides)
+        return PrintJob.objects.create(**fields)
+
+    def test_reimpose_queues_processing_pipeline(self, staff_client):
+        from apps.jobs.models import PrintJob
+
+        job = self._make_ember_job()
+        with (
+            mock.patch.object(
+                PrintJob, "has_imposition_source", new_callable=mock.PropertyMock
+            ) as prop,
+            mock.patch("apps.jobs.tasks.process_job_task") as task,
+        ):
+            prop.return_value = True
+            resp = staff_client.post(
+                reverse("routing:fiery_job_reimpose", args=["A00244361.9.9"]),
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+            )
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ok"] is True
+        assert "Reimposing" in body["message"]
+        task.delay.assert_called_once_with(str(job.pk))
+        job.refresh_from_db()
+        assert job.status == PrintJob.Status.PENDING
+        assert job.error_message == ""
+
+    def test_reimpose_rejects_non_ember_job(self, staff_client):
+        with mock.patch("apps.jobs.tasks.process_job_task") as task:
+            resp = staff_client.post(
+                reverse("routing:fiery_job_reimpose", args=["A00244361.7.7"]),
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+            )
+        assert resp.status_code == 400
+        assert "not sent from Ember" in resp.json()["error"]
+        task.delay.assert_not_called()
+
+    def test_reimpose_rejects_job_without_original_file(self, staff_client):
+        from apps.jobs.models import PrintJob
+
+        self._make_ember_job(file="")
+        with (
+            mock.patch.object(
+                PrintJob, "has_imposition_source", new_callable=mock.PropertyMock
+            ) as prop,
+            mock.patch("apps.jobs.tasks.process_job_task") as task,
+        ):
+            prop.return_value = True
+            resp = staff_client.post(
+                reverse("routing:fiery_job_reimpose", args=["A00244361.9.9"]),
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+            )
+        assert resp.status_code == 400
+        assert "original file" in resp.json()["error"]
+        task.delay.assert_not_called()
+
+    def test_reimpose_rejects_job_without_imposition_source(self, staff_client):
+        from apps.jobs.models import PrintJob
+
+        self._make_ember_job()
+        with (
+            mock.patch.object(
+                PrintJob, "has_imposition_source", new_callable=mock.PropertyMock
+            ) as prop,
+            mock.patch("apps.jobs.tasks.process_job_task") as task,
+        ):
+            prop.return_value = False
+            resp = staff_client.post(
+                reverse("routing:fiery_job_reimpose", args=["A00244361.9.9"]),
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+            )
+        assert resp.status_code == 400
+        assert "product option" in resp.json()["error"]
+        task.delay.assert_not_called()
+
+    def test_reimpose_rejects_invalid_job_id(self, staff_client):
+        resp = staff_client.post(
+            reverse("routing:fiery_job_reimpose", args=["bad id with spaces"]),
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+        assert resp.status_code == 400
+
+    def test_reimpose_requires_staff(self, client, django_user_model):
+        user = django_user_model.objects.create_user(
+            username="regular_reimpose_test", password="pw", is_staff=False
+        )
+        client.force_login(user)
+        resp = client.post(
+            reverse("routing:fiery_job_reimpose", args=["A00244361.9.9"]),
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+        # staff_member_required redirects non-staff to the admin login.
+        assert resp.status_code == 302
+
+    def test_reimpose_requires_post(self, staff_client):
+        resp = staff_client.get(
+            reverse("routing:fiery_job_reimpose", args=["A00244361.9.9"])
+        )
+        assert resp.status_code == 405

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -151,6 +152,60 @@ _STANDARD_SIZE_DIMS_PT: dict[str, tuple[float, float]] = {
 
 _SIZE_WILDCARD = frozenset({"", "any", "none", "def", "default", "auto", "custom"})
 
+# Dot anchors on the accuriopress-c4070.svg diagram (viewBox 1080×690), as
+# (left %, top %, pill side). Positions match the tray drawer handles; pills
+# for the right-hand drawer unit open to the left so they stay inside the card.
+_TRAY_DOT_POSITIONS: dict[int, tuple[float, float, str]] = {
+    1: (25.4, 74.5, "right"),
+    2: (25.4, 81.2, "right"),
+    3: (67.3, 42.0, "left"),
+    4: (67.3, 60.7, "left"),
+    5: (67.3, 79.1, "left"),
+}
+
+
+def _tray_dots(trays_by_number: dict[int, Any]) -> list[dict[str, Any]]:
+    """Build the compact tray-diagram dot markers for the console template."""
+    dots: list[dict[str, Any]] = []
+    for num, (left, top, side) in _TRAY_DOT_POSITIONS.items():
+        tray = trays_by_number.get(num)
+        if tray is None:
+            continue
+        dots.append(
+            {
+                "num": num,
+                "tray": tray,
+                "code": _tray_code(tray),
+                "left": left,
+                "top": top,
+                "side": side,
+            }
+        )
+    return dots
+
+
+def _attach_ember_jobs(jobs: list[dict[str, Any]]) -> None:
+    """Tag console rows that Ember sent with their ``PrintJob`` id.
+
+    Matching is exact on ``PrintJob.fiery_job_id`` (recorded when Ember sent
+    the job through the Fiery API transport). Title matching is deliberately
+    avoided so a same-named job submitted from another workstation is never
+    re-imposed by mistake.
+    """
+    from apps.jobs.models import PrintJob
+
+    fiery_ids = [j["id"] for j in jobs if j.get("id")]
+    if not fiery_ids:
+        return
+    matches = PrintJob.objects.filter(fiery_job_id__in=fiery_ids).only(
+        "pk", "fiery_job_id", "name"
+    )
+    by_fiery_id = {m.fiery_job_id: m for m in matches}
+    for job in jobs:
+        match = by_fiery_id.get(job["id"])
+        job["ember_job_id"] = str(match.pk) if match else ""
+        job["ember_job_name"] = match.name if match else ""
+
 
 def _format_weight(raw: Any) -> str:
     """Format a Fiery weight bucket like ``257_300`` as ``257–300 gsm``."""
@@ -281,14 +336,26 @@ def _invalidate_console_caches() -> None:
             pass
 
 
-def _fetch_console_jobs() -> tuple[list[dict[str, Any]], bool]:
+def _fetch_console_jobs(
+    timings: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], bool]:
     """Fetch all jobs from the Fiery for the console. Returns (rows, available)."""
     if not fiery_api_configured():
         return [], False
 
+    started = time.perf_counter()
+
+    def _record(cache_state: str) -> None:
+        if timings is not None:
+            timings["jobs"] = {
+                "ms": round((time.perf_counter() - started) * 1000.0, 1),
+                "cache": cache_state,
+            }
+
     try:
         cached = cache.get(CONSOLE_JOBS_CACHE_KEY)
         if isinstance(cached, dict) and "rows" in cached:
+            _record("hit")
             return cached["rows"], bool(cached.get("available", False))
     except Exception:
         pass
@@ -320,17 +387,30 @@ def _fetch_console_jobs() -> tuple[list[dict[str, Any]], bool]:
     except Exception:
         pass
 
+    _record("miss")
     return result
 
 
-def _fetch_devices_cached() -> tuple[list[dict[str, Any]], bool]:
+def _fetch_devices_cached(
+    timings: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], bool]:
     """Fetch ``/live/api/v5/devices`` with short caching to avoid overloading Agali."""
     if not fiery_api_configured():
         return [], False
 
+    started = time.perf_counter()
+
+    def _record(cache_state: str) -> None:
+        if timings is not None:
+            timings["devices"] = {
+                "ms": round((time.perf_counter() - started) * 1000.0, 1),
+                "cache": cache_state,
+            }
+
     try:
         cached = cache.get(CONSOLE_DEVICES_CACHE_KEY)
         if isinstance(cached, dict) and "items" in cached:
+            _record("hit")
             return cached["items"], bool(cached.get("ok", False))
     except Exception:
         pass
@@ -356,6 +436,7 @@ def _fetch_devices_cached() -> tuple[list[dict[str, Any]], bool]:
     except Exception:
         pass
 
+    _record("miss")
     return payload["items"], bool(payload["ok"])
 
 
@@ -642,6 +723,7 @@ def _fetch_printer_status(
     trays: list,
     *,
     fiery_available: bool = True,
+    timings: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build the top status strip data: printer state, queue size, warnings."""
     jobs_by_id = {j["id"]: j for j in jobs if j.get("id")}
@@ -650,7 +732,7 @@ def _fetch_printer_status(
     printer_state = "Idle"
     device_jobs: list[Any] = []
     device_status_msg = ""
-    devices_items, devices_ok = _fetch_devices_cached()
+    devices_items, devices_ok = _fetch_devices_cached(timings)
     for d in devices_items:
         device_jobs = d.get("jobs") or []
         dev_status = d.get("status") or {}
@@ -702,7 +784,10 @@ def _fetch_printer_status(
     queue_size = sum(1 for j in jobs if j.get("simplified_state") in _QUEUED_STATES)
 
     # Toner warnings
+    toner_started = time.perf_counter()
     toners = get_sidebar_toners()
+    if timings is not None:
+        timings["toner_ms"] = round((time.perf_counter() - toner_started) * 1000.0, 1)
     low_toners = [t for t in toners if t.get("level") is not None and t["level"] < 15]
 
     # Paper warnings: empty trays + actively queued jobs missing paper
@@ -727,8 +812,12 @@ def _fetch_printer_status(
 
 def _build_status_context() -> dict[str, Any]:
     """Lightweight context for the status strip HTMX poll (no sorting/pagination)."""
+    started = time.perf_counter()
+    timings: dict[str, Any] = {}
+    trays_started = time.perf_counter()
     trays, trays_available = get_fiery_trays_cached()
-    rows, available = _fetch_console_jobs()
+    timings["trays_ms"] = round((time.perf_counter() - trays_started) * 1000.0, 1)
+    rows, available = _fetch_console_jobs(timings)
     jobs = [_normalize_job_row(r) for r in rows]
     for job, row in zip(jobs, rows, strict=False):
         if job["is_active"]:
@@ -738,7 +827,11 @@ def _build_status_context() -> dict[str, Any]:
         else:
             job["paper_status"] = "unknown"
 
-    printer_status = _fetch_printer_status(jobs, trays, fiery_available=available)
+    printer_status = _fetch_printer_status(
+        jobs, trays, fiery_available=available, timings=timings
+    )
+    timings["total_ms"] = round((time.perf_counter() - started) * 1000.0, 1)
+    logger.debug("fiery console status context timings: %s", timings)
     return {
         "fiery_available": available,
         "fiery_configured": fiery_api_configured(),
@@ -748,9 +841,14 @@ def _build_status_context() -> dict[str, Any]:
 
 def _build_console_context(request) -> dict[str, Any]:
     """Build the full template context for the console page and jobs fragment."""
-    trays, trays_available = get_fiery_trays_cached()
+    started = time.perf_counter()
+    timings: dict[str, Any] = {}
 
-    rows, available = _fetch_console_jobs()
+    trays_started = time.perf_counter()
+    trays, trays_available = get_fiery_trays_cached()
+    timings["trays_ms"] = round((time.perf_counter() - trays_started) * 1000.0, 1)
+
+    rows, available = _fetch_console_jobs(timings)
     jobs = [_normalize_job_row(r) for r in rows]
 
     # Check paper availability for each job
@@ -760,7 +858,9 @@ def _build_console_context(request) -> dict[str, Any]:
         )
 
     # Build status strip data BEFORE search filtering so status reflects the whole Fiery.
-    printer_status = _fetch_printer_status(jobs, trays, fiery_available=available)
+    printer_status = _fetch_printer_status(
+        jobs, trays, fiery_available=available, timings=timings
+    )
 
     # Search filter
     query = request.GET.get("q", "").strip().lower()
@@ -780,6 +880,13 @@ def _build_console_context(request) -> dict[str, Any]:
     paginator = Paginator(jobs, 25)
     page_obj = paginator.get_page(request.GET.get("page", 1))
 
+    # Tag rows Ember sent so the template can offer Reimpose.
+    _attach_ember_jobs(page_obj.object_list)
+
+    timings["total_ms"] = round((time.perf_counter() - started) * 1000.0, 1)
+    logger.debug("fiery console context timings: %s", timings)
+
+    trays_by_number = _trays_by_number(trays)
     return {
         "jobs": page_obj.object_list,
         "page_obj": page_obj,
@@ -788,11 +895,14 @@ def _build_console_context(request) -> dict[str, Any]:
         "fiery_available": available,
         "fiery_configured": fiery_api_configured(),
         "trays": trays,
-        "trays_by_number": _trays_by_number(trays),
+        "trays_by_number": trays_by_number,
+        "tray_dots": _tray_dots(trays_by_number),
         "trays_json": _serialize_trays_for_ui(trays),
         "trays_available": trays_available,
         "queue_actions": QUEUE_ACTIONS,
         "printer_status": printer_status,
+        # Staff-only page: ?debug=1 renders the fetch timing breakdown.
+        "debug_timings": timings if request.GET.get("debug") else None,
     }
 
 
@@ -1107,3 +1217,73 @@ def fiery_job_match_tray(request, job_id: str):
     code = _tray_code(target_tray)
     msg = f"Switched paper to {code} ({target_tray.short_label})."
     return _respond(True, msg, {"tray": target_tray.name, "tray_code": code})
+
+
+@staff_member_required
+@require_POST
+def fiery_job_reimpose(request, job_id: str):
+    """Re-run Ember's impose pipeline on the original file for an Ember-sent job.
+
+    The Fiery job id is resolved back to its ``PrintJob`` (exact
+    ``fiery_job_id`` match only), then the standard processing pipeline
+    (preflight when not yet run, imposition from the original upload,
+    thumbnail) is queued again. The rebuilt imposed PDF can then be resent
+    from the job detail page. Nothing on the Fiery itself is modified.
+    """
+    is_ajax = request.headers.get("X-Requested-With") == "XMLHttpRequest"
+
+    def _respond(ok: bool, message: str = ""):
+        if is_ajax:
+            return JsonResponse(
+                {
+                    "ok": ok,
+                    "message": message if ok else "",
+                    "error": "" if ok else message,
+                    "job_id": job_id,
+                },
+                status=200 if ok else 400,
+            )
+        if ok:
+            messages.success(request, message)
+        elif message:
+            messages.error(request, message)
+        return _console_redirect(request)
+
+    try:
+        clean_id = validate_job_id(job_id)
+    except FieryValidationError as exc:
+        return _respond(False, str(exc))
+
+    from apps.jobs.models import PrintJob
+
+    job = PrintJob.objects.filter(fiery_job_id=clean_id).first()
+    if job is None:
+        return _respond(
+            False, "This Fiery job was not sent from Ember — nothing to reimpose."
+        )
+    if not job.file:
+        return _respond(
+            False, "The original file for this job is no longer in Ember storage."
+        )
+    if not job.has_imposition_source:
+        return _respond(
+            False,
+            "This Ember job has no product option assigned, so it cannot be re-imposed.",
+        )
+
+    from apps.jobs.tasks import process_job_task
+
+    job.status = PrintJob.Status.PENDING
+    job.error_message = ""
+    job.save(update_fields=["status", "error_message", "updated_at"])
+    process_job_task.delay(str(job.pk))
+    logger.info(
+        "Reimpose queued for Ember job %s (fiery_job_id=%s) by %s",
+        job.pk,
+        clean_id,
+        request.user.username,
+    )
+    return _respond(
+        True,
+        f"Reimposing “{job.name}” from the original file — resend it from the job page when the new proof is ready.",
+    )

@@ -126,7 +126,11 @@
                      x-transition
                      data-job-menu
                      @click.stop
-                     :style="'top: ' + menuPos.top + 'px; right: ' + menuPos.right + 'px;'"
+                     {# Object syntax: Alpine sets only these properties and never
+                        wipes the display:none managed by x-show (a string binding
+                        replaces the whole style attribute and leaves stale popups
+                        visible after click-off). #}
+                     :style="{ top: menuPos.top + 'px', right: menuPos.right + 'px' }"
                      style="display: none;"
                      class="fixed bg-base-100 rounded-box shadow-lg border border-base-300 z-40 w-44 py-1 text-sm text-left">
                   {% if job.simplified_state != 'master' %}
@@ -161,9 +165,16 @@
                             @click="openMatchTray({ id: '{{ job.id|escapejs }}', title: '{{ job.title|escapejs }}', state: '{{ job.simplified_state|escapejs }}', paperStatus: '{{ job.paper_status|escapejs }}', mediaSize: '{{ job.media_size|escapejs }}', mediaTypeLabel: '{{ job.media_type_label|escapejs }}', weightDisplay: '{{ job.weight_display|escapejs }}', weightMid: {{ job.weight_mid|default:'null' }}, normSize: '{{ job.norm_size|escapejs }}', dimsPt: {% if job.dims_pt %}[{{ job.dims_pt.0 }}, {{ job.dims_pt.1 }}]{% else %}null{% endif %}, pcmid: '{{ job.pcmid|escapejs }}' }, '{% url 'routing:fiery_job_match_tray' job.id %}')"
                             class="block w-full text-left px-3 py-2 hover:bg-base-200 cursor-pointer">📄 Switch Paper Tray</button>
                     {% endif %}
-                    <button type="button"
-                            @click="openEdit({ id: '{{ job.id|escapejs }}', title: '{{ job.title|escapejs }}', copies: '{{ job.copies|default:''|escapejs }}', pcmid: '{{ job.pcmid|escapejs }}', duplex: '{{ job.duplex_key|escapejs }}' }, '{% url 'routing:fiery_job_update' job.id %}')"
-                            class="block w-full text-left px-3 py-2 hover:bg-base-200 cursor-pointer">✏️ Edit Attributes</button>
+                    {% if job.ember_job_id %}
+                    <form method="post"
+                          action="{% url 'routing:fiery_job_reimpose' job.id %}"
+                          @submit.prevent="submitForm($el)">
+                      {% csrf_token %}
+                      <button type="submit"
+                              class="block w-full text-left px-3 py-2 hover:bg-base-200 cursor-pointer"
+                              title="Re-run the impose pipeline on the original upload (Ember job: {{ job.ember_job_name }})">♻️ Reimpose</button>
+                    </form>
+                    {% endif %}
                   {% endif %}
                   <button type="button"
                           @click="openDelete({ id: '{{ job.id|escapejs }}', title: '{{ job.title|escapejs }}' }, '{% url 'routing:fiery_job_delete' job.id %}')"
