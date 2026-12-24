@@ -24,11 +24,14 @@ def test_master_dispatch(settings, transport):
 
 
 def test_hold_update():
+    # Queue/action changes are permitted on existing jobs (e.g. releasing a
+    # held job); Hold-only enforcement applies to new submissions.
     client = Mock()
     for key in ["EF Raster", "job-action", "q_u eue"]:
-        with pytest.raises(api.FieryValidationError, match="Hold"):
-            api.FieryClient.update_job_attributes(client, "123", {key: "release"})
-    client._request.assert_not_called()
+        api.FieryClient.update_job_attributes(client, "123", {key: "release"})
+    assert client._request.call_count == 3
+    assert api._is_hold_override("queue", "print")
+    assert api._is_hold_override("EF Raster", "release")
     pairs = api._parse_extra_lpr_options("InputSlot=Tray5 queue=print")
     assert any(api._is_hold_override(k, v) for k, v, _ in pairs)
 

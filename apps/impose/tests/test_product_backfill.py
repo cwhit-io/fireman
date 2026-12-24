@@ -10,7 +10,6 @@ the fresh-database migrate run and the dev-1 data-copy rehearsal instead.
 from decimal import Decimal
 
 import pytest
-from django.db import IntegrityError, transaction
 
 from apps.estimates.models import PaperStock
 from apps.impose.models import Product
@@ -30,16 +29,17 @@ def test_dimension_label_fallback_format():
     assert _dims_label(Decimal("252.000"), Decimal("144.000")) == "3.5 × 2 in"
 
 
-def test_product_final_size_is_unique():
+def test_product_final_size_is_not_unique():
+    """The unique-final-size constraint was removed (migration 0033)."""
     Product.objects.create(
         name="Unique", final_width=Decimal("360.000"), final_height=Decimal("504.000")
     )
-    with pytest.raises(IntegrityError), transaction.atomic():
-        Product.objects.create(
-            name="Duplicate",
-            final_width=Decimal("360.000"),
-            final_height=Decimal("504.000"),
-        )
+    Product.objects.create(
+        name="Duplicate",
+        final_width=Decimal("360.000"),
+        final_height=Decimal("504.000"),
+    )
+    assert Product.objects.filter(final_width=Decimal("360.000")).count() == 2
 
 
 # ── Product.allow_mailmerge backfill (Lane G; fake template model) ──────────
