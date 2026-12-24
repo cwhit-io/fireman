@@ -153,14 +153,14 @@ _STANDARD_SIZE_DIMS_PT: dict[str, tuple[float, float]] = {
 _SIZE_WILDCARD = frozenset({"", "any", "none", "def", "default", "auto", "custom"})
 
 # Dot anchors on the accuriopress-c4070.svg diagram (viewBox 1080×690), as
-# (left %, top %, pill side). Positions match the tray drawer handles; pills
-# for the right-hand drawer unit open to the left so they stay inside the card.
+# (left %, top %, pill side). Positions match the tray drawers; all hover
+# pills open to the right of their dot.
 _TRAY_DOT_POSITIONS: dict[int, tuple[float, float, str]] = {
     1: (25.4, 74.0, "right"),
     2: (25.4, 84.8, "right"),
-    3: (67.3, 42.0, "left"),
-    4: (67.3, 60.7, "left"),
-    5: (67.3, 79.1, "left"),
+    3: (67.3, 42.0, "right"),
+    4: (67.3, 60.7, "right"),
+    5: (67.3, 79.1, "right"),
 }
 
 
