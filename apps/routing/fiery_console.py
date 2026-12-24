@@ -156,8 +156,8 @@ _SIZE_WILDCARD = frozenset({"", "any", "none", "def", "default", "auto", "custom
 # (left %, top %, pill side). Positions match the tray drawer handles; pills
 # for the right-hand drawer unit open to the left so they stay inside the card.
 _TRAY_DOT_POSITIONS: dict[int, tuple[float, float, str]] = {
-    1: (25.4, 74.5, "right"),
-    2: (25.4, 81.2, "right"),
+    1: (25.4, 74.0, "right"),
+    2: (25.4, 84.8, "right"),
     3: (67.3, 42.0, "left"),
     4: (67.3, 60.7, "left"),
     5: (67.3, 79.1, "left"),
