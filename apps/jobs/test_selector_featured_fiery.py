@@ -34,7 +34,7 @@ pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("legacy_active_stoc
 @pytest.fixture(autouse=True)
 def clear_cache(monkeypatch):
     cache.clear()
-    monkeypatch.setattr("apps.routing.toner.get_sidebar_toners", lambda: [])
+    monkeypatch.setattr("apps.routing.toner.get_toner_levels", lambda: [])
     yield
     cache.clear()
 

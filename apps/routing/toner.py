@@ -1,11 +1,14 @@
-"""Read-only Fiery toner levels for the Ember sidebar.
+"""Read-only Fiery toner levels for the Ember press-status displays.
 
-The sidebar meters are a nice-to-have: they must never slow down or break a
-page when the press is unreachable. Values are parsed from the shared
+These meters are a nice-to-have: they must never slow down or break a page
+when the press is unreachable. Values are parsed from the shared
 ``GET /live/api/v5/consumables`` payload cache maintained by
 ``apps.routing.fiery_readback`` (the same fetch that powers the tray status
 reader), so the press is never queried twice for the same data. Read only,
 and never exposes credentials, API keys, or cookies to the browser.
+
+The levels render in the Fiery console's press-status card (the meter format
+previously shown in the sidebar).
 """
 
 from __future__ import annotations
@@ -142,12 +145,12 @@ def _fiery_configured() -> bool:
     return bool(host.strip() and (password.strip() or api_key.strip()))
 
 
-def get_sidebar_toners() -> list[dict[str, Any]]:
+def get_toner_levels() -> list[dict[str, Any]]:
     """Return C/M/Y/K levels parsed from the shared consumables payload.
 
     The raw payload cache is shared with the tray status reader
     (``apps.routing.fiery_readback.get_consumables_payload_cached``), so the
-    sidebar meters and the Fiery console never fetch consumables twice.
+    press-status card and the tray reader never fetch consumables twice.
     Degrades to ``[]`` when the press is unreachable or unconfigured.
     """
     if not _fiery_configured():

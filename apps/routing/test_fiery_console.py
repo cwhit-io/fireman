@@ -329,7 +329,7 @@ class TestConsoleViews:
         assert body["ok"] is False
         assert "rejected 'print'" in body["error"]
 
-    def test_status_strip_preserves_htmx_polling_when_fiery_unavailable(
+    def test_press_status_card_preserves_htmx_polling_when_fiery_unavailable(
         self, staff_client
     ):
         with (
@@ -337,15 +337,85 @@ class TestConsoleViews:
             mock.patch.object(fc, "get_fiery_trays_cached", return_value=([], False)),
             mock.patch.object(fc, "_fetch_console_jobs", return_value=([], False)),
             mock.patch.object(fc, "_fetch_devices_cached", return_value=([], False)),
-            mock.patch.object(fc, "get_sidebar_toners", return_value=[]),
+            mock.patch.object(fc, "get_toner_levels", return_value=[]),
         ):
             resp = staff_client.get(reverse("routing:fiery_console_status"))
 
         assert resp.status_code == 200
         html = resp.content.decode()
-        assert 'id="status-strip"' in html
+        assert 'id="press-status"' in html
         assert "hx-get=" in html
         assert "Fiery unreachable" in html
+
+    def test_press_status_fragment_renders_state_queue_and_toner_meters(
+        self, staff_client
+    ):
+        """The polled fragment carries the status info + sidebar-format meters."""
+        toners = [
+            {
+                "key": "cyan",
+                "name": "Cyan",
+                "short": "C",
+                "level": 42,
+                "color": "#00ADE9",
+            },
+            {
+                "key": "magenta",
+                "name": "Magenta",
+                "short": "M",
+                "level": 68,
+                "color": "#E3008E",
+            },
+            {
+                "key": "yellow",
+                "name": "Yellow",
+                "short": "Y",
+                "level": 71,
+                "color": "#FFE100",
+            },
+            {
+                "key": "black",
+                "name": "Black",
+                "short": "K",
+                "level": 4,
+                "color": "#212123",
+            },
+        ]
+        rows = [
+            {
+                "id": "A00244361.1.9",
+                "title": "Active Job.pdf",
+                "status": "printing",
+                "state": "printing",
+                "pqm queue": "print",
+                "creation time": "1797973766",
+                "is printing?": "yes",
+            },
+        ]
+        with (
+            mock.patch.object(fc, "fiery_api_configured", return_value=True),
+            mock.patch.object(fc, "get_fiery_trays_cached", return_value=([], False)),
+            mock.patch.object(fc, "_fetch_console_jobs", return_value=(rows, True)),
+            mock.patch.object(fc, "_fetch_devices_cached", return_value=([], True)),
+            mock.patch.object(fc, "get_toner_levels", return_value=toners),
+        ):
+            resp = staff_client.get(reverse("routing:fiery_console_status"))
+
+        assert resp.status_code == 200
+        html = resp.content.decode()
+        assert 'id="press-status"' in html
+        # Printer state + queue from the old status strip now live in the card.
+        assert "Printing" in html
+        assert "Queue" in html
+        assert "Active Job.pdf" in html
+        # Toner meters in the sidebar format: letter + role="meter" bar + percent.
+        assert html.count('role="meter"') == 4
+        assert 'aria-label="Cyan toner level"' in html
+        assert 'aria-valuenow="42"' in html
+        assert ">C</span>" in html
+        assert "42%" in html
+        # Low toner highlighted + warning line.
+        assert "Low K" in html
 
     def test_console_page_renders_reprint_and_print_buttons(self, staff_client):
         sample_rows = [
@@ -381,7 +451,7 @@ class TestConsoleViews:
                 fc, "_fetch_console_jobs", return_value=(sample_rows, True)
             ),
             mock.patch.object(fc, "_fetch_devices_cached", return_value=([], True)),
-            mock.patch.object(fc, "get_sidebar_toners", return_value=[]),
+            mock.patch.object(fc, "get_toner_levels", return_value=[]),
         ):
             resp = staff_client.get(reverse("routing:fiery_console"))
 
@@ -413,7 +483,7 @@ class TestConsoleViews:
             mock.patch.object(fc, "get_pooled_fiery_client", return_value=fake_client),
             mock.patch.object(fc, "get_fiery_trays_cached", return_value=([], False)),
             mock.patch.object(fc, "_fetch_devices_cached", return_value=([], True)),
-            mock.patch.object(fc, "get_sidebar_toners", return_value=[]),
+            mock.patch.object(fc, "get_toner_levels", return_value=[]),
         ):
             resp = staff_client.get(reverse("routing:fiery_console"))
 
@@ -705,7 +775,7 @@ class TestMatchPaperTrayView:
                 fc, "_fetch_console_jobs", return_value=(sample_rows, True)
             ),
             mock.patch.object(fc, "_fetch_devices_cached", return_value=([], True)),
-            mock.patch.object(fc, "get_sidebar_toners", return_value=[]),
+            mock.patch.object(fc, "get_toner_levels", return_value=[]),
         ):
             resp = staff_client.get(reverse("routing:fiery_console"))
 
@@ -829,7 +899,7 @@ class TestConsoleMenuAndTrayDots:
                 fc, "_fetch_console_jobs", return_value=(rows or [], True)
             ),
             mock.patch.object(fc, "_fetch_devices_cached", return_value=([], True)),
-            mock.patch.object(fc, "get_sidebar_toners", return_value=[]),
+            mock.patch.object(fc, "get_toner_levels", return_value=[]),
         ):
             return staff_client.get(reverse("routing:fiery_console") + query)
 

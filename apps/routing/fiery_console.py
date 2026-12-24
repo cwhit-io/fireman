@@ -41,7 +41,7 @@ from .fiery_readback import (
     fiery_api_configured,
     get_fiery_trays_cached,
 )
-from .toner import get_sidebar_toners
+from .toner import get_toner_levels
 
 logger = logging.getLogger(__name__)
 
@@ -785,7 +785,7 @@ def _fetch_printer_status(
 
     # Toner warnings
     toner_started = time.perf_counter()
-    toners = get_sidebar_toners()
+    toners = get_toner_levels()
     if timings is not None:
         timings["toner_ms"] = round((time.perf_counter() - toner_started) * 1000.0, 1)
     low_toners = [t for t in toners if t.get("level") is not None and t["level"] < 15]
@@ -811,7 +811,11 @@ def _fetch_printer_status(
 
 
 def _build_status_context() -> dict[str, Any]:
-    """Lightweight context for the status strip HTMX poll (no sorting/pagination)."""
+    """Context for the press-status card HTMX poll (no sorting/pagination).
+
+    Provides everything ``routing/_press_status.html`` needs so the polled
+    fragment renders the same card as the full page include.
+    """
     started = time.perf_counter()
     timings: dict[str, Any] = {}
     trays_started = time.perf_counter()
@@ -836,6 +840,8 @@ def _build_status_context() -> dict[str, Any]:
         "fiery_available": available,
         "fiery_configured": fiery_api_configured(),
         "printer_status": printer_status,
+        "trays_available": trays_available,
+        "tray_dots": _tray_dots(_trays_by_number(trays)),
     }
 
 
@@ -928,8 +934,8 @@ def fiery_console(request):
 
 @staff_member_required
 def fiery_console_status(request):
-    """HTMX fragment: status strip only (polled every few seconds)."""
-    return render(request, "routing/_status_strip.html", _build_status_context())
+    """HTMX fragment: the press-status card (polled every few seconds)."""
+    return render(request, "routing/_press_status.html", _build_status_context())
 
 
 @staff_member_required

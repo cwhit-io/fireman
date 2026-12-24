@@ -122,14 +122,14 @@
                         class="btn btn-sm w-10 bg-base-200 hover:bg-base-300 border-base-300"
                         title="More actions"
                         aria-haspopup="menu">⋯</button>
+                {# Object :style syntax below: Alpine sets only these properties #}
+                {# and never wipes the display:none managed by x-show. A string #}
+                {# binding replaces the whole style attribute and leaves stale #}
+                {# popups visible after click-off. #}
                 <div x-show="openMenuJobId === '{{ job.id }}'"
                      x-transition
                      data-job-menu
                      @click.stop
-                     {# Object syntax: Alpine sets only these properties and never
-                        wipes the display:none managed by x-show (a string binding
-                        replaces the whole style attribute and leaves stale popups
-                        visible after click-off). #}
                      :style="{ top: menuPos.top + 'px', right: menuPos.right + 'px' }"
                      style="display: none;"
                      class="fixed bg-base-100 rounded-box shadow-lg border border-base-300 z-40 w-44 py-1 text-sm text-left">

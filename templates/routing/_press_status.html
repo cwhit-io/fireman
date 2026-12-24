@@ -1,0 +1,148 @@
+{% load static %}
+{# Press status card: compact tray diagram with glowing dots plus the live #}
+{# press status that used to live in the separate status strip below. #}
+{# Rendered two ways, so the context must always provide: tray_dots, #}
+{# trays_available, printer_status, fiery_available, fiery_configured: #}
+{# 1. included in the full console page (full _build_console_context) #}
+{# 2. as the HTMX fragment polled every 10s (fiery_console_status view) #}
+{# The card swaps outerHTML on each poll; the dot/pill style rules live in #}
+{# fiery_console.html extra_head and persist across swaps. #}
+<div class="card bg-base-100 shadow border border-base-300 mb-6"
+     id="press-status"
+     hx-get="{% url 'routing:fiery_console_status' %}"
+     hx-trigger="every 10s, refreshConsole from:body"
+     hx-swap="outerHTML">
+
+  <div class="card-header bg-base-200 border-b border-base-300 px-6 py-3 flex items-center justify-between gap-2">
+    <span class="text-sm font-semibold text-base-content/60 uppercase tracking-wide">Press Status</span>
+    {# Last-updated counter — reset cleanly on each HTMX swap #}
+    <div class="text-xs text-base-content/30"
+         x-data="{ seconds: 0, _t: null, init() { this._t = setInterval(() => this.seconds++, 1000); }, destroy() { if (this._t) clearInterval(this._t); } }">
+      <span x-text="seconds + 's ago'">0s ago</span>
+    </div>
+  </div>
+
+  <div class="card-body p-4">
+    {% if fiery_available %}
+    <div class="press-status-body">
+
+      {# Compact diagram with glowing tray dots #}
+      {% if trays_available and tray_dots %}
+      <div class="shrink-0 mx-auto">
+        <div class="tray-diagram relative mx-auto">
+          <img src="{% static 'accuriopress-c4070.svg' %}" alt="AccurioPress C4070 tray diagram" class="w-full h-auto block">
+          {% for dot in tray_dots %}
+          <div class="tray-marker" style="left: {{ dot.left }}%; top: {{ dot.top }}%;">
+            <span class="tray-dot {% if dot.tray.is_empty %}tray-dot-empty{% else %}tray-dot-loaded{% endif %}"
+                  title="{{ dot.code }}: {{ dot.tray.short_label }}{% if dot.tray.is_empty %} (empty){% endif %}"></span>
+            <span class="tray-pill {% if dot.side == 'left' %}tray-pill-left{% endif %} badge badge-sm whitespace-nowrap font-mono {% if dot.tray.is_empty %}badge-error{% else %}badge-success{% endif %}">
+              {{ dot.code }}: {{ dot.tray.short_label }}{% if dot.tray.is_empty %} (empty){% endif %}
+            </span>
+          </div>
+          {% endfor %}
+        </div>
+        <p class="text-center text-xs text-base-content/40 mt-2 select-none">hover a dot for tray details</p>
+      </div>
+      {% endif %}
+
+      {# Live status #}
+      <div class="press-status-info space-y-3">
+
+        {# Printer state + queue size #}
+        <div class="flex flex-wrap items-center gap-4 text-sm">
+          <div class="flex items-center gap-1.5">
+            <span class="relative flex h-2 w-2">
+              {% if printer_status.printer_state == 'Printing' %}
+              <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-success opacity-75"></span>
+              <span class="relative inline-flex rounded-full h-2 w-2 bg-success"></span>
+              {% elif printer_status.printer_state == 'Paper needed' %}
+              <span class="relative inline-flex rounded-full h-2 w-2 bg-error"></span>
+              {% elif printer_status.printer_state != 'Idle' %}
+              <span class="relative inline-flex rounded-full h-2 w-2 bg-info"></span>
+              {% else %}
+              <span class="relative inline-flex rounded-full h-2 w-2 bg-base-300"></span>
+              {% endif %}
+            </span>
+            <span class="font-semibold {% if printer_status.printer_state == 'Paper needed' %}text-error{% endif %}">{{ printer_status.printer_state }}</span>
+          </div>
+          <span class="text-base-content/20">│</span>
+          <div class="flex items-center gap-1">
+            <span class="text-base-content/50">Queue</span>
+            <span class="font-semibold tabular-nums">{{ printer_status.queue_size }}</span>
+          </div>
+        </div>
+
+        {# Active job — shown when something is printing/processing/waiting #}
+        {% if printer_status.active_job %}
+        <div class="flex items-center gap-2 min-w-0 text-sm">
+          <span class="text-base-content/50 shrink-0">Active:</span>
+          <span class="truncate font-medium" title="{{ printer_status.active_job.title }}">
+            {{ printer_status.active_job.title }}
+          </span>
+          {% if printer_status.active_job.paper_status == 'missing' %}
+          <span class="text-error shrink-0" title="Paper not loaded">⚠️</span>
+          {% endif %}
+          {% if printer_status.active_job.id %}
+          <form method="post"
+                action="{% url 'routing:fiery_job_action' printer_status.active_job.id %}"
+                @submit.prevent="submitForm($el)"
+                class="shrink-0">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="cancel">
+            <button type="submit" class="btn btn-xs btn-error btn-outline" title="Cancel this job">✕ Cancel</button>
+          </form>
+          {% endif %}
+        </div>
+        {% endif %}
+
+        {# Toner meters — same letter + bar + percent format as the old sidebar meters #}
+        {% if printer_status.toners %}
+        <div>
+          <p class="text-xs font-semibold uppercase tracking-wider text-base-content/40 select-none mb-1">Toner</p>
+          <ul class="grid grid-cols-2 gap-x-6 gap-1">
+            {% for toner in printer_status.toners %}
+            <li class="flex items-center gap-2" title="{{ toner.name }} toner: {{ toner.level }}%">
+              <span class="w-3 shrink-0 text-[11px] font-semibold text-base-content/60" aria-hidden="true">{{ toner.short }}</span>
+              <div class="h-1 flex-1 overflow-hidden rounded-full bg-base-300/50"
+                   role="meter"
+                   aria-label="{{ toner.name }} toner level"
+                   aria-valuemin="0"
+                   aria-valuemax="100"
+                   aria-valuenow="{{ toner.level }}"
+                   aria-valuetext="{{ toner.level }} percent">
+                <div class="h-full rounded-full" style="width: {{ toner.level }}%; background-color: {{ toner.color }};"></div>
+              </div>
+              <span class="w-8 shrink-0 text-right text-[11px] tabular-nums {% if toner.level < 15 %}text-error font-bold{% else %}text-base-content/50{% endif %}">{{ toner.level }}%</span>
+            </li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% endif %}
+
+        {# Warnings #}
+        {% if printer_status.has_warnings %}
+        <div class="flex flex-wrap items-center gap-3 text-xs">
+          {% if printer_status.paper_blocked %}
+          <span class="text-error font-medium">{{ printer_status.paper_blocked }} active job{% if printer_status.paper_blocked != 1 %}s{% endif %} need{% if printer_status.paper_blocked == 1 %}s{% endif %} paper</span>
+          {% endif %}
+          {% for toner in printer_status.low_toners %}
+          <span class="text-error font-medium">Low {{ toner.short }}</span>
+          {% endfor %}
+          {% for tray in printer_status.empty_trays %}
+          <span class="text-warning font-medium">{{ tray.label }} empty</span>
+          {% endfor %}
+        </div>
+        {% endif %}
+
+      </div>
+    </div>
+    {% else %}
+    <div class="flex items-center gap-1.5 text-warning text-sm">
+      <span class="relative inline-flex rounded-full h-2 w-2 bg-warning"></span>
+      <span class="font-semibold">
+        {% if fiery_configured %}Fiery unreachable — retrying…{% else %}Fiery not configured{% endif %}
+      </span>
+    </div>
+    {% endif %}
+  </div>
+</div>
