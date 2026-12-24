@@ -6,8 +6,6 @@ from django.core.cache import cache
 from django.test import Client
 from django.urls import reverse
 
-from core.context_processors import toner_levels
-
 from . import fiery_readback, toner
 from .fiery_api import FieryApiError, FieryClient
 from .test_fiery_api import _mock_response
@@ -108,13 +106,13 @@ def test_unreadable_payloads_return_empty(payload):
 
 
 @pytest.mark.django_db
-def test_get_sidebar_toners_fetches_once_and_shares_cache_with_trays(fiery_settings):
+def test_get_toner_levels_fetches_once_and_shares_cache_with_trays(fiery_settings):
     """Toner meters and the tray reader share one consumables fetch."""
     with patch.object(
         fiery_readback, "_fetch_consumables_raw", return_value=SAMPLE_CONSUMABLES
     ) as fetch:
-        first = toner.get_sidebar_toners()
-        second = toner.get_sidebar_toners()
+        first = toner.get_toner_levels()
+        second = toner.get_toner_levels()
         trays, trays_ok = fiery_readback.get_fiery_trays_cached()
 
     assert first == second
@@ -131,8 +129,8 @@ def test_failure_returns_empty_and_is_cached(fiery_settings):
         "_fetch_consumables_raw",
         side_effect=FieryApiError("Fiery offline"),
     ) as fetch:
-        assert toner.get_sidebar_toners() == []
-        assert toner.get_sidebar_toners() == []
+        assert toner.get_toner_levels() == []
+        assert toner.get_toner_levels() == []
         trays, trays_ok = fiery_readback.get_fiery_trays_cached()
 
     assert trays == []
@@ -145,7 +143,7 @@ def test_unconfigured_fiery_skips_network(settings):
     settings.FIERY_API_PASS = ""
     settings.FIERY_API_KEY = ""
     with patch.object(fiery_readback, "_fetch_consumables_raw") as fetch:
-        assert toner.get_sidebar_toners() == []
+        assert toner.get_toner_levels() == []
     fetch.assert_not_called()
 
 
@@ -161,42 +159,23 @@ def test_list_consumables_forwards_timeout():
     assert session.request.call_args.kwargs["timeout"] == 2.0
 
 
-def test_sidebar_renders_toner_meters_when_data_present(client: Client, fiery_settings):
+def test_homepage_no_longer_renders_sidebar_toner_meters(
+    client: Client, fiery_settings
+):
+    """CMYK meters moved out of the sidebar into the console press-status card."""
     with patch.object(
         fiery_readback, "_fetch_consumables_raw", return_value=SAMPLE_CONSUMABLES
-    ):
-        response = client.get(reverse("homepage"))
-
-    assert response.status_code == 200
-    html = response.content.decode()
-    assert 'aria-label="Press toner levels"' in html
-    for name, short, level in (
-        ("Cyan", "C", 12),
-        ("Magenta", "M", 68),
-        ("Yellow", "Y", 71),
-        ("Black", "K", 4),
-    ):
-        assert f'aria-label="{name} toner level"' in html
-        assert f'aria-valuenow="{level}"' in html
-        assert f'aria-valuetext="{level} percent"' in html
-        assert f'title="{name} toner: {level}%"' in html
-        assert f">{short}</span>" in html
-    assert 'style="width: 12%; background-color: #00ADE9;"' in html
-    assert "test-pass" not in html
-    assert "test-key" not in html
-
-
-def test_sidebar_omits_toner_meters_when_unavailable(client: Client, settings):
-    settings.FIERY_API_PASS = ""
-    settings.FIERY_API_KEY = ""
-    with patch.object(fiery_readback, "_fetch_consumables_raw") as fetch:
+    ) as fetch:
         response = client.get(reverse("homepage"))
 
     assert response.status_code == 200
     html = response.content.decode()
     assert 'aria-label="Press toner levels"' not in html
     assert "toner level" not in html
+    # The sidebar no longer consumes toner data at all.
     fetch.assert_not_called()
+    assert "test-pass" not in html
+    assert "test-key" not in html
 
 
 def test_page_still_renders_when_fiery_fails(client: Client, fiery_settings):
@@ -209,11 +188,3 @@ def test_page_still_renders_when_fiery_fails(client: Client, fiery_settings):
 
     assert response.status_code == 200
     assert 'aria-label="Press toner levels"' not in response.content.decode()
-
-
-def test_context_processor_never_raises(rf, monkeypatch):
-    def boom():
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr("apps.routing.toner.get_sidebar_toners", boom)
-    assert toner_levels(rf.get("/")) == {"toner_levels": []}

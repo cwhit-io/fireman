@@ -40,6 +40,11 @@
   .tray-marker:hover .tray-pill, .tray-marker:focus-within .tray-pill { opacity: 1; }
   /* border-dashed is not in the built Tailwind CSS; define it here. */
   .debug-panel { border-style: dashed; }
+  /* Press-status card layout (responsive variants are not in the built CSS):
+     diagram and status info sit side by side when there is room, and the
+     info column wraps below the diagram on narrow screens. */
+  .press-status-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1.5rem; }
+  .press-status-info { flex: 1 1 320px; min-width: 0; }
 </style>
 {% endblock %}
 {% block content %}
@@ -87,29 +92,8 @@
   </div>
   {% endif %}
 
-  {# Printer trays — compact diagram with glowing status dots; hover a dot for the pill #}
-  {% if trays_available and trays %}
-  <div class="card bg-base-100 shadow border border-base-300 mb-6">
-    <div class="card-header bg-base-200 border-b border-base-300 px-6 py-3 flex items-center justify-between gap-2">
-      <span class="text-sm font-semibold text-base-content/60 uppercase tracking-wide">Printer Trays</span>
-      <span class="text-xs text-base-content/40">hover a dot for tray details</span>
-    </div>
-    <div class="card-body p-4">
-      <div class="tray-diagram relative mx-auto">
-        <img src="{% static 'accuriopress-c4070.svg' %}" alt="AccurioPress C4070 tray diagram" class="w-full h-auto block">
-        {% for dot in tray_dots %}
-        <div class="tray-marker" style="left: {{ dot.left }}%; top: {{ dot.top }}%;">
-          <span class="tray-dot {% if dot.tray.is_empty %}tray-dot-empty{% else %}tray-dot-loaded{% endif %}"
-                title="{{ dot.code }}: {{ dot.tray.short_label }}{% if dot.tray.is_empty %} (empty){% endif %}"></span>
-          <span class="tray-pill {% if dot.side == 'left' %}tray-pill-left{% endif %} badge badge-sm whitespace-nowrap font-mono {% if dot.tray.is_empty %}badge-error{% else %}badge-success{% endif %}">
-            {{ dot.code }}: {{ dot.tray.short_label }}{% if dot.tray.is_empty %} (empty){% endif %}
-          </span>
-        </div>
-        {% endfor %}
-      </div>
-    </div>
-  </div>
-  {% endif %}
+  {# Press status card — compact diagram + live status (polled every 10s) #}
+  {% include "routing/_press_status.html" %}
 
   {# Delete confirmation modal #}
   <div class="modal" :class="deleteJob ? 'modal-open' : ''" role="dialog" aria-modal="true">
@@ -262,9 +246,6 @@
     </div>
     <div class="modal-backdrop bg-black/40" @click="closeMatchTray()"></div>
   </div>
-
-  {# Status strip — HTMX polls every 10s and on console actions #}
-  {% include "routing/_status_strip.html" %}
 
   {# Jobs card #}
   <div class="card bg-base-100 shadow border border-base-300">
