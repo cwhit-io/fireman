@@ -80,7 +80,7 @@ def test_product_admin_pages_render(client, django_user_model):
     assert response.status_code == 200
     html = response.content.decode()
     assert "Admin Business Card" in html
-    assert "3.5 × 2 in" in html
+    assert "2 × 3.5 in" in html
 
     response = client.get(reverse("admin:impose_product_add"))
     assert response.status_code == 200
@@ -130,15 +130,16 @@ def test_product_admin_saves_inches_as_points(client, django_user_model):
     assert product.final_height == Decimal("432.000")
 
 
-def test_product_admin_rejects_duplicate_final_size(client, django_user_model):
+def test_product_admin_allows_duplicate_final_size(client, django_user_model):
     _staff(client, django_user_model)
     product, _, _, category = _product_with_options()
     response = client.post(
         reverse("admin:impose_product_add"),
         _product_post(name="Copycat", final_width="3.5", final_height="2"),
     )
-    assert response.status_code == 200
-    assert not Product.objects.filter(name="Copycat").exists()
+    # The unique-final-size constraint was removed (migration 0033).
+    assert response.status_code == 302
+    assert Product.objects.filter(name="Copycat").exists()
 
 
 def test_product_derived_options_preview_lists_groups_and_stocks(

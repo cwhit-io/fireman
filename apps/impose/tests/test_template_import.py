@@ -544,4 +544,5 @@ def test_apply_command_public_listing_api_and_hidden_old_products(
     assert len(picker_options) == 47
     upload_ctx = JobUploadView._product_context()
     assert len(upload_ctx["product_items"]) == 37
-    assert sum(len(item["groups"]) for item in upload_ctx["product_items"]) == 47
+    # One-step pick: each product resolves to a single layout.
+    assert sum(len(item["layouts"]) for item in upload_ctx["product_items"]) == 37
