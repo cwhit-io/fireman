@@ -17,7 +17,14 @@
   {# Header strip: live press state, LCD note, queue breakdown, and refresh age #}
   <header class="ps-header">
     <div class="ps-header-left">
-      {% if fiery_available %}
+      {% if quick_load %}
+      <span class="ps-state-pill ps-state-offline">
+        <span class="ps-state-dot" aria-hidden="true">
+          <span class="ps-state-core"></span>
+        </span>
+        <span>Connecting…</span>
+      </span>
+      {% elif fiery_available %}
       <span class="ps-state-pill {% if printer_status.printer_state == 'Printing' %}ps-state-printing{% elif printer_status.printer_state == 'Paper needed' %}ps-state-error{% elif printer_status.printer_state != 'Idle' %}ps-state-busy{% else %}ps-state-idle{% endif %}">
         <span class="ps-state-dot" aria-hidden="true">
           {% if printer_status.printer_state == 'Printing' or printer_status.printer_state == 'Paper needed' %}
@@ -246,7 +253,7 @@
     <div class="ps-offline-body">
       <span class="ps-offline-dot" aria-hidden="true"></span>
       <span class="ps-offline-text">
-        {% if fiery_configured %}Fiery unreachable — retrying…{% else %}Fiery not configured{% endif %}
+        {% if quick_load %}Connecting to Fiery…{% elif fiery_configured %}Fiery unreachable — retrying…{% else %}Fiery not configured{% endif %}
       </span>
       {% if fiery_configured %}
       <span class="ps-offline-sub">Polling every 10s</span>

@@ -1,43 +1,49 @@
 {% if messages %}
-{# Django messages rendered as daisyUI alerts — positioned at top of viewport #}
+{# Django messages rendered as dismissible daisyUI alerts — responsive top toast #}
 <div
-  class="fixed top-20 right-4 z-50 flex flex-col gap-2 w-full max-w-sm"
+  class="fixed top-16 md:top-4 left-4 right-4 sm:left-auto sm:w-full sm:max-w-sm z-50 flex flex-col gap-2 pointer-events-none"
   role="status"
   aria-live="polite"
   aria-atomic="false"
 >
   {% for message in messages %}
+    <div x-data="{ show: true }" x-show="show" x-transition class="pointer-events-auto">
     {% if message.tags == 'error' or message.tags == 'danger' %}
-      <div role="alert" class="alert alert-soft alert-error shadow-lg">
+      <div role="alert" class="alert alert-soft alert-error shadow-lg items-start">
         <span class="text-lg">🐾</span>
-        <div>
+        <div class="min-w-0 flex-1">
           <p class="font-bold text-sm">Uh oh! Not to worry though…</p>
-          <p class="text-sm">{{ message }}</p>
+          <p class="text-sm break-words">{{ message }}</p>
         </div>
+        <button type="button" @click="show = false" class="btn btn-ghost btn-xs btn-square shrink-0" aria-label="Dismiss">✕</button>
       </div>
     {% elif message.tags == 'warning' %}
-      <div role="alert" class="alert alert-soft alert-warning shadow-lg">
+      <div role="alert" class="alert alert-soft alert-warning shadow-lg items-start">
         <span class="text-lg">🐾</span>
-        <div>
+        <div class="min-w-0 flex-1">
           <p class="font-bold text-sm">Heads up from Ember!</p>
-          <p class="text-sm">{{ message }}</p>
+          <p class="text-sm break-words">{{ message }}</p>
         </div>
+        <button type="button" @click="show = false" class="btn btn-ghost btn-xs btn-square shrink-0" aria-label="Dismiss">✕</button>
       </div>
     {% elif message.tags == 'success' %}
-      <div role="alert" class="alert alert-soft alert-success shadow-lg">
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+      <div role="alert" class="alert alert-soft alert-success shadow-lg items-start">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M12 2a10 10 0 100 20A10 10 0 0012 2z" />
         </svg>
-        <span>{{ message }}</span>
+        <span class="min-w-0 flex-1 break-words">{{ message }}</span>
+        <button type="button" @click="show = false" class="btn btn-ghost btn-xs btn-square shrink-0" aria-label="Dismiss">✕</button>
       </div>
     {% else %}
-      <div role="alert" class="alert alert-soft alert-info shadow-lg">
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+      <div role="alert" class="alert alert-soft alert-info shadow-lg items-start">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M12 2a10 10 0 100 20A10 10 0 0012 2z" />
         </svg>
-        <span>{{ message }}</span>
+        <span class="min-w-0 flex-1 break-words">{{ message }}</span>
+        <button type="button" @click="show = false" class="btn btn-ghost btn-xs btn-square shrink-0" aria-label="Dismiss">✕</button>
       </div>
     {% endif %}
+    </div>
   {% endfor %}
 </div>
 {% endif %}

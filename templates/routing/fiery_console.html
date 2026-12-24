@@ -653,10 +653,108 @@
 
   /* border-dashed is not in the built Tailwind CSS; define it here. */
   .debug-panel { border-style: dashed; }
+
+  /* ── Fiery Jobs responsive table (desktop full table → mobile/tablet cards) ── */
+  .fc-jobs-table th.fc-col-title { width: auto; }
+  @media (max-width: 1023px) {
+    .fc-jobs-table,
+    .fc-jobs-table tbody {
+      display: block;
+      width: 100%;
+    }
+    .fc-jobs-table thead {
+      display: none;
+    }
+    .fc-jobs-table tbody tr {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 0.5rem 0.75rem;
+      padding: 0.875rem 1rem;
+      border-bottom: 1px solid var(--color-base-300);
+      align-items: center;
+    }
+    .fc-jobs-table tbody tr:last-child {
+      border-bottom: 0;
+    }
+    .fc-jobs-table tbody td {
+      display: block;
+      padding: 0 !important;
+      border: 0 !important;
+      width: auto !important;
+      min-width: 0;
+    }
+    .fc-jobs-table td.fc-cell-title {
+      grid-column: 1;
+    }
+    .fc-jobs-table td.fc-cell-title .fc-job-title {
+      white-space: normal;
+      word-break: break-word;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .fc-jobs-table td.fc-cell-state {
+      grid-column: 2;
+      justify-self: end;
+      align-self: start;
+    }
+    .fc-jobs-table td.fc-cell-pages,
+    .fc-jobs-table td.fc-cell-copies {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .fc-jobs-table td.fc-cell-pages::before,
+    .fc-jobs-table td.fc-cell-copies::before,
+    .fc-jobs-table td.fc-cell-duplex::before {
+      content: attr(data-label);
+      font-size: 0.6875rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: color-mix(in oklab, var(--color-base-content) 50%, transparent);
+    }
+    .fc-jobs-table td.fc-cell-pages {
+      grid-column: 1;
+    }
+    .fc-jobs-table td.fc-cell-copies {
+      grid-column: 2;
+      justify-self: end;
+    }
+    .fc-jobs-table td.fc-cell-media {
+      grid-column: 1 / -1;
+      padding: 0.4rem 0.6rem !important;
+      border-radius: 0.5rem;
+      border: 1px solid color-mix(in oklab, var(--color-base-300) 70%, transparent) !important;
+    }
+    .fc-jobs-table td.fc-cell-duplex {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+    }
+    .fc-jobs-table td.fc-cell-actions {
+      grid-column: 1 / -1;
+      padding-top: 0.5rem !important;
+      margin-top: 0.125rem;
+      border-top: 1px solid color-mix(in oklab, var(--color-base-300) 60%, transparent) !important;
+    }
+    .fc-jobs-table td.fc-cell-actions > div {
+      justify-content: flex-end;
+      width: 100%;
+    }
+    .fc-jobs-table td.fc-cell-actions form {
+      flex: 1;
+    }
+    .fc-jobs-table td.fc-cell-actions form button {
+      width: 100%;
+    }
+  }
 </style>
 {% endblock %}
 {% block content %}
-<div class="max-w-7xl mx-auto px-4 py-8"
+<div class="max-w-7xl mx-auto px-3 sm:px-6 py-5 sm:py-8"
      x-data="fieryConsole()"
      @keydown.escape.window="openMenuJobId = null; deleteJob = null; closeMatchTray()"
      @resize.window="openMenuJobId = null">
@@ -669,15 +767,17 @@
   </div>
 
   {# Header #}
-  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 mb-5 sm:mb-6">
     <div>
-      <h1 class="text-3xl font-extrabold tracking-tight">Fiery Console</h1>
+      <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight">Fiery Console</h1>
       <p class="text-base-content/60 mt-1 text-sm">
         Experimental Command WorkStation replacement — manage jobs directly on the Fiery.
       </p>
     </div>
     <div class="flex items-center gap-2">
-      {% if fiery_configured and not fiery_available %}
+      {% if quick_load %}
+      <span class="badge badge-ghost">Connecting…</span>
+      {% elif fiery_configured and not fiery_available %}
       <span class="badge badge-warning badge-soft">Fiery offline</span>
       {% elif fiery_available %}
       <span class="badge badge-success badge-soft">Fiery connected</span>
@@ -687,18 +787,6 @@
       <span class="badge badge-outline">Experimental</span>
     </div>
   </div>
-
-  {# Fetch timing breakdown — staff-only page, enabled with ?debug=1 #}
-  {% if debug_timings %}
-  <div class="debug-panel mb-4 rounded-lg border border-base-300 bg-base-200/40 px-4 py-2 text-xs font-mono text-base-content/60">
-    <span class="font-semibold uppercase tracking-wide text-base-content/40">load debug</span>
-    · trays {{ debug_timings.trays_ms }}ms
-    · jobs {{ debug_timings.jobs.ms }}ms (cache {{ debug_timings.jobs.cache }})
-    · devices {{ debug_timings.devices.ms }}ms (cache {{ debug_timings.devices.cache }})
-    · toner {{ debug_timings.toner_ms }}ms
-    · total {{ debug_timings.total_ms }}ms
-  </div>
-  {% endif %}
 
   {# Press status card — compact diagram + live status (polled every 10s) #}
   {% include "routing/_press_status.html" %}
@@ -857,19 +945,19 @@
 
   {# Jobs card #}
   <div class="card bg-base-100 shadow border border-base-300">
-    <div class="card-header bg-base-200 border-b border-base-300 px-6 py-3 flex flex-wrap items-center justify-between gap-2">
+    <div class="card-header bg-base-200 border-b border-base-300 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2.5">
       <span class="text-sm font-semibold text-base-content/60 uppercase tracking-wide">
-        Fiery Jobs ({{ page_obj.paginator.count }})
+        Fiery Jobs{% if page_obj %} ({{ page_obj.paginator.count }}){% elif not quick_load %} (0){% endif %}
       </span>
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
         <button type="button"
                 @click="refreshNow()"
-                class="btn btn-sm btn-ghost"
+                class="btn btn-sm btn-ghost shrink-0"
                 title="Refresh jobs and status">↻ Refresh</button>
-        <form method="get" action="{% url 'routing:fiery_console' %}" class="join" role="search">
+        <form method="get" action="{% url 'routing:fiery_console' %}" class="join flex-1 sm:flex-initial" role="search">
           <input type="search" name="q" value="{{ search_query }}"
                  placeholder="Search title, user, ID…"
-                 class="input input-bordered input-sm join-item w-44 sm:w-64"
+                 class="input input-bordered input-sm join-item flex-1 min-w-0 sm:w-64"
                  aria-label="Search Fiery jobs">
           <button type="submit" class="btn btn-sm btn-neutral join-item">Search</button>
           {% if search_query %}

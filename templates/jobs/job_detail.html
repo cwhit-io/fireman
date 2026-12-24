@@ -39,15 +39,15 @@
   }
 </style>
 
-<div class="max-w-6xl mx-auto px-4 py-8 pb-36"
+<div class="max-w-6xl mx-auto px-3 sm:px-6 py-5 sm:py-8 pb-40 sm:pb-32"
      x-data="{ showChange: false, showDeleteModal: false, showHowModal: false, showRenameModal: false }"
      @keydown.arrow-right.window="$dispatch('preview-next')"
      @keydown.arrow-left.window="$dispatch('preview-prev')">
 
   {# ── Page Header ── #}
-  <div class="mb-6">
+  <div class="mb-5 sm:mb-6">
     <div class="flex items-center gap-2 flex-wrap mb-1">
-      <h1 class="text-3xl font-extrabold tracking-tight">{{ job.name|default:job.pk }}</h1>
+      <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight break-words min-w-0">{{ job.name|default:job.pk }}</h1>
       {% if user.is_authenticated %}
       <button type="button" @click="showRenameModal = true"
               class="btn btn-xs btn-ghost" title="Edit job name">✏️</button>
@@ -129,10 +129,10 @@
   <div class="card card-bordered shadow mb-6 overflow-hidden">
 
     {# Card header #}
-    <div class="bg-base-300 text-base-content px-5 py-3 flex items-center gap-2">
+    <div class="bg-base-300 text-base-content px-4 sm:px-5 py-3 flex flex-wrap items-center gap-2">
       <span class="text-xl">🐾</span>
       <h2 class="font-bold text-base">Operator Checklist</h2>
-      <span class="ml-auto text-xs opacity-70">Inspector says: double-check everything!</span>
+      <span class="sm:ml-auto text-xs opacity-70">Inspector says: double-check everything!</span>
     </div>
 
     {# Print quantity | title, paper, cutter ; preflight notes span the full width below #}
@@ -147,14 +147,14 @@
               {% if not job.pages_are_unique and per_sheet %}
               {# Stacked (step-and-repeat) jobs: sheets update live as the quantity changes #}
               <div x-data="{ qty: {% if finished_qty %}{{ finished_qty }}{% else %}null{% endif %}, perSheet: {{ per_sheet }} }" class="space-y-3">
-                <div class="flex items-end gap-4">
+                <div class="flex flex-wrap items-end gap-4">
                   <div class="min-w-0">
                     <label for="finished_qty" class="font-bold mb-2 text-sm block">Finished pieces needed</label>
                     <input type="number" min="1" step="1" id="finished_qty" x-model.number="qty"
                            placeholder="e.g. 250" class="input input-bordered w-36">
                   </div>
                   <template x-if="qty > 0">
-                    <div class="flex items-center gap-4 border-l border-base-300 pl-4">
+                    <div class="flex items-center gap-3 sm:gap-4 sm:border-l border-base-300 sm:pl-4">
                       <div class="text-4xl leading-none font-bold text-primary" x-text="Math.ceil(qty / perSheet)"></div>
                       <p class="text-xs font-medium text-base-content/60 max-w-[8rem]">sheets to load in Fiery</p>
                     </div>
@@ -276,7 +276,7 @@
         {% with n=job.preflight_messages|length %}
         <div class="flex gap-6 items-start">
         <div class="flex-1 min-w-0">
-        <div class="flex items-center gap-3 mb-3">
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3 mb-3">
           <h3 class="font-bold text-base text-base-content whitespace-nowrap">Preflight Report</h3>
           {% if job.preflight_status == 'ok' %}
             <span class="font-semibold text-sm text-success whitespace-nowrap">✅ Preflight passed</span>
@@ -285,7 +285,7 @@
           {% else %}
             <span class="font-semibold text-sm text-warning whitespace-nowrap">⚠️ {{ n }} {{ n|pluralize:"note,notes" }} to review</span>
           {% endif %}
-          <span class="flex-1 h-px bg-base-300"></span>
+          <span class="hidden sm:block flex-1 h-px bg-base-300"></span>
         </div>
         {% if job.preflight_message_pairs %}
         <ol class="list-decimal pl-6 space-y-3">
@@ -469,9 +469,10 @@
     <input type="checkbox">
     <div class="collapse-title font-semibold">Job Details</div>
     <div class="collapse-content">
+      <div class="overflow-x-auto">
       <table class="table table-sm">
         <tbody>
-          <tr><th>Job ID</th><td class="font-mono text-sm">{{ job.pk }}</td></tr>
+          <tr><th>Job ID</th><td class="font-mono text-xs sm:text-sm break-all">{{ job.pk }}</td></tr>
           <tr><th>Created</th><td>{{ job.created_at|date:"M j, Y H:i" }}</td></tr>
           <tr><th>Paper Size</th><td class="font-semibold">{{ job.sheet_size_display }}</td></tr>
           <tr><th>Imposition</th><td>
@@ -498,7 +499,7 @@
           <tr><th>Paper Stock</th><td>{{ job.paper_stock_display }}</td></tr>
           {% endif %}
           {% if fiery_name %}
-          <tr><th>Fiery Name</th><td class="font-mono text-sm">{{ fiery_name }}</td></tr>
+          <tr><th>Fiery Name</th><td class="font-mono text-xs sm:text-sm break-all">{{ fiery_name }}</td></tr>
           {% endif %}
           <tr><th>Page Count</th><td>{{ job.page_count|default:"—" }}</td></tr>
           <tr><th>Page Size</th><td>{{ job.page_size_label }}</td></tr>
@@ -509,6 +510,7 @@
           </td></tr>
         </tbody>
       </table>
+      </div>
 
       {% if job.error_message %}
       <div class="alert alert-soft alert-error mt-4">
@@ -577,9 +579,9 @@
                        }
                      }">
         {% csrf_token %}
-        <div class="form-control flex-1 min-w-[14rem]">
+        <div class="form-control w-full sm:flex-1 sm:min-w-[14rem]">
           <label class="label" for="id_product_id"><span class="label-text">Product</span></label>
-          <select id="id_product_id" name="product_id" class="select select-bordered"
+          <select id="id_product_id" name="product_id" class="select select-bordered w-full"
                   x-model="product" @change="option = ''; filterJobOptions()">
             <option value="">— Select a product —</option>
             {% for item in product_items %}
@@ -587,9 +589,9 @@
             {% endfor %}
           </select>
         </div>
-        <div class="form-control flex-1 min-w-[14rem]" x-show="showLayout" x-cloak>
+        <div class="form-control w-full sm:flex-1 sm:min-w-[14rem]" x-show="showLayout" x-cloak>
           <label class="label" for="id_option"><span class="label-text">Layout</span></label>
-          <select id="id_option" name="option" class="select select-bordered"
+          <select id="id_option" name="option" class="select select-bordered w-full"
                   x-model="option" x-ref="jobOption" :disabled="!showLayout">
             <option value="">— Choose a layout —</option>
             {% for item in product_items %}
@@ -601,15 +603,15 @@
             {% endfor %}
           </select>
         </div>
-        <div class="form-control">
+        <div class="form-control w-full sm:w-auto">
           <label class="label" for="id_fit_mode"><span class="label-text">Artwork placement</span></label>
-          <select id="id_fit_mode" name="fit_mode" class="select select-bordered">
+          <select id="id_fit_mode" name="fit_mode" class="select select-bordered w-full">
             <option value="stretch" {% if job.fit_mode == 'stretch' or not job.fit_mode %}selected{% endif %}>Stretch to fill bleed</option>
             <option value="cover" {% if job.fit_mode == 'cover' %}selected{% endif %}>Scale to fill bleed</option>
             <option value="center" {% if job.fit_mode == 'center' %}selected{% endif %}>Center</option>
           </select>
         </div>
-        <button type="submit" class="btn btn-primary">Apply &amp; Reprocess</button>
+        <button type="submit" class="btn btn-primary w-full sm:w-auto">Apply &amp; Reprocess</button>
       </form>
       {% else %}
       <p class="text-sm text-base-content/60">
@@ -750,29 +752,30 @@
 
 {# ── Sticky Bottom Action Bar ── #}
 {% if job.imposed_file %}
-<div data-fixed-bottom-bar class="fixed bottom-0 left-0 sm:left-56 right-0 z-20 bg-neutral text-neutral-content border-t border-base-300 shadow-lg"
+<div data-fixed-bottom-bar class="fixed bottom-0 left-0 md:left-56 right-0 z-20 bg-neutral text-neutral-content border-t border-base-300 shadow-lg"
+     style="padding-bottom: env(safe-area-inset-bottom);"
      role="region" aria-label="Action toolbar">
-  <div class="max-w-4xl mx-auto px-4 py-3 flex gap-3 items-center justify-end flex-wrap">
+  <div class="max-w-6xl mx-auto px-3 sm:px-6 py-2.5 sm:py-3 flex gap-2 sm:gap-3 items-center justify-between sm:justify-end flex-wrap">
     {% if tray_check and tray_check.status == 'missing' %}
-    <span class="text-xs text-warning font-medium mr-auto">⚠️ {{ tray_check.requested_paper }} is not loaded in any tray</span>
+    <span class="text-xs text-warning font-medium w-full sm:w-auto sm:mr-auto">⚠️ {{ tray_check.requested_paper }} is not loaded in any tray</span>
     {% elif tray_check and tray_check.status == 'empty' %}
-    <span class="text-xs text-warning font-medium mr-auto">⚠️ {{ tray_check.requested_paper }} tray is empty</span>
+    <span class="text-xs text-warning font-medium w-full sm:w-auto sm:mr-auto">⚠️ {{ tray_check.requested_paper }} tray is empty</span>
     {% endif %}
-    <a href="{% url 'jobs:preview' job.pk %}?v={{ job.updated_at|date:'U' }}-{{ job.updated_at|date:'u' }}" target="_blank" class="btn btn-ghost">Preview PDF</a>
+    <a href="{% url 'jobs:preview' job.pk %}?v={{ job.updated_at|date:'U' }}-{{ job.updated_at|date:'u' }}" target="_blank" class="btn btn-ghost btn-sm sm:btn-md">Preview PDF</a>
     {% if job.has_printer_target %}
       <form method="post" action="{% url 'jobs:resend' job.pk %}"
-            class="flex items-center gap-2 flex-wrap">
+            class="flex items-center gap-2 sm:gap-3 flex-wrap">
         {% csrf_token %}
-        <label class="flex items-center gap-1 text-sm cursor-pointer select-none">
+        <label class="flex items-center gap-1.5 text-sm cursor-pointer select-none">
           <input type="checkbox" class="checkbox checkbox-sm checkbox-primary"
                  name="is_double_sided" value="1"
                  {% if job.is_double_sided %}checked{% endif %}>
           <span>2-sided</span>
         </label>
-        <button type="submit" class="btn btn-primary">Send to Printer</button>
+        <button type="submit" class="btn btn-primary btn-sm sm:btn-md">Send to Printer</button>
       </form>
     {% else %}
-      <button type="button" class="btn btn-primary" disabled>Printer not Available</button>
+      <button type="button" class="btn btn-primary btn-sm sm:btn-md" disabled>Printer not Available</button>
     {% endif %}
   </div>
 </div>

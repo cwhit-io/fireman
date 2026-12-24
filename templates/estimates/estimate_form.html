@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{% block extra_head %}<title>{% if estimate %}{{ estimate.title }}{% else %}New estimate{% endif %} · Ember</title>{% endblock %}
+{% block title %}{% if estimate %}{{ estimate.title }}{% else %}New estimate{% endif %} · Ember{% endblock %}
 {% block content %}
-<div class="max-w-6xl mx-auto px-4 py-8" x-data="{ deleteModal: false }">
+<div class="max-w-6xl mx-auto px-3 sm:px-6 py-5 sm:py-8" x-data="{ deleteModal: false }">
 
   {% if estimate %}
   <div class="modal" :class="deleteModal ? 'modal-open' : ''" role="dialog" aria-modal="true">
@@ -20,10 +20,10 @@
   </div>
   {% endif %}
 
-  <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
-    <div>
-      <a href="{% url 'estimates:list' %}" class="text-sm link link-primary">All estimates</a>
-      <h1 class="text-3xl font-extrabold tracking-tight mt-1">
+  <div class="flex flex-wrap items-center justify-between gap-3 mb-5 sm:mb-6">
+    <div class="min-w-0">
+      <a href="{% url 'estimates:list' %}" class="text-sm link link-primary">← All estimates</a>
+      <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight mt-1 break-words">
         {% if estimate %}{{ estimate.title }}{% else %}New estimate{% endif %}
       </h1>
     </div>
@@ -32,7 +32,7 @@
     {% endif %}
   </div>
 
-  <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_24rem] gap-8 items-start">
+  <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_24rem] gap-6 lg:gap-8 items-start">
   <form method="post" class="space-y-6 min-w-0" id="estimate-form"
         action="{% if estimate %}{% url 'estimates:edit' estimate.pk %}{% else %}{% url 'estimates:new' %}{% endif %}"
         hx-post="{% if estimate %}{% url 'estimates:edit' estimate.pk %}{% else %}{% url 'estimates:new' %}{% endif %}"
@@ -45,7 +45,7 @@
     {{ formset.management_form }}
 
     <div class="card bg-base-100 border border-base-300 shadow-sm">
-      <div class="card-body gap-4">
+      <div class="card-body p-4 sm:p-6 gap-4">
         {% if header_form.non_field_errors %}
           <div class="text-error text-sm">
             {% for error in header_form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
@@ -62,7 +62,7 @@
     </div>
 
     <div class="flex justify-end">
-      <button type="submit" name="action" value="save" class="btn btn-primary">Save estimate</button>
+      <button type="submit" name="action" value="save" class="btn btn-primary w-full sm:w-auto">Save estimate</button>
     </div>
   </form>
 

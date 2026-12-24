@@ -3,22 +3,53 @@
 {% block title %}Mail Merge Jobs — Ember{% endblock %}
 
 {% block content %}
-<div class="max-w-6xl mx-auto px-4 py-8">
+<div class="max-w-6xl mx-auto px-3 sm:px-6 py-5 sm:py-8">
 
-  <div class="flex items-center justify-between mb-6">
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 mb-5 sm:mb-6">
     <div>
-      <h1 class="text-3xl font-extrabold tracking-tight">Mail Merge Jobs</h1>
+      <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight">Mail Merge Jobs</h1>
       <p class="text-base-content/60 mt-1 text-sm">USPS Intelligent Mail postcard mail-merge runs.</p>
     </div>
     <div class="flex items-center gap-2">
-      <a href="{% url 'mailmerge:upload' %}" class="btn btn-primary gap-2">
+      <a href="{% url 'mailmerge:upload' %}" class="btn btn-primary btn-sm sm:btn-md w-full sm:w-auto gap-2">
         New Job
       </a>
     </div>
   </div>
 
   {% if jobs %}
-  <div class="overflow-x-auto rounded-xl border border-base-300 shadow-sm">
+  {# Mobile/tablet card list #}
+  <ul class="divide-y divide-base-300 rounded-xl border border-base-300 bg-base-100 shadow-sm md:hidden">
+    {% for job in jobs %}
+    <li class="p-3.5">
+      <div class="flex items-start gap-3">
+        <a href="{% url 'mailmerge:detail' job.pk %}" class="shrink-0 block" tabindex="-1" aria-hidden="true">
+          <img src="{% url 'mailmerge:thumbnail' job.pk %}"
+               alt=""
+               width="72" height="72"
+               class="w-16 h-16 object-contain rounded-lg border border-base-300 bg-base-200"
+               loading="lazy"
+               onerror="this.style.visibility='hidden'">
+        </a>
+        <div class="min-w-0 flex-1">
+          <a href="{% url 'mailmerge:detail' job.pk %}" class="link link-hover font-semibold block break-words leading-snug">
+            {{ job.name|default:job.pk }}
+          </a>
+          <p class="text-xs text-base-content/60 mt-1">
+            {{ job.record_count|default:"—" }} records · {{ job.created_at|date:"M j, Y" }}
+          </p>
+          <div class="flex items-center justify-between gap-2 mt-2">
+            {% include "mailmerge/_status_badge.html" with job=job size="sm" %}
+            <a href="{% url 'mailmerge:detail' job.pk %}" class="btn btn-ghost btn-xs">View →</a>
+          </div>
+        </div>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+
+  {# Desktop table #}
+  <div class="hidden md:block overflow-x-auto rounded-xl border border-base-300 shadow-sm">
     <table class="table table-zebra w-full">
       <thead>
         <tr>

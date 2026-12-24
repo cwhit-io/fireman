@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{% block extra_head %}<title>Estimates · Ember</title>{% endblock %}
+{% block title %}Estimates · Ember{% endblock %}
 {% block content %}
-<div class="max-w-6xl mx-auto px-4 py-8" x-data="{ deleteModal: false, deleteUrl: '' }">
+<div class="max-w-6xl mx-auto px-3 sm:px-6 py-5 sm:py-8" x-data="{ deleteModal: false, deleteUrl: '' }">
 
   <div class="modal" :class="deleteModal ? 'modal-open' : ''" role="dialog" aria-modal="true">
     <div class="modal-box max-w-sm">
@@ -18,23 +18,23 @@
     <div class="modal-backdrop bg-black/40" @click="deleteModal = false"></div>
   </div>
 
-  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 mb-5 sm:mb-6">
     <div>
-      <h1 class="text-3xl font-extrabold tracking-tight">Estimates</h1>
+      <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight">Estimates</h1>
       <p class="text-base-content/60 mt-1 text-sm">
         In-house Konica Minolta prices. Rates as of {{ rates.as_of }}.
       </p>
     </div>
-    <div class="flex flex-wrap items-center gap-2">
-      <form method="get" action="{% url 'estimates:list' %}" class="join" role="search">
+    <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+      <form method="get" action="{% url 'estimates:list' %}" class="join flex-1 sm:flex-initial" role="search">
         <input type="search" name="q" value="{{ query }}" placeholder="Search estimates"
-               class="input input-bordered input-sm join-item w-44 sm:w-64" aria-label="Search estimates">
+               class="input input-bordered input-sm join-item flex-1 min-w-0 sm:w-64" aria-label="Search estimates">
         <button type="submit" class="btn btn-sm btn-neutral join-item">Search</button>
         {% if query %}
           <a href="{% url 'estimates:list' %}" class="btn btn-sm btn-ghost join-item">Clear</a>
         {% endif %}
       </form>
-      <a href="{% url 'estimates:new' %}" class="btn btn-primary btn-sm sm:btn-md">New estimate</a>
+      <a href="{% url 'estimates:new' %}" class="btn btn-primary btn-sm sm:btn-md shrink-0">New estimate</a>
     </div>
   </div>
 
@@ -69,7 +69,7 @@
                 {% if row.quote.paper_unknown or row.estimate.paper_unknown %} · paper price unknown{% endif %}
               </p>
             </a>
-            <button type="button" class="btn btn-ghost btn-sm text-error shrink-0"
+            <button type="button" class="btn btn-ghost btn-sm text-error shrink-0 self-end sm:self-center"
                     @click="deleteUrl = '{% url 'estimates:delete' row.estimate.pk %}'; deleteModal = true">
               Delete
             </button>
