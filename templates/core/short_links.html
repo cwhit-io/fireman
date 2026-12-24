@@ -1,10 +1,49 @@
 {% extends "base.html" %}
 {% block title %}Links{% endblock %}
 {% block content %}
+<style>
+  @media (max-width: 767px) {
+    .links-table,
+    .links-table tbody { display: block; width: 100%; }
+    .links-table thead { display: none; }
+    .links-table tbody tr {
+      display: grid;
+      grid-template-columns: 3.5rem minmax(0, 1fr);
+      gap: 0.35rem 0.75rem;
+      padding: 0.85rem 0;
+      border-bottom: 1px solid var(--color-base-300);
+      align-items: start;
+    }
+    .links-table tbody tr:last-child { border-bottom: 0; }
+    .links-table tbody td {
+      display: block;
+      padding: 0 !important;
+      border: 0 !important;
+      max-width: none !important;
+      min-width: 0;
+    }
+    .links-table td.links-cell-qr { grid-column: 1; grid-row: 1 / span 3; }
+    .links-table td.links-cell-short { grid-column: 2; }
+    .links-table td.links-cell-dest { grid-column: 2; font-size: 0.75rem; opacity: 0.75; }
+    .links-table td.links-cell-note { grid-column: 2; font-size: 0.75rem; }
+    .links-table td.links-cell-note:empty { display: none; }
+    .links-table td.links-cell-views,
+    .links-table td.links-cell-created {
+      grid-column: 1 / -1;
+      text-align: left !important;
+      font-size: 0.75rem;
+    }
+    .links-table td.links-cell-views::before {
+      content: "Views: ";
+      font-weight: 500;
+      opacity: 0.6;
+    }
+  }
+</style>
 {% url 'qr_image' as qr_image_url %}
-<div class="max-w-6xl mx-auto px-4 py-8 space-y-6">
+<div class="max-w-6xl mx-auto px-3 sm:px-6 py-5 sm:py-8 space-y-5 sm:space-y-6">
   <div>
-    <h1 class="text-3xl font-extrabold tracking-tight">Links</h1>
+    <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight">Links</h1>
     <p class="text-base-content/60 mt-1 text-sm">Make a short link and a QR code. The view count comes from Zipline.</p>
   </div>
 
@@ -58,18 +97,18 @@
 
   {% if new_link %}
     <div class="card bg-base-100 border border-base-300 shadow-sm">
-      <div class="card-body gap-4 sm:flex-row sm:items-center">
+      <div class="card-body p-4 sm:p-6 gap-4 sm:flex-row sm:items-center">
         <img src="{% url 'qr_image' %}?data={{ new_link.public_url|urlencode }}&amp;size=240"
              alt="QR code for {{ new_link.public_url }}"
-             width="240" height="240" class="bg-white rounded-xl">
+             width="240" height="240" class="w-44 h-44 sm:w-56 sm:h-56 mx-auto sm:mx-0 shrink-0 bg-white rounded-xl">
         <div class="min-w-0 space-y-2">
           <p class="text-xs font-semibold uppercase tracking-wide text-base-content/50">New link</p>
           <p class="text-lg font-bold break-all">{{ new_link.public_url }}</p>
           <p class="text-sm text-base-content/70 break-all">{{ new_link.destination }}</p>
           <p class="text-sm">{{ new_link.views }} view{{ new_link.views|pluralize }}</p>
           <div class="flex flex-wrap gap-2">
-            <button type="button" class="btn btn-ghost btn-sm" onclick="navigator.clipboard.writeText('{{ new_link.public_url|escapejs }}')">Copy link</button>
-            <a class="btn btn-ghost btn-sm" href="{% url 'qr_image' %}?data={{ new_link.public_url|urlencode }}&amp;size=800&amp;format=png" download="link-qr.png">Download QR</a>
+            <button type="button" class="btn btn-outline btn-sm" onclick="navigator.clipboard.writeText('{{ new_link.public_url|escapejs }}'); this.textContent='Copied!'; setTimeout(() => this.textContent='Copy link', 1500)">Copy link</button>
+            <a class="btn btn-outline btn-sm" href="{% url 'qr_image' %}?data={{ new_link.public_url|urlencode }}&amp;size=800&amp;format=png" download="link-qr.png">Download QR</a>
           </div>
         </div>
       </div>
@@ -77,11 +116,11 @@
   {% endif %}
 
   <div class="card bg-base-100 border border-base-300 shadow-sm">
-    <div class="card-body gap-3" x-data="{ qr: null }" @keydown.escape.window="qr = null">
+    <div class="card-body p-4 sm:p-6 gap-3" x-data="{ qr: null }" @keydown.escape.window="qr = null">
       <h2 class="font-semibold">Saved links</h2>
       {% if links %}
         <div class="overflow-x-auto">
-          <table class="table table-sm">
+          <table class="table table-sm links-table">
             <thead>
               <tr>
                 <th>QR</th>
@@ -95,7 +134,7 @@
             <tbody>
               {% for link in links %}
                 <tr>
-                  <td>
+                  <td class="links-cell-qr">
                     <button type="button"
                             class="block rounded-lg border border-base-300 bg-white p-1 hover:border-primary transition-colors"
                             aria-label="Open QR code for {{ link.public_url }}"
@@ -105,15 +144,15 @@
                            width="48" height="48" alt="" loading="lazy" class="block">
                     </button>
                   </td>
-                  <td class="max-w-xs">
-                    <a href="{{ link.public_url }}" class="link link-primary break-all" target="_blank" rel="noopener">{{ link.public_url }}</a>
+                  <td class="max-w-xs links-cell-short">
+                    <a href="{{ link.public_url }}" class="link link-primary break-all font-medium" target="_blank" rel="noopener">{{ link.public_url }}</a>
                   </td>
-                  <td class="max-w-xs break-all text-sm">{{ link.destination }}</td>
-                  <td class="text-sm">{{ link.note }}</td>
-                  <td class="text-right font-semibold">{{ link.views }}</td>
-                  <td class="text-sm text-base-content/70">
+                  <td class="max-w-xs break-all text-sm links-cell-dest">{{ link.destination }}</td>
+                  <td class="text-sm links-cell-note">{{ link.note }}</td>
+                  <td class="text-right font-semibold tabular-nums links-cell-views">{{ link.views }}</td>
+                  <td class="text-sm text-base-content/70 links-cell-created">
                     {{ link.created_at|date:"M j, Y" }}
-                    {% if link.created_by %}<span class="block text-xs">{{ link.created_by }}</span>{% endif %}
+                    {% if link.created_by %}<span class="inline md:block text-xs">{% if link.created_by %} · {{ link.created_by }}{% endif %}</span>{% endif %}
                   </td>
                 </tr>
               {% endfor %}

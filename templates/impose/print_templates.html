@@ -58,7 +58,7 @@
   }
 </style>
 
-<div class="flex flex-col overflow-hidden" style="height:100dvh"
+<div class="flex flex-col overflow-hidden h-full"
      x-data="{
        cat: 'All',
        q: '',
@@ -77,10 +77,10 @@
   {% if groups %}
 
   {# ── Header: title, search, and one line of category pills ── #}
-  <div class="flex-none border-b border-base-300 bg-base-100 px-4 pt-5 pb-3 md:px-6 md:pt-8">
-    <div class="max-w-5xl">
+  <div class="flex-none border-b border-base-300 bg-base-100 px-3 sm:px-6 pt-5 pb-3 md:pt-8">
+    <div class="max-w-6xl mx-auto">
       <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
-        <h1 class="text-2xl md:text-3xl font-extrabold tracking-tight">Templates</h1>
+        <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight">Templates</h1>
         <label class="relative w-full sm:w-64" for="template-search">
           <span class="sr-only">Search templates</span>
           <svg xmlns="http://www.w3.org/2000/svg" class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-base-content/50" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -103,8 +103,8 @@
   </div>
 
   {# ── Scrollable list ── #}
-  <div class="flex-1 overflow-y-auto px-4 pb-8 pt-4 md:px-6 bg-base-100">
-    <div class="max-w-5xl">
+  <div class="flex-1 overflow-y-auto px-3 sm:px-6 pb-24 md:pb-8 pt-4 bg-base-100">
+    <div class="max-w-6xl mx-auto">
       <p class="hidden md:block text-base-content/60 text-sm">
         Download a Canva template to design your artwork at the correct size.
         All templates are set up with bleed and safe-zone guides already in place.

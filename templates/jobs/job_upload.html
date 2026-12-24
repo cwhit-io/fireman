@@ -37,8 +37,13 @@
   .category-grid {
     display: grid;
     gap: 0.5rem;
-    grid-template-columns: repeat(var(--cat-cols), minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(5.25rem, 1fr));
     container-type: inline-size;
+  }
+  @media (min-width: 640px) {
+    .category-grid {
+      grid-template-columns: repeat(var(--cat-cols), minmax(0, 1fr));
+    }
   }
   .category-card {
     color: var(--color-base-content);
@@ -179,11 +184,11 @@
   }
 </style>
 
-<div class="max-w-6xl mx-auto px-4 py-8">
+<div class="max-w-6xl mx-auto px-3 sm:px-6 py-5 sm:py-8">
 
   {# ── Page Header ── #}
-  <div class="mb-6">
-    <h1 class="text-3xl font-extrabold text-base-content tracking-tight">Upload Print Job</h1>
+  <div class="mb-5 sm:mb-6">
+    <h1 class="text-2xl sm:text-3xl font-extrabold text-base-content tracking-tight">Upload Print Job</h1>
     <p class="text-base-content/60 mt-1 text-sm">Submit a PDF to be imposed and sent to the printer.</p>
   </div>
 
@@ -200,7 +205,7 @@
 
   {# ── Form Card ── #}
   <div class="card bg-base-100 shadow-xl border border-base-300 overflow-hidden" x-data="uploadForm()">
-    <div class="card-body gap-0 p-6 sm:p-8">
+    <div class="card-body gap-0 p-4 sm:p-6 md:p-8">
       <form method="post" enctype="multipart/form-data" @submit="onSubmit($event)">
         {% csrf_token %}
 
@@ -211,7 +216,7 @@
         <div x-show="!fileName">
           <div class="grid grid-cols-1 md:grid-cols-[1fr_11rem] rounded-xl border bg-base-100 border-base-300 overflow-hidden">
             <label for="file"
-              class="flex flex-col items-center justify-center border-r border-base-300 cursor-pointer bg-base-200/40 hover:bg-base-200 hover:border-primary transition-all group py-8"
+              class="flex flex-col items-center justify-center md:border-r border-base-300 cursor-pointer bg-base-200/40 hover:bg-base-200 hover:border-primary transition-all group py-8 px-4"
               @dragover.prevent @drop.prevent="onDrop($event)">
               <div class="flex flex-col items-center gap-2 text-base-content/50 group-hover:text-primary transition-colors pointer-events-none">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">

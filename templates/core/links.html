@@ -11,10 +11,10 @@
   #help-shot img { display: block; max-height: 75vh; max-width: 100%; width: auto; margin-inline: auto; }
 </style>
 
-<div class="max-w-3xl mx-auto px-4 py-8">
+<div class="max-w-4xl mx-auto px-3 sm:px-6 py-5 sm:py-8">
 
-  <div class="mb-6">
-    <h1 class="text-2xl font-bold tracking-tight">Help</h1>
+  <div class="mb-5 sm:mb-6">
+    <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight">Help</h1>
     <p class="text-sm text-base-content/60 mt-1">Open the topic you need.</p>
   </div>
 
@@ -196,18 +196,18 @@
       </summary>
       <div class="px-5 pt-5 pb-6 border-t border-base-300">
         <p class="text-xs font-semibold uppercase tracking-wider text-base-content/40 mb-2">Server address</p>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-col sm:flex-row sm:items-center gap-2">
           <code id="mcp-url" class="flex-1 min-w-0 text-xs bg-base-200 rounded-lg px-3 py-2 font-mono break-all">https://ember.bhm.li/mcp</code>
           <button type="button" id="mcp-copy" aria-label="Copy server address"
-                  class="btn btn-sm btn-ghost shrink-0 border border-base-300"
+                  class="btn btn-sm btn-ghost shrink-0 self-start sm:self-center border border-base-300"
                   data-copied="Copied">Copy</button>
         </div>
         <p class="text-xs text-base-content/60 mt-3">Add it as a custom connector, then sign in with the same username and password you use for Ember.</p>
         <h2 class="text-sm font-semibold mt-4">Command line</h2>
-        <div class="flex items-center gap-2 mt-2">
+        <div class="flex flex-col sm:flex-row sm:items-center gap-2 mt-2">
           <code id="mcp-cli" class="flex-1 min-w-0 text-xs bg-base-200 rounded-lg px-3 py-2 font-mono break-all">claude mcp add --transport http ember https://ember.bhm.li/mcp</code>
           <button type="button" id="mcp-cli-copy" aria-label="Copy command-line setup command"
-                  class="btn btn-sm btn-ghost shrink-0 border border-base-300"
+                  class="btn btn-sm btn-ghost shrink-0 self-start sm:self-center border border-base-300"
                   data-copied="Copied">Copy</button>
         </div>
         <p class="text-xs text-base-content/60 mt-2">Your browser opens so you can sign in. Jobs sent this way still wait in the printer’s hold queue until someone releases them.</p>

@@ -4,7 +4,7 @@
 {% block title %}{{ job.name|default:"Mail Merge Job" }} — Ember{% endblock %}
 
 {% block content %}
-<div class="max-w-6xl mx-auto px-4 py-8 pb-28"
+<div class="max-w-6xl mx-auto px-3 sm:px-6 py-5 sm:py-8 pb-36 sm:pb-28"
      x-data="mailMergeEdit({
        artworkUrl: '{% url "mailmerge:serve_artwork" job.pk %}',
        recordsUrl: '{% url "mailmerge:records" job.pk %}',
@@ -26,9 +26,9 @@
      })"
      @keydown.window="onKeyNav($event)">
 
-  <div class="flex items-start justify-between gap-4 mb-6">
-    <div>
-      <h1 class="text-3xl font-extrabold tracking-tight">
+  <div class="flex items-start justify-between gap-4 mb-5 sm:mb-6">
+    <div class="min-w-0">
+      <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight break-words">
         {{ job.name|default:"Mail Merge Job" }}
       </h1>
       <p class="text-base-content/60 mt-1 text-sm">Created {{ job.created_at|date:"M j, Y g:i A" }}</p>
@@ -109,44 +109,44 @@
 
   <!-- Job files -->
   <div class="card bg-base-100 border border-base-300 shadow-sm">
-    <div class="card-body gap-3">
+    <div class="card-body p-4 sm:p-6 gap-3">
       <h2 class="card-title text-base">Job Files</h2>
       <div class="divide-y divide-base-200">
-        <div class="py-2 flex justify-between text-sm">
-          <span class="text-base-content/60">Artwork PDF</span>
-          <span class="font-medium truncate max-w-xs text-right">{{ job.artwork_file.name|cut:"mailmerge/artwork/" }}</span>
+        <div class="py-2.5 flex flex-col sm:flex-row sm:justify-between gap-1 text-sm">
+          <span class="text-base-content/60 shrink-0">Artwork PDF</span>
+          <span class="font-medium break-all sm:truncate sm:max-w-xs sm:text-right">{{ job.artwork_file.name|cut:"mailmerge/artwork/" }}</span>
         </div>
-        <div class="py-2 flex justify-between text-sm items-center">
-          <span class="text-base-content/60">Address CSV</span>
-          <div class="flex items-center gap-3">
-            <span class="font-medium truncate max-w-xs text-right">{{ job.csv_file.name|cut:"mailmerge/csv/" }}</span>
-            <form method="post" action="{% url 'mailmerge:replace_csv' job.pk %}" enctype="multipart/form-data" class="flex items-center gap-2">
+        <div class="py-2.5 flex flex-col sm:flex-row sm:justify-between gap-2 text-sm sm:items-center">
+          <span class="text-base-content/60 shrink-0">Address CSV</span>
+          <div class="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 min-w-0">
+            <span class="font-medium break-all sm:truncate sm:max-w-xs sm:text-right">{{ job.csv_file.name|cut:"mailmerge/csv/" }}</span>
+            <form method="post" action="{% url 'mailmerge:replace_csv' job.pk %}" enctype="multipart/form-data" class="flex flex-wrap sm:flex-nowrap items-center gap-2">
               {% csrf_token %}
-              <input type="file" name="csv_file" accept=".csv" class="file-input file-input-sm" required>
-              <button type="submit" class="btn btn-ghost btn-sm">Replace</button>
+              <input type="file" name="csv_file" accept=".csv" class="file-input file-input-sm flex-1 min-w-0 w-full sm:w-auto" required>
+              <button type="submit" class="btn btn-ghost btn-sm shrink-0">Replace</button>
             </form>
           </div>
         </div>
         {% if job.output_file %}
-        <div class="py-2 flex justify-between text-sm">
-          <span class="text-base-content/60">Merged PDF</span>
-          <a href="{% url 'mailmerge:download' job.pk %}" class="link link-primary font-medium truncate max-w-xs text-right">
+        <div class="py-2.5 flex flex-col sm:flex-row sm:justify-between gap-1 text-sm">
+          <span class="text-base-content/60 shrink-0">Merged PDF</span>
+          <a href="{% url 'mailmerge:download' job.pk %}" class="link link-primary font-medium break-all sm:truncate sm:max-w-xs sm:text-right">
             {{ job.output_file.name|cut:"mailmerge/output/" }}
           </a>
         </div>
         {% endif %}
         {% if job.gangup_file %}
-        <div class="py-2 flex justify-between text-sm">
-          <span class="text-base-content/60">Artwork Gang-up</span>
-          <a href="{% url 'mailmerge:download_gangup' job.pk %}" class="link link-primary font-medium truncate max-w-xs text-right">
+        <div class="py-2.5 flex flex-col sm:flex-row sm:justify-between gap-1 text-sm">
+          <span class="text-base-content/60 shrink-0">Artwork Gang-up</span>
+          <a href="{% url 'mailmerge:download_gangup' job.pk %}" class="link link-primary font-medium break-all sm:truncate sm:max-w-xs sm:text-right">
             {{ job.gangup_file.name|cut:"mailmerge/output/" }}
           </a>
         </div>
         {% endif %}
         {% if job.address_pdf_file %}
-        <div class="py-2 flex justify-between text-sm">
-          <span class="text-base-content/60">Address Step-and-Repeat</span>
-          <a href="{% url 'mailmerge:download_addresses_print_preview' job.pk %}" class="link link-primary font-medium truncate max-w-xs text-right">
+        <div class="py-2.5 flex flex-col sm:flex-row sm:justify-between gap-1 text-sm">
+          <span class="text-base-content/60 shrink-0">Address Step-and-Repeat</span>
+          <a href="{% url 'mailmerge:download_addresses_print_preview' job.pk %}" class="link link-primary font-medium sm:truncate sm:max-w-xs sm:text-right">
             Preview as sent to printer
           </a>
         </div>
@@ -198,10 +198,11 @@ window.MAILMERGE_IMB_FONT_URL = '{% static "fonts/usps/USPSIMBStandard.ttf" %}';
 
 {# ── Sticky Bottom Action Bar ── #}
 {% if job.status == "done" %}
-<div data-fixed-bottom-bar class="fixed bottom-0 left-0 sm:left-56 right-0 z-20 bg-neutral text-neutral-content border-t border-base-300 shadow-lg"
+<div data-fixed-bottom-bar class="fixed bottom-0 left-0 md:left-56 right-0 z-20 bg-neutral text-neutral-content border-t border-base-300 shadow-lg"
+     style="padding-bottom: env(safe-area-inset-bottom);"
      role="region" aria-label="Print action toolbar">
-  <div class="max-w-3xl mx-auto px-4 py-3 flex gap-3 items-center justify-end flex-wrap">
-    <span class="text-sm opacity-60 mr-auto">
+  <div class="max-w-5xl mx-auto px-3 sm:px-6 py-2.5 sm:py-3 flex gap-2 sm:gap-3 items-center justify-end flex-wrap">
+    <span class="text-xs sm:text-sm opacity-70 w-full sm:w-auto sm:mr-auto">
       {% if job.has_printer_target %}
         Paper / preset: <strong>{{ job.printer_display_name }}</strong>
         {% if job.artwork_page_count and job.artwork_page_count > 1 %}

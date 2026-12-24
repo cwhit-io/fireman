@@ -2,9 +2,9 @@
 {% load static %}
 {% block title %}Sign In — Ember{% endblock %}
 {% block content %}
-<div class="min-h-[70vh] flex items-center justify-center px-4 py-12">
+<div class="min-h-full flex items-center justify-center px-3 sm:px-4 py-8 sm:py-12">
   <div class="card bg-base-100 shadow-xl border border-base-300 w-full max-w-md">
-    <div class="card-body gap-6">
+    <div class="card-body p-5 sm:p-8 gap-5 sm:gap-6">
       <div class="flex flex-col items-center gap-2 text-center">
         {% include "partials/_brand_logo.html" with logo_class="h-20 w-auto" %}
         <h1 class="text-2xl font-bold">Sign in to Ember</h1>

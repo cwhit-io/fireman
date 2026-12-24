@@ -23,7 +23,7 @@
     {% endif %}
 
     {# ── Colour variant chips ─────────────────────────────────────── #}
-    <div class="flex gap-1 pt-0.5">
+    <div class="flex flex-wrap gap-1 pt-0.5">
       <button id="ba-chip-{{ asset.pk }}-color"
               onclick="baSetVariant({{ asset.pk }}, 'color')"
               class="btn btn-xs btn-neutral"

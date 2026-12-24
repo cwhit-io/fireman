@@ -109,6 +109,12 @@ CONSOLE_DEVICES_CACHE_KEY = "fiery:console:devices"
 CONSOLE_DEVICES_CACHE_TTL = 5  # seconds — shared across status polls
 CONSOLE_DEVICES_ERROR_TTL = 5
 
+# Circuit breaker: when the Fiery is unreachable, the pooled client's login()
+# tries v5 (15s) + v4 (15s) = ~30s on EVERY API call since _authenticated stays
+# False. This cache flag stops console polls from hammering an offline Fiery.
+CONSOLE_OFFLINE_CACHE_KEY = "fiery:console:offline"
+CONSOLE_OFFLINE_COOLDOWN = 30  # seconds — skip all Fiery calls while tripped
+
 _ACTIVE_STATES = frozenset({"printing", "waiting", "ripping"})
 _QUEUED_STATES = frozenset({"printing", "waiting", "ripping", "processed", "spooled"})
 
@@ -361,6 +367,37 @@ def _invalidate_console_caches() -> None:
             pass
 
 
+def _circuit_open() -> bool:
+    """Return True if the Fiery was recently unreachable — skip all Fiery calls.
+
+    The pooled client's login() blocks ~30s (v5 + v4 fallback) on every call
+    when the Fiery is offline. This breaker prevents console HTMX polls from
+    hammering an unreachable Fiery.
+    """
+    if not fiery_api_configured():
+        return True
+    try:
+        return bool(cache.get(CONSOLE_OFFLINE_CACHE_KEY))
+    except Exception:
+        return False
+
+
+def _circuit_trip() -> None:
+    """Mark the Fiery as unreachable — open the breaker for the cooldown period."""
+    try:
+        cache.set(CONSOLE_OFFLINE_CACHE_KEY, True, CONSOLE_OFFLINE_COOLDOWN)
+    except Exception:
+        pass
+
+
+def _circuit_reset() -> None:
+    """Mark the Fiery as reachable — close the breaker."""
+    try:
+        cache.delete(CONSOLE_OFFLINE_CACHE_KEY)
+    except Exception:
+        pass
+
+
 def _fetch_console_jobs(
     timings: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
@@ -376,6 +413,11 @@ def _fetch_console_jobs(
                 "ms": round((time.perf_counter() - started) * 1000.0, 1),
                 "cache": cache_state,
             }
+
+    # Circuit breaker: skip the Fiery entirely if recently unreachable.
+    if _circuit_open():
+        _record("breaker")
+        return [], False
 
     try:
         cached = cache.get(CONSOLE_JOBS_CACHE_KEY)
@@ -398,10 +440,12 @@ def _fetch_console_jobs(
             valid_rows.append(r)
         result = (valid_rows, True)
         ttl = CONSOLE_JOBS_CACHE_TTL
+        _circuit_reset()
     except Exception as exc:
         logger.debug("Fiery console job list unavailable: %s", type(exc).__name__)
         result = ([], False)
         ttl = CONSOLE_JOBS_ERROR_TTL
+        _circuit_trip()
 
     try:
         cache.set(
@@ -424,6 +468,12 @@ def _fetch_devices_cached(
         return [], False
 
     started = time.perf_counter()
+
+    # Circuit breaker: skip the Fiery entirely if recently unreachable.
+    if _circuit_open():
+        if timings is not None:
+            timings["devices"] = {"ms": 0.0, "cache": "breaker"}
+        return [], False
 
     def _record(cache_state: str) -> None:
         if timings is not None:
@@ -451,10 +501,12 @@ def _fetch_devices_cached(
         clean_items = [d for d in items if isinstance(d, dict)]
         payload = {"items": clean_items, "ok": True}
         ttl = CONSOLE_DEVICES_CACHE_TTL
+        _circuit_reset()
     except Exception as exc:
         logger.debug("Fiery devices check unavailable: %s", type(exc).__name__)
         payload = {"items": [], "ok": False}
         ttl = CONSOLE_DEVICES_ERROR_TTL
+        _circuit_trip()
 
     try:
         cache.set(CONSOLE_DEVICES_CACHE_KEY, payload, ttl)
@@ -811,9 +863,12 @@ def _fetch_printer_status(
     processed_count = sum(1 for j in jobs if j.get("simplified_state") == "processed")
     spooled_count = sum(1 for j in jobs if j.get("simplified_state") == "spooled")
 
-    # Toner warnings
+    # Toner warnings — skip the Fiery call when the circuit breaker is open.
     toner_started = time.perf_counter()
-    toners = get_toner_levels()
+    if fiery_available and not _circuit_open():
+        toners = get_toner_levels()
+    else:
+        toners = []
     if timings is not None:
         timings["toner_ms"] = round((time.perf_counter() - toner_started) * 1000.0, 1)
     low_toners = [t for t in toners if t.get("level") is not None and t["level"] < 15]
@@ -862,6 +917,29 @@ def _build_status_context() -> dict[str, Any]:
     """
     started = time.perf_counter()
     timings: dict[str, Any] = {}
+
+    # Circuit breaker: if the Fiery is known-offline, return instantly.
+    if _circuit_open():
+        return {
+            "fiery_available": False,
+            "fiery_configured": fiery_api_configured(),
+            "printer_status": {
+                "printer_state": "Idle",
+                "queue_size": 0,
+                "fiery_running": False,
+                "toners": [],
+                "low_toners": [],
+                "empty_trays": [],
+                "paper_blocked": 0,
+                "device_status_msg": "",
+                "status_note": "",
+                "active_job": None,
+                "has_warnings": False,
+            },
+            "trays_available": False,
+            "tray_dots": "",
+        }
+
     trays_started = time.perf_counter()
     trays, trays_available = get_fiery_trays_cached()
     timings["trays_ms"] = round((time.perf_counter() - trays_started) * 1000.0, 1)
@@ -889,14 +967,58 @@ def _build_status_context() -> dict[str, Any]:
     }
 
 
-def _build_console_context(request) -> dict[str, Any]:
-    """Build the full template context for the console page and jobs fragment."""
+def _build_console_context(request, *, quick: bool = False) -> dict[str, Any]:
+    """Build the full template context for the console page and jobs fragment.
+
+    When ``quick=True`` (initial page load), skip all Fiery network calls and
+    return an empty shell instantly. HTMX fragments poll for real data after
+    the page has rendered, so an offline Fiery never blocks page load.
+    """
     started = time.perf_counter()
     timings: dict[str, Any] = {}
 
-    trays_started = time.perf_counter()
-    trays, trays_available = get_fiery_trays_cached()
-    timings["trays_ms"] = round((time.perf_counter() - trays_started) * 1000.0, 1)
+    if quick:
+        # Instant shell — no Fiery network calls. HTMX fragments populate
+        # jobs/status/trays after render.
+        return {
+            "jobs": [],
+            "page_obj": None,
+            "is_paginated": False,
+            "search_query": request.GET.get("q", ""),
+            "fiery_available": False,
+            "fiery_configured": fiery_api_configured(),
+            "trays": [],
+            "trays_by_number": {},
+            "tray_dots": "",
+            "trays_json": "[]",
+            "trays_available": False,
+            "queue_actions": QUEUE_ACTIONS,
+            "printer_status": {
+                "printer_state": "Idle",
+                "queue_size": 0,
+                "fiery_running": False,
+                "toners": [],
+                "low_toners": [],
+                "empty_trays": [],
+                "paper_blocked": 0,
+                "device_status_msg": "",
+                "active_job": None,
+                "has_warnings": False,
+            },
+            "debug_timings": None,
+            "quick_load": True,
+        }
+
+    # Circuit breaker: if the Fiery is known-offline, skip the trays fetch.
+    # _fetch_console_jobs() also checks the breaker, so this just avoids the
+    # consumables call too.
+    if _circuit_open():
+        trays, trays_available = [], False
+        timings["trays_ms"] = 0.0
+    else:
+        trays_started = time.perf_counter()
+        trays, trays_available = get_fiery_trays_cached()
+        timings["trays_ms"] = round((time.perf_counter() - trays_started) * 1000.0, 1)
 
     rows, available = _fetch_console_jobs(timings)
     jobs = [_normalize_job_row(r) for r in rows]
@@ -970,9 +1092,16 @@ def _console_redirect(request):
 
 @staff_member_required
 def fiery_console(request):
-    """Render the experimental Fiery console HTML page (staff only)."""
+    """Render the experimental Fiery console HTML page (staff only).
+
+    Uses quick mode — returns an instant shell with no Fiery network calls.
+    HTMX fragments (jobs table, status strip, trays) poll for real data
+    after the page renders, so an offline Fiery never blocks page load.
+    """
     return render(
-        request, "routing/fiery_console.html", _build_console_context(request)
+        request,
+        "routing/fiery_console.html",
+        _build_console_context(request, quick=True),
     )
 
 

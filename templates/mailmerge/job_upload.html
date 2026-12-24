@@ -4,10 +4,10 @@
 {% block title %}New Mail Merge Job — Ember{% endblock %}
 
 {% block content %}
-<div class="max-w-6xl mx-auto px-4 py-8" x-data="mailMergeUpload({ addrXIn: {{ addr_config.addr_x_in|default:'null' }}, addrYIn: {{ addr_config.addr_y_in|default:'null' }}, fontPt: {{ addr_config.font_size|default:'null' }}, lineHeightPt: {{ addr_config.line_height|default:'null' }}, barcodeFontPt: {{ addr_config.barcode_font_size|default:'null' }}, barcodeXIn: {{ addr_config.barcode_x_in|default:'null' }}, barcodeYIn: {{ addr_config.barcode_y_in|default:'null' }}, trayXIn: {{ addr_config.tray_x_in|default:'null' }}, trayYIn: {{ addr_config.tray_y_in|default:'null' }}, trayFontPt: {{ addr_config.tray_font_size|default:'null' }}, csvFields: {{ csv_fields_json }}, addressTemplate: '{{ addr_config.address_template|escapejs }}' })" @keydown.window="onKeyNav($event)">
+<div class="max-w-6xl mx-auto px-3 sm:px-6 py-5 sm:py-8" x-data="mailMergeUpload({ addrXIn: {{ addr_config.addr_x_in|default:'null' }}, addrYIn: {{ addr_config.addr_y_in|default:'null' }}, fontPt: {{ addr_config.font_size|default:'null' }}, lineHeightPt: {{ addr_config.line_height|default:'null' }}, barcodeFontPt: {{ addr_config.barcode_font_size|default:'null' }}, barcodeXIn: {{ addr_config.barcode_x_in|default:'null' }}, barcodeYIn: {{ addr_config.barcode_y_in|default:'null' }}, trayXIn: {{ addr_config.tray_x_in|default:'null' }}, trayYIn: {{ addr_config.tray_y_in|default:'null' }}, trayFontPt: {{ addr_config.tray_font_size|default:'null' }}, csvFields: {{ csv_fields_json }}, addressTemplate: '{{ addr_config.address_template|escapejs }}' })" @keydown.window="onKeyNav($event)">
 
-  <div class="mb-6">
-    <h1 class="text-3xl font-extrabold tracking-tight">New Mail Merge Job</h1>
+  <div class="mb-5 sm:mb-6">
+    <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight">New Mail Merge Job</h1>
     <p class="text-base-content/60 mt-1 text-sm">Upload your postcard artwork and USPS Intelligent Mail CSV to create a mail-merged PDF.</p>
   </div>
 
@@ -22,7 +22,7 @@
   {% endif %}
 
   <div class="card bg-base-100 border border-base-300 shadow-sm">
-    <div class="card-body gap-5">
+    <div class="card-body p-4 sm:p-6 gap-5">
 
       <form method="post" enctype="multipart/form-data" class="space-y-6">
         {% csrf_token %}
@@ -157,20 +157,20 @@
             <span class="label-text font-medium">Address CSV <span class="text-error">*</span></span>
           </label>
           <!-- Tabs -->
-          <div role="tablist" class="tabs tabs-border mb-3">
-            <button type="button" role="tab" class="tab" :class="csvTab === 'upload' && 'tab-active'" @click="switchCsvTab('upload')">Upload file</button>
-            <button type="button" role="tab" class="tab" :class="csvTab === 'newmovers' && 'tab-active'" @click="switchCsvTab('newmovers')">Pull New Movers list</button>
-            <button type="button" role="tab" class="tab" :class="csvTab === 'pco' && 'tab-active'" @click="switchCsvTab('pco')">PCO Lists</button>
+          <div role="tablist" class="tabs tabs-border mb-3 overflow-x-auto flex-nowrap">
+            <button type="button" role="tab" class="tab whitespace-nowrap" :class="csvTab === 'upload' && 'tab-active'" @click="switchCsvTab('upload')">Upload file</button>
+            <button type="button" role="tab" class="tab whitespace-nowrap" :class="csvTab === 'newmovers' && 'tab-active'" @click="switchCsvTab('newmovers')">Pull New Movers list</button>
+            <button type="button" role="tab" class="tab whitespace-nowrap" :class="csvTab === 'pco' && 'tab-active'" @click="switchCsvTab('pco')">PCO Lists</button>
           </div>
 
           <!-- Upload tab -->
           <div x-show="csvTab === 'upload'">
-            <div class="flex items-center gap-3">
+            <div class="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3">
               <input type="file" name="csv_file" id="csv_file" accept=".csv"
                    class="file-input file-input-bordered w-full"
                    :required="csvTab === 'upload'"
                    @change="onCsvChange($event)">
-              <a href="{% url 'mailmerge:sample_csv' %}" class="btn btn-ghost btn-sm ml-2" title="Download sample CSV">Download sample CSV</a>
+              <a href="{% url 'mailmerge:sample_csv' %}" class="btn btn-ghost btn-sm shrink-0 self-start sm:self-center" title="Download sample CSV">Download sample CSV</a>
             </div>
             <label class="label">
               <span class="label-text-alt text-base-content/50">USPS Intelligent Mail CSV with name, address, and IMb columns.</span>

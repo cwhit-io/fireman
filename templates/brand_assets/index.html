@@ -9,11 +9,11 @@
 {% endblock %}
 
 {% block content %}
-<div class="max-w-6xl mx-auto px-4 py-8 space-y-12">
+<div class="max-w-6xl mx-auto px-3 sm:px-6 py-5 sm:py-8 space-y-10 sm:space-y-12">
 
   {# ── Page header ─────────────────────────────────────────────────── #}
   <div>
-    <h1 class="text-3xl font-extrabold tracking-tight">Brand Assets</h1>
+    <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight">Brand Assets</h1>
     <p class="text-base-content/60 mt-1 text-sm">Download logos and graphics in SVG, PDF, or high-resolution PNG.</p>
     <p class="text-base-content/50 mt-2 text-xs">
       Machine-readable:
@@ -31,7 +31,7 @@
       {% if cat.assets.all %}
       <section>
         <h2 class="text-lg font-bold mb-4 border-b border-base-300 pb-2">{{ cat.name }}</h2>
-        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           {% for asset in cat.assets.all %}
             {% include "brand_assets/_asset_card.html" with asset=asset %}
           {% endfor %}
@@ -44,7 +44,7 @@
     {% if uncategorised %}
     <section>
       {% if categories %}<h2 class="text-lg font-bold mb-4 border-b border-base-300 pb-2">Other</h2>{% endif %}
-      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
         {% for asset in uncategorised %}
           {% include "brand_assets/_asset_card.html" with asset=asset %}
         {% endfor %}
