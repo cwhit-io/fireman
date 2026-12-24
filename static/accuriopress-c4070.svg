@@ -10,8 +10,6 @@
     </linearGradient>
   </defs>
 
-  <rect width="1080" height="690" fill="#ffffff"/>
-
   <!-- floor shadow -->
   <ellipse cx="540" cy="652" rx="520" ry="10" fill="#000" opacity="0.08"/>
 

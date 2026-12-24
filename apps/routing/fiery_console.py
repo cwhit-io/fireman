@@ -165,12 +165,33 @@ _TRAY_DOT_POSITIONS: dict[int, tuple[float, float, str]] = {
 
 
 def _tray_dots(trays_by_number: dict[int, Any]) -> list[dict[str, Any]]:
-    """Build the compact tray-diagram dot markers for the console template."""
+    """Build the compact tray-diagram dot markers and list rows for the console."""
     dots: list[dict[str, Any]] = []
     for num, (left, top, side) in _TRAY_DOT_POSITIONS.items():
         tray = trays_by_number.get(num)
         if tray is None:
             continue
+        size_disp = _dims_display(tray.dimensions, tray.page_size)
+        norm_type = _normalize_media_type(tray.media_type)
+        type_label = _MEDIA_TYPE_LABELS.get(norm_type, tray.media_type)
+        weight_disp = _format_weight(tray.media_weight)
+        if tray.stock_name:
+            stock_title = tray.stock_name
+            meta_parts: list[str] = []
+            if (
+                size_disp
+                and size_disp.replace("×", "x").lower() not in tray.stock_name.lower()
+            ):
+                meta_parts.append(size_disp)
+            if weight_disp and weight_disp.lower() not in tray.stock_name.lower():
+                meta_parts.append(weight_disp)
+            meta = " · ".join(meta_parts)
+        else:
+            stock_title = (
+                " ".join(p for p in (size_disp, type_label) if p) or "Unknown media"
+            )
+            meta = weight_disp
+        is_low = tray.level is not None and 0 < tray.level <= 20
         dots.append(
             {
                 "num": num,
@@ -179,6 +200,10 @@ def _tray_dots(trays_by_number: dict[int, Any]) -> list[dict[str, Any]]:
                 "left": left,
                 "top": top,
                 "side": side,
+                "stock_title": stock_title,
+                "meta": meta,
+                "level": tray.level,
+                "is_low": is_low,
             }
         )
     return dots
@@ -782,6 +807,9 @@ def _fetch_printer_status(
 
     # Queue size: jobs actually queued/held/active (exclude printed/canceled/errored/masters).
     queue_size = sum(1 for j in jobs if j.get("simplified_state") in _QUEUED_STATES)
+    active_count = sum(1 for j in jobs if j.get("simplified_state") in _ACTIVE_STATES)
+    processed_count = sum(1 for j in jobs if j.get("simplified_state") == "processed")
+    spooled_count = sum(1 for j in jobs if j.get("simplified_state") == "spooled")
 
     # Toner warnings
     toner_started = time.perf_counter()
@@ -792,19 +820,35 @@ def _fetch_printer_status(
 
     # Paper warnings: empty trays + actively queued jobs missing paper
     empty_trays = [t for t in trays if t.is_empty]
+    loaded_tray_count = sum(1 for t in trays if not t.is_empty)
     paper_blocked = sum(
         1 for j in jobs if j.get("is_active") and j.get("paper_status") == "missing"
+    )
+
+    # Surface the press LCD message only when it adds information beyond printer_state.
+    raw_note = device_status_msg.strip()
+    status_note = (
+        raw_note
+        if raw_note
+        and raw_note.lower() not in {printer_state.lower(), "idle", "ready", "str_idle"}
+        else ""
     )
 
     return {
         "printer_state": printer_state,
         "queue_size": queue_size,
+        "active_count": active_count,
+        "processed_count": processed_count,
+        "spooled_count": spooled_count,
         "fiery_running": fiery_available or devices_ok,
         "toners": toners,
         "low_toners": low_toners,
         "empty_trays": empty_trays,
+        "loaded_tray_count": loaded_tray_count,
+        "total_tray_count": len(trays),
         "paper_blocked": paper_blocked,
         "device_status_msg": device_status_msg,
+        "status_note": status_note,
         "active_job": active_job,
         "has_warnings": bool(low_toners or empty_trays or paper_blocked),
     }

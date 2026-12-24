@@ -983,6 +983,85 @@ class TestConsoleMenuAndTrayDots:
         # The old full-width badge overlay markup is gone.
         assert "max-w-4xl" not in html
         assert "badge-lg" not in html
+        # Trays are also shown directly at a glance in the Paper Trays list.
+        assert "Paper Trays" in html
+        assert "1/2 loaded" in html
+        assert "100%" in html
+        assert "Empty" in html
+
+    def test_press_status_shows_lcd_note_and_queue_breakdown(self, staff_client):
+        rows = [
+            {
+                "id": "A00244361.1.10",
+                "title": "Bulletin.pdf",
+                "status": "printing",
+                "state": "printing",
+                "pqm queue": "print",
+                "creation time": "1797973766",
+                "is printing?": "yes",
+            },
+            {
+                "id": "A00244361.1.11",
+                "title": "Postcards.pdf",
+                "status": "done ripping",
+                "state": "processed",
+                "pqm queue": "hold",
+                "creation time": "1797973765",
+            },
+            {
+                "id": "A00244361.1.12",
+                "title": "Brochure.pdf",
+                "status": "held",
+                "state": "spooled",
+                "pqm queue": "hold",
+                "creation time": "1797973764",
+            },
+        ]
+        trays = [
+            LoadedTray(
+                name="Tray3",
+                label="Tray 3",
+                level=15,
+                pcmid="82441",
+                dimensions=(864.0, 1296.0),
+                media_type="CoatedSatin",
+                media_weight="136_176",
+                media_color="White",
+                page_size="12x18",
+                stock_name="12x18 Satin 100lb Text",
+            ),
+        ]
+        devices = [
+            {
+                "jobs": [{"id": "A00244361.1.10"}],
+                "status": {
+                    "lcd status": "STR_BUSY",
+                    "status message": "Toner 30% or less Black",
+                },
+            }
+        ]
+        with (
+            mock.patch.object(fc, "fiery_api_configured", return_value=True),
+            mock.patch.object(fc, "get_fiery_trays_cached", return_value=(trays, True)),
+            mock.patch.object(fc, "_fetch_console_jobs", return_value=(rows, True)),
+            mock.patch.object(
+                fc, "_fetch_devices_cached", return_value=(devices, True)
+            ),
+            mock.patch.object(fc, "get_toner_levels", return_value=[]),
+        ):
+            resp = staff_client.get(reverse("routing:fiery_console_status"))
+
+        assert resp.status_code == 200
+        html = resp.content.decode()
+        assert "Toner 30% or less Black" in html
+        assert "12x18 Satin 100lb Text" in html
+        assert "136–176 gsm" in html
+        assert "tray-dot-low" in html
+        assert "ps-tray-code-low" in html
+        assert "15%" in html
+        assert "ready" in html
+        assert "held" in html
+        assert "active" in html
 
     def test_debug_panel_only_with_query_flag(self, staff_client):
         resp = self._get_console(staff_client, rows=_console_sample_rows())
